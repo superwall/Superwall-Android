@@ -614,4 +614,65 @@ class CELHostContextTest {
                 }
             }
         }
+
+    // A placement that has never happened has no time since it. Answering zero
+    // would make "less than a week ago" match for someone who never did it.
+    @Test
+    fun test_deviceProperty_daysSince_hasNoValueWhenAnotherPlacementNeverHappened() =
+        runTest {
+            Given("a host context for a placement other than the one asked about") {
+                val evaluating =
+                    EventData(
+                        name = "app_open",
+                        parameters = emptyMap(),
+                        createdAt = Date(),
+                    )
+                val args = json.encodeToString(listOf(PassableValue.StringValue("paywall_decline")))
+                val callback = mockk<ResultCallback>(relaxed = true)
+                coEvery { storage.getComputedPropertySinceEvent(evaluating, any()) } returns null
+                val hostContext = SuperscriptHostContext(json, storage, evaluating)
+
+                When("daysSince is asked for a placement that has never happened") {
+                    hostContext.deviceProperty("daysSince", args, callback)
+
+                    Then("the answer has no value") {
+                        val resultSlot = slot<String>()
+                        verify { callback.onResult(capture(resultSlot)) }
+                        assertEquals(
+                            json.encodeToString<PassableValue>(PassableValue.NullValue),
+                            resultSlot.captured,
+                        )
+                    }
+                }
+            }
+        }
+
+    // The placement being checked is happening now, so the first time it reads
+    // zero rather than having no value.
+    @Test
+    fun test_deviceProperty_daysSince_isZeroTheFirstTimeThePlacementHappens() =
+        runTest {
+            Given("a host context for the first time a placement happens") {
+                val evaluating =
+                    EventData(
+                        name = "paywall_decline",
+                        parameters = emptyMap(),
+                        createdAt = Date(),
+                    )
+                val args = json.encodeToString(listOf(PassableValue.StringValue("paywall_decline")))
+                val callback = mockk<ResultCallback>(relaxed = true)
+                coEvery { storage.getComputedPropertySinceEvent(evaluating, any()) } returns null
+                val hostContext = SuperscriptHostContext(json, storage, evaluating)
+
+                When("daysSince is asked for that same placement") {
+                    hostContext.deviceProperty("daysSince", args, callback)
+
+                    Then("the answer is zero") {
+                        val resultSlot = slot<String>()
+                        verify { callback.onResult(capture(resultSlot)) }
+                        assertEquals(json.encodeToString(PassableValue.IntValue(0)), resultSlot.captured)
+                    }
+                }
+            }
+        }
 }
