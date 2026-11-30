@@ -20,6 +20,10 @@ abstract class NetworkService {
     abstract val host: String
     abstract val version: String
 
+    /** `https`; tests point a service at a local server with `http`. */
+    open val scheme: String
+        get() = Api.scheme
+
     suspend inline fun <reified T> get(
         path: String,
         queryItems: List<URLQueryItem>? = null,
@@ -36,6 +40,7 @@ abstract class NetworkService {
                     requestId = requestId,
                     components =
                         NetworkRequestData.Components(
+                            scheme = scheme,
                             host = host,
                             path = version + path,
                             queryItems = queryItems,
@@ -68,6 +73,7 @@ abstract class NetworkService {
                     requestId = requestId,
                     components =
                         NetworkRequestData.Components(
+                            scheme = scheme,
                             host = host,
                             path = version + path,
                             queryItems = queryItems,
@@ -104,6 +110,7 @@ abstract class NetworkService {
                     requestId = requestId,
                     components =
                         NetworkRequestData.Components(
+                            scheme = scheme,
                             host = host,
                             path = version + path,
                             bodyData = body,
@@ -136,6 +143,7 @@ abstract class NetworkService {
                     requestId = requestId,
                     components =
                         NetworkRequestData.Components(
+                            scheme = scheme,
                             host = host,
                             path = version + path,
                             bodyData = body,

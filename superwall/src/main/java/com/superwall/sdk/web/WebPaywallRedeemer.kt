@@ -479,7 +479,8 @@ class WebPaywallRedeemer(
                         subscriptions = emptyList(),
                         nonSubscriptions = emptyList(),
                         userId = userId?.value ?: "",
-                        entitlements = emptyList(),
+                        // The top-level list holds only active entitlements, without the flag.
+                        entitlements = webEntitlementsResponse.entitlements.map { it.copy(isActive = true) },
                         isPlaceholder = false,
                     )
                 }

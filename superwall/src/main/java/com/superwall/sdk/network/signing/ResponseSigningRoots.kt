@@ -21,4 +21,26 @@ internal object ResponseSigningRoots {
             .mapNotNull { StrictBase64.decode(it) }
             .filter { ResponseVerifier.p256PublicKey(it) != null }
             .map { ResponseVerifier.TrustedRoot(it) }
+
+    /**
+     * Why a release can't ship with these roots, or an empty list if it can: both must be set,
+     * each must decode with the same decoder the SDK trusts roots with (canonical base64 of an
+     * uncompressed point on P-256), and they must differ. Checked by `ResponseSigningRootsReleaseTest`
+     * in the release workflow, so no version goes out that can't verify a signed response.
+     */
+    internal fun releaseProblems(
+        active: String?,
+        standby: String?,
+    ): List<String> {
+        val problems = mutableListOf<String>()
+        for ((name, value) in listOf("ACTIVE" to active, "STANDBY" to standby)) {
+            when {
+                value == null -> problems += "$name isn't set: paste the line export-root-key prints"
+                decode(listOf(value)).isEmpty() ->
+                    problems += "$name isn't canonical base64 of an uncompressed P-256 point"
+            }
+        }
+        if (problems.isEmpty() && active == standby) problems += "ACTIVE and STANDBY are the same key"
+        return problems
+    }
 }

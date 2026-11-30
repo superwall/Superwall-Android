@@ -8,4 +8,10 @@ import kotlinx.serialization.Serializable
 data class WebEntitlements(
     @SerialName("customerInfo")
     val customerInfo: CustomerInfo? = null,
+    /**
+     * The user's active entitlements. The server always sends `customerInfo` too; this is the
+     * fallback for a response without it.
+     */
+    @SerialName("entitlements")
+    val entitlements: List<Entitlement> = emptyList(),
 )

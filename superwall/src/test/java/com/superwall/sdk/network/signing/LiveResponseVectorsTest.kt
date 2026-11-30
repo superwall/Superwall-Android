@@ -16,9 +16,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Responses the Superwall services really sent when signing through emulated KMS, recorded by
- * superwall/paywall-next `script/e2b/response-signing-e2e.mjs` (`vectors/live-kms.json` there).
- * Copy a refreshed file into `src/test/resources/response-signing/`; don't edit it by hand.
+ * Responses the Superwall services really sent when signing through emulated KMS (AWS Emulator and
+ * moto), recorded in superwall/paywall-next `packages/response-signing/vectors/live-kms.json`.
+ * Copy that file into `src/test/resources/response-signing/`; don't edit it by hand.
  */
 class LiveResponseVectorsTest {
     private val vectors: JsonObject =

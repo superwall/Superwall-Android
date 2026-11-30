@@ -97,10 +97,20 @@ jobs:
         fi
 
     # Response signing: a release must embed both roots, or no signed response can verify
-    # (apps that enforce signatures would reject every one).
+    # (apps that enforce signatures would reject every one). The test checks them with the SDK's
+    # own decoder; it's skipped unless REQUIRE_RESPONSE_SIGNING_ROOTS=1, so this step also checks
+    # it ran rather than being skipped.
     - name: Check response-signing roots
       if: steps.check-tag.outputs.tag-exists == 'false'
-      run: scripts/check-response-signing-roots.sh
+      env:
+        REQUIRE_RESPONSE_SIGNING_ROOTS: "1"
+      run: |
+        ./gradlew :superwall:testDebugUnitTest --tests 'com.superwall.sdk.network.signing.ResponseSigningRootsReleaseTest'
+        report=superwall/build/test-results/testDebugUnitTest/TEST-com.superwall.sdk.network.signing.ResponseSigningRootsReleaseTest.xml
+        if ! grep -q 'tests="1" skipped="0" failures="0" errors="0"' "$report"; then
+          echo "::error::ResponseSigningRootsReleaseTest didn't run and pass; see $report"
+          exit 1
+        fi
 
     - name: Import GPG key
       if: steps.check-tag.outputs.tag-exists == 'false'

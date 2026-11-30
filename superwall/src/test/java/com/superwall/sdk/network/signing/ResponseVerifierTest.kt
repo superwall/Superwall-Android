@@ -185,6 +185,65 @@ class ResponseVerifierTest {
     }
 
     @Test
+    fun `the release check refuses anything the SDK wouldn't trust`() {
+        Given("two real roots") {
+            val (active, standby) = vectorRoots
+            Then("they pass") { assertTrue(ResponseSigningRoots.releaseProblems(active, standby).isEmpty()) }
+            Then("a missing, duplicated, off-curve or non-canonical root fails") {
+                val point = base64(active)
+                val offCurve = StrictBase64.encode(point.copyOf().also { it[64] = (it[64].toInt() xor 1).toByte() })
+                // The same 65 bytes with a non-zero unused bit in the character before the "=".
+                val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                val last = alphabet.indexOf(active[active.length - 2])
+                val nonCanonical = active.dropLast(2) + alphabet[last xor 1] + "="
+                assertEquals(1, ResponseSigningRoots.releaseProblems(null, standby).size)
+                assertEquals(2, ResponseSigningRoots.releaseProblems(null, null).size)
+                assertEquals(1, ResponseSigningRoots.releaseProblems(active, active).size)
+                assertEquals(1, ResponseSigningRoots.releaseProblems(active, offCurve).size)
+                assertEquals(1, ResponseSigningRoots.releaseProblems(nonCanonical, standby).size)
+                assertNull(StrictBase64.decode(nonCanonical))
+            }
+        }
+    }
+
+    @Test
+    fun `signatures must be strict DER`() {
+        Given("DER signatures in and out of the strict form") {
+            val r = ByteArray(32) { 0x11 }
+            val s = ByteArray(32) { 0x22 }
+            fun integer(content: ByteArray) = byteArrayOf(0x02, content.size.toByte()) + content
+            fun sequence(content: ByteArray) = byteArrayOf(0x30, content.size.toByte()) + content
+            val strict = sequence(integer(r) + integer(s))
+            Then("the strict form passes") {
+                assertTrue(ResponseVerifier.isStrictDerSignature(strict))
+                // A leading zero is required before a byte with the top bit set.
+                val high = ByteArray(32) { 0x81.toByte() }
+                assertTrue(ResponseVerifier.isStrictDerSignature(sequence(integer(byteArrayOf(0) + high) + integer(s))))
+            }
+            Then("everything else fails") {
+                val rejected =
+                    listOf(
+                        // Long-form lengths below 128, with or without a leading zero byte.
+                        byteArrayOf(0x30, 0x81.toByte(), strict[1]) + strict.copyOfRange(2, strict.size),
+                        byteArrayOf(0x30, 0x82.toByte(), 0x00, strict[1]) + strict.copyOfRange(2, strict.size),
+                        // An unneeded leading zero, a negative integer, an empty integer.
+                        sequence(integer(byteArrayOf(0) + r) + integer(s)),
+                        sequence(integer(byteArrayOf(0x81.toByte()) + r.copyOf(31)) + integer(s)),
+                        sequence(byteArrayOf(0x02, 0x00) + integer(s)),
+                        // 33 bytes of magnitude.
+                        sequence(integer(byteArrayOf(0x01) + r) + integer(s)),
+                        // Trailing bytes inside and after the sequence, a truncated one, nothing.
+                        sequence(integer(r) + integer(s) + byteArrayOf(0)),
+                        strict + byteArrayOf(0),
+                        strict.copyOf(strict.size - 1),
+                        ByteArray(0),
+                    )
+                for (der in rejected) assertTrue(!ResponseVerifier.isStrictDerSignature(der))
+            }
+        }
+    }
+
+    @Test
     fun `base64 is strict and round-trips`() {
         Given("byte arrays of every length remainder") {
             Then("they round-trip") {

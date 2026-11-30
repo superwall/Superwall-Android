@@ -677,9 +677,9 @@ class DependencyContainer internal constructor(
         // Checks the signature on config and entitlements responses; see ResponseSignatureCheck.
         val responseSignatureCheck =
             ResponseSignatureCheck(
-                isEnforced = {
-                    this::configManager.isInitialized && configManager.options.shouldEnforceResponseSignatures
-                },
+                // From the options the app passed, which exist before anything is fetched, so no
+                // response is ever checked report-only by mistake.
+                isEnforced = { options.shouldEnforceResponseSignatures },
                 report = { failure -> ioScope.launch { trackEvent(failure) } },
             )
         val httpConnection =

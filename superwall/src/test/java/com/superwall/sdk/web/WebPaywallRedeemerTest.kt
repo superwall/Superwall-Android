@@ -737,6 +737,62 @@ class WebPaywallRedeemerTest {
         }
 
     @Test
+    fun `a signed answer without customerInfo uses its top-level entitlements as active`() =
+        runTest(testDispatcher) {
+            Given("an entitlements answer with entitlements but no customerInfo") {
+                coEvery {
+                    network.webEntitlementsByUserId(any(), any())
+                } returns Either.Success(WebEntitlements(customerInfo = null, entitlements = listOf(Entitlement("pro"))))
+                redeemer =
+                    WebPaywallRedeemer(
+                        context,
+                        IOScope(testDispatcher),
+                        deepLinkReferrer,
+                        network,
+                        storage,
+                        customerInfoManager = mockk(relaxed = true),
+                        factory = TestFactory(),
+                    )
+                val result = When("checking for web entitlements") { redeemer.checkForWebEntitlements(getUserId(), getDeviceId()) }
+                Then("the user keeps them, active, rather than getting none") {
+                    assertEquals(setOf(Entitlement("pro", isActive = true)), (result as Either.Success).value)
+                }
+            }
+        }
+
+    @Test
+    fun `a failed poll keeps the subscription status and stores nothing`() =
+        runTest(testDispatcher) {
+            Given("a user with access, and an entitlements poll whose signature is rejected") {
+                mutableEntitlements = mutableSetOf(normalEntitlement)
+                val published = mutableListOf<Set<Entitlement>>()
+                coEvery {
+                    network.webEntitlementsByUserId(any(), any())
+                } returns Either.Failure(NetworkError.InvalidResponseSignature("invalid_signature"))
+                coEvery {
+                    network.webEntitlementsByDeviceID(any())
+                } returns Either.Failure(NetworkError.InvalidResponseSignature("invalid_signature"))
+                redeemer =
+                    WebPaywallRedeemer(
+                        context,
+                        IOScope(testDispatcher),
+                        deepLinkReferrer,
+                        network,
+                        storage,
+                        customerInfoManager = mockk(relaxed = true),
+                        factory = TestFactory(setWebEntitlementsFn = { published.add(it) }),
+                    )
+                When("the poll runs") { redeemer.refreshWebEntitlements() }
+                Then("access, stored web entitlements and the fetch date are untouched") {
+                    assertEquals(setOf(normalEntitlement), mutableEntitlements)
+                    assertTrue(published.isEmpty())
+                    verify(exactly = 0) { storage.write(LatestWebCustomerInfo, any()) }
+                    verify(exactly = 0) { storage.write(LastWebEntitlementsFetchDate, any()) }
+                }
+            }
+        }
+
+    @Test
     fun `test checkForWebEntitlements with successful responses`() =
         runTest(testDispatcher) {
             Given("a WebPaywallRedeemer with successful web entitlements responses") {

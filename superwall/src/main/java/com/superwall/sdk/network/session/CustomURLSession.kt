@@ -67,26 +67,32 @@ class CustomHttpUrlConnection(
             isRetryingCallback = isRetryingCallback,
         ) {
             val requestData = buildRequestData()
+            // A signed response is checked as received, before any interceptor, and decoded from
+            // exactly the bytes that were checked.
+            var verifiedBody: String? = null
             requestExecutor
                 .execute(requestData)
-                .map {
+                .flatMap { received ->
+                    val signatureFailure = signatureError(requestData, received)
+                    if (signatureFailure != null) {
+                        Either.Failure(signatureFailure)
+                    } else {
+                        if (requestData.signedAs != null) {
+                            verifiedBody = received.body?.toString(Charsets.UTF_8) ?: received.responseMessage
+                        }
+                        Either.Success<RequestResult, NetworkError>(received)
+                    }
+                }.map {
                     if (interceptors.isNotEmpty()) {
                         interceptors.fold(it, { res, interceptor -> interceptor(res) })
                     } else {
                         it
                     }
-                }.flatMap { result ->
-                    val signatureFailure = signatureError(requestData, result)
-                    if (signatureFailure != null) {
-                        Either.Failure(signatureFailure)
-                    } else {
-                        Either.Success<RequestResult, NetworkError>(result)
-                    }
                 }.flatMap {
                     try {
                         Either.Success(
                             this.json.decodeFromString<Response>(
-                                it.responseMessage,
+                                verifiedBody ?: it.responseMessage,
                             ),
                         )
                     } catch (e: Throwable) {

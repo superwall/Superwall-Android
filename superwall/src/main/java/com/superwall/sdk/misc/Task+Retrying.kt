@@ -38,6 +38,9 @@ suspend fun <T> retrying(
                     }
                 }
             } catch (e: Throwable) {
+                // A response whose signature didn't verify would fail the same way again: fail now
+                // rather than spend the retries (and their back-off) on it.
+                if (e is NetworkError.InvalidResponseSignature) return@run Either.Failure(e)
                 isRetryingCallback?.invoke()
                 val delayTime = TaskRetryLogic.delay(attempt, maxRetryCount) ?: break
                 delay(delayTime)
