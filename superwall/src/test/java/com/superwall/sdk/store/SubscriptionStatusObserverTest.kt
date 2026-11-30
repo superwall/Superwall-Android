@@ -11,6 +11,7 @@ import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.models.customer.CustomerInfo
 import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
+import com.superwall.sdk.store.abstractions.product.receipt.LatestSubscriptionState
 import com.superwall.sdk.storage.LatestCustomerInfo
 import com.superwall.sdk.storage.Storage
 import com.superwall.sdk.storage.StoredSubscriptionStatus
@@ -120,6 +121,21 @@ class SubscriptionStatusObserverTest {
             Then("same kinds and same entitlements compare equal") {
                 assertTrue(same(SubscriptionStatus.Inactive, SubscriptionStatus.Inactive))
                 assertTrue(same(SubscriptionStatus.Active(setOf(pro)), SubscriptionStatus.Active(setOf(pro.copy(productIds = setOf("x"))))))
+            }
+            And("metadata changes alone, such as a renewal or billing retry, compare equal, as on iOS") {
+                val renewing = pro.copy(willRenew = true, state = LatestSubscriptionState.SUBSCRIBED)
+                assertTrue(
+                    same(
+                        SubscriptionStatus.Active(setOf(renewing)),
+                        SubscriptionStatus.Active(setOf(renewing.copy(state = LatestSubscriptionState.BILLING_RETRY))),
+                    ),
+                )
+                assertTrue(
+                    same(
+                        SubscriptionStatus.Active(setOf(renewing)),
+                        SubscriptionStatus.Active(setOf(renewing.copy(renewedAt = java.util.Date(1_700_000_000_000)))),
+                    ),
+                )
             }
             And("different kinds, ids, counts or user-facing fields do not") {
                 assertFalse(same(SubscriptionStatus.Unknown, SubscriptionStatus.Inactive))

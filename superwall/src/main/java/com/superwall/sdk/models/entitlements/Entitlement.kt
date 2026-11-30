@@ -170,9 +170,10 @@ data class Entitlement(
      * Returns `true` if this entitlement differs from [other] on any field other than
      * the product identifiers (`productIds`, `latestProductId`).
      *
-     * Used to dedupe re-emissions where billing enrichment refills product fields but
-     * the user-facing entitlement state (id, active, dates, renewal, store, …) is unchanged.
+     * The SDK no longer uses it: subscription status changes are deduped on each
+     * entitlement's id, type and `isActive` alone, as on iOS.
      */
+    @Deprecated("No longer used by the SDK; compare id, type and isActive instead.")
     fun isDistinct(other: Entitlement): Boolean =
         id != other.id ||
             type != other.type ||
