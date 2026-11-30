@@ -1,5 +1,6 @@
 package com.superwall.sdk.analytics.internal
 
+import android.annotation.SuppressLint
 import com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent
 import com.superwall.sdk.analytics.internal.trackable.PrivateSuperwallEvent
 import com.superwall.sdk.analytics.internal.trackable.Trackable
@@ -20,7 +21,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import org.threeten.bp.LocalDateTime
 import org.threeten.bp.ZoneOffset
+import com.superwall.sdk.utilities.isoString
 import java.net.URI
+import java.net.URL
 import java.util.*
 
 sealed class TrackingLogic {
@@ -143,24 +146,70 @@ sealed class TrackingLogic {
             input?.let { value ->
                 when (value) {
                     is List<*> -> null
-                    is Map<*, *> -> value
+                    is Map<*, *> -> withoutNonFiniteNumbers(value)
                     is String -> value
-                    is Int, is Float, is Double, is Long, is Boolean -> value
-                    is JsonElement -> value.convertFromJsonElement()
-                    else -> {
-                        try {
+                    is Double -> value.takeIf { it.isFinite() }
+                    is Float -> value.takeIf { it.isFinite() }
+                    is Int, is Long, is Boolean -> value
+                    is JsonElement -> value.convertFromJsonElement()?.let { withoutNonFiniteNumbers(it) }
+                    is Date -> value.isoString()
+                    is LocalDateTime -> Date(value.atZone(ZoneOffset.UTC).toInstant().toEpochMilli()).isoString()
+                    is URI -> value.toASCIIString()
+                    is URL -> value.toUriOrNull()?.toASCIIString() ?: value.toString()
+                    else ->
+                        javaTimeIsoString(value) ?: try {
                             Json.encodeToString(value)
                             value
                         } catch (e: SerializationException) {
                             when (value) {
-                                is LocalDateTime -> value.atZone(ZoneOffset.UTC).toInstant().toEpochMilli()
-                                is URI -> value.toString()
                                 is PaywallURL -> value.toString()
                                 else -> null
                             }
                         }
-                    }
                 }
+            }
+
+        /**
+         * JSON has no NaN or infinity, so a non-finite number would make the whole
+         * `/events` batch fail to encode. Drops them, in nested maps and lists too.
+         */
+        private fun withoutNonFiniteNumbers(value: Any): Any? =
+            when (value) {
+                is Double -> value.takeIf { it.isFinite() }
+                is Float -> value.takeIf { it.isFinite() }
+                is Map<*, *> ->
+                    value.entries
+                        .mapNotNull { (key, nested) ->
+                            if (nested == null) {
+                                key to null
+                            } else {
+                                withoutNonFiniteNumbers(nested)?.let { key to it }
+                            }
+                        }.toMap()
+                is List<*> -> value.mapNotNull { nested -> nested?.let { withoutNonFiniteNumbers(it) } }
+                else -> value
+            }
+
+        /** `java.time` types need API 26, so they're matched by name before the cast. */
+        @SuppressLint("NewApi")
+        private fun javaTimeIsoString(value: Any): String? {
+            val epochMillis =
+                when (value::class.java.name) {
+                    "java.time.Instant" -> (value as java.time.Instant).toEpochMilli()
+                    "java.time.ZonedDateTime" -> (value as java.time.ZonedDateTime).toInstant().toEpochMilli()
+                    "java.time.OffsetDateTime" -> (value as java.time.OffsetDateTime).toInstant().toEpochMilli()
+                    "java.time.LocalDateTime" ->
+                        (value as java.time.LocalDateTime).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+                    else -> return null
+                }
+            return Date(epochMillis).isoString()
+        }
+
+        private fun URL.toUriOrNull(): URI? =
+            try {
+                toURI()
+            } catch (e: Exception) {
+                null
             }
 
         @Throws(Exception::class)
@@ -244,3 +293,4 @@ sealed class TrackingLogic {
         }
     }
 }
+

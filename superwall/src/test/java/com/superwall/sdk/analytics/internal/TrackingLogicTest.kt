@@ -69,10 +69,8 @@ class TrackingLogicTest {
             assertEquals("event_a", parameters.audienceFilterParams["event_name"])
             assertEquals("session-123", parameters.delegateParams["app_session_id"])
             assertEquals(false, parameters.audienceFilterParams["\$is_standard_event"])
-            assertEquals(
-                now.atZone(org.threeten.bp.ZoneOffset.UTC).toInstant().toEpochMilli(),
-                parameters.delegateParams["date_value"],
-            )
+            // An ISO-8601 UTC string, as iOS sends dates.
+            assertEquals("2024-01-01T10:00:00.000Z", parameters.delegateParams["date_value"])
             assertEquals("https://example.com", parameters.delegateParams["uri_value"])
         }
 
@@ -146,6 +144,109 @@ class TrackingLogicTest {
                 isSandbox = false,
             ),
         )
+    }
+
+    /** Golden values shared with iOS's TrackingLogicTests.processParameters_dates_matchAndroid. */
+    @Test
+    fun processParameters_sendsDatesAndUrlsAsIosDoes() =
+        runBlocking {
+            val trackable =
+                TrackableTestUtils.fakeTrackable(
+                    rawName = "evt",
+                    audienceParams =
+                        mapOf(
+                            "date" to java.util.Date(1_700_000_000_123L),
+                            "epoch" to java.util.Date(0),
+                            "instant" to java.time.Instant.ofEpochMilli(1_700_000_000_123L),
+                            "zoned" to java.time.ZonedDateTime.of(2023, 11, 14, 23, 13, 20, 123_000_000, java.time.ZoneOffset.ofHours(1)),
+                            "local" to java.time.LocalDateTime.of(2023, 11, 14, 22, 13, 20, 123_000_000),
+                            "url" to java.net.URL("https://x.com/a?b=1"),
+                            "uri" to URI("https://x.com/%C3%BC"),
+                            "unicode_uri" to URI(null, "x.com", "/ü", null),
+                        ),
+                    superwallParams = emptyMap(),
+                )
+
+            val parameters = TrackingLogic.processParameters(trackable, appSessionId = "s")
+
+            listOf("date", "instant", "zoned", "local").forEach { key ->
+                assertEquals(key, "2023-11-14T22:13:20.123Z", parameters.audienceFilterParams[key])
+                assertEquals(key, "2023-11-14T22:13:20.123Z", parameters.delegateParams[key])
+            }
+            assertEquals("1970-01-01T00:00:00.000Z", parameters.audienceFilterParams["epoch"])
+            assertEquals("https://x.com/a?b=1", parameters.audienceFilterParams["url"])
+            assertEquals("https://x.com/%C3%BC", parameters.audienceFilterParams["uri"])
+            assertEquals("//x.com/%C3%BC", parameters.audienceFilterParams["unicode_uri"])
+        }
+
+    @Test
+    fun processParameters_dropsNonFiniteNumbersAtAnyDepth() =
+        runBlocking {
+            val trackable =
+                TrackableTestUtils.fakeTrackable(
+                    rawName = "evt",
+                    audienceParams =
+                        mapOf(
+                            "nan" to Double.NaN,
+                            "inf" to Double.POSITIVE_INFINITY,
+                            "neg_inf" to Float.NEGATIVE_INFINITY,
+                            "finite" to 1.5,
+                            "nested" to mapOf("nan" to Double.NaN, "ok" to 2, "deeper" to mapOf("inf" to Double.NEGATIVE_INFINITY)),
+                            "json" to Json.parseToJsonElement("{\"a\":1}"),
+                        ),
+                    superwallParams = emptyMap(),
+                )
+
+            val parameters = TrackingLogic.processParameters(trackable, appSessionId = "s")
+
+            assertFalse(parameters.audienceFilterParams.containsKey("nan"))
+            assertFalse(parameters.audienceFilterParams.containsKey("inf"))
+            assertFalse(parameters.delegateParams.containsKey("neg_inf"))
+            assertEquals(1.5, parameters.audienceFilterParams["finite"])
+            assertEquals(mapOf("ok" to 2, "deeper" to emptyMap<String, Any>()), parameters.audienceFilterParams["nested"])
+
+            // The whole event can now be encoded for /events.
+            val body =
+                com.superwall.sdk.network.encodeEvents(
+                    com.superwall.sdk.models.events.EventsRequest(
+                        listOf(EventData(name = "evt", parameters = parameters.audienceFilterParams, createdAt = java.util.Date(0))),
+                    ),
+                    com.superwall.sdk.network.JsonFactory.JSON,
+                )
+            assertTrue(body.contains("\"finite\":1.5"))
+        }
+
+    @Test
+    fun encodeEvents_dropsOnlyTheEventThatCantBeEncoded() {
+        val good = EventData(id = "good", name = "good", parameters = mapOf("k" to 1), createdAt = java.util.Date(0))
+        val bad = EventData(id = "bad", name = "bad", parameters = mapOf("k" to Double.NaN), createdAt = java.util.Date(0))
+
+        val body =
+            com.superwall.sdk.network.encodeEvents(
+                com.superwall.sdk.models.events.EventsRequest(listOf(good, bad, good.copy(id = "good2"))),
+                com.superwall.sdk.network.JsonFactory.JSON,
+            )
+
+        val events =
+            Json
+                .parseToJsonElement(body)
+                .let { it as kotlinx.serialization.json.JsonObject }["events"] as kotlinx.serialization.json.JsonArray
+        assertEquals(
+            listOf("good", "good2"),
+            events.map { (it as kotlinx.serialization.json.JsonObject)["event_id"]!!.toString().trim('"') },
+        )
+    }
+
+    @Test
+    fun eventData_createdAtIsUtcWithZoneDesignator() {
+        val body =
+            com.superwall.sdk.network.JsonFactory.JSON.encodeToString(
+                EventData.serializer(),
+                EventData(id = "id", name = "evt", parameters = emptyMap(), createdAt = java.util.Date(1_700_000_000_123L)),
+            )
+        assertTrue(body, body.contains("\"created_at\":\"2023-11-14T22:13:20.123Z\""))
+        val decoded = com.superwall.sdk.network.JsonFactory.JSON.decodeFromString(EventData.serializer(), body)
+        assertEquals(1_700_000_000_123L, decoded.createdAt.time)
     }
 
     @Test
