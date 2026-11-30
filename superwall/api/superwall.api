@@ -11683,7 +11683,10 @@ public final class com/superwall/sdk/paywall/view/PaywallViewState$Updates$Initi
 
 public final class com/superwall/sdk/paywall/view/PaywallViewState$Updates$MergePaywall : com/superwall/sdk/paywall/view/PaywallViewState$Updates {
 	public fun <init> (Lcom/superwall/sdk/models/paywall/Paywall;)V
+	public fun <init> (Lcom/superwall/sdk/models/paywall/Paywall;Z)V
+	public synthetic fun <init> (Lcom/superwall/sdk/models/paywall/Paywall;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getFrom ()Lcom/superwall/sdk/models/paywall/Paywall;
+	public final fun getIncludeFeatureGating ()Z
 }
 
 public final class com/superwall/sdk/paywall/view/PaywallViewState$Updates$PresentationWillBegin : com/superwall/sdk/paywall/view/PaywallViewState$Updates {
