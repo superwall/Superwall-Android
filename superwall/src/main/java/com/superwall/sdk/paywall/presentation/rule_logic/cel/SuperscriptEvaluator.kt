@@ -180,11 +180,11 @@ internal fun <T : Any> Map<String, T>.toPassableValue(): PassableValue.MapValue 
 internal fun Any.toPassableValue(): PassableValue =
     when (this) {
         is Int -> PassableValue.IntValue(this)
-        is Long -> PassableValue.UIntValue(this.toULong())
+        is Long -> PassableValue.IntValue(this)
         is ULong -> PassableValue.UIntValue(this)
         is Float -> PassableValue.FloatValue(this.toDouble())
         is Double -> PassableValue.FloatValue(this)
-        is String -> PassableValue.StringValue(this.replace("$", ""))
+        is String -> PassableValue.StringValue(this)
         is ByteArray -> PassableValue.BytesValue(this)
         is Boolean -> PassableValue.BoolValue(this)
         is List<*> ->
@@ -266,7 +266,7 @@ private fun JsonElement.toPassableValue(): PassableValue =
                 this.isString -> PassableValue.StringValue(this.content)
                 this.booleanOrNull != null -> PassableValue.BoolValue(this.boolean)
                 this.intOrNull != null -> PassableValue.IntValue(this.int)
-                this.longOrNull != null -> PassableValue.UIntValue(this.long.toULong())
+                this.longOrNull != null -> PassableValue.IntValue(this.long)
                 this.doubleOrNull != null -> PassableValue.FloatValue(this.double)
                 else -> PassableValue.StringValue(this.content)
             }
