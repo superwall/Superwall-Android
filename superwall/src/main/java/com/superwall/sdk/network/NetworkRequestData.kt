@@ -21,6 +21,7 @@ class NetworkRequestData<Response>(
     val timeout: Duration?
 ) where Response : @Serializable Any {
     /** Set for endpoints whose responses the backend signs; see `ResponseSignatureCheck`. */
+    @PublishedApi
     internal var signedAs: SignedResponse? = null
 
     /** The `X-Superwall-Nonce` this request sends (entitlements), or empty. */
