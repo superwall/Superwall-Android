@@ -152,6 +152,17 @@ class WebCodeRedemptionPaywallTest {
         }
 
     @Test
+    fun `an expired web entitlement doesn't count as restored`() =
+        runTest {
+            val expiredPro = Entitlement(id = "pro", isActive = false)
+            given(RedemptionResult.InvalidCode("c7"), granted = listOf(expiredPro), paywallOffers = setOf(pro, gold))
+            every { factory.getActiveDeviceEntitlements() } returns setOf(gold)
+            redeem("c7")
+            coVerify(exactly = 0) { factory.triggerRestoreInPaywall() }
+            verify(exactly = 1) { factory.trackRestorationFailed(any()) }
+        }
+
+    @Test
     fun `a second code redemption while one runs on the paywall returns straight away`() =
         runTest {
             given(RedemptionResult.InvalidCode("c6"), granted = emptyList(), paywallOffers = setOf(pro))

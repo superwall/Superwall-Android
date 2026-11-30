@@ -48,6 +48,12 @@ class RestoreStateTest {
     }
 
     @Test
+    fun `a paywall offering no entitlements needs an active entitlement to be restored`() {
+        assertTrue(outcome(paywall = emptySet(), offersWebRestore = true) is RestoreOutcome.Failed)
+        assertEquals(RestoreOutcome.Restored, outcome(active = setOf("pro"), paywall = emptySet(), offersWebRestore = true))
+    }
+
+    @Test
     fun `a failed restore fails even when the web restore is offered`() {
         assertTrue(
             outcome(result = RestorationResult.Failed(null), active = setOf("pro"), offersWebRestore = true) is RestoreOutcome.Failed,

@@ -410,7 +410,11 @@ class WebPaywallRedeemer(
         if (!factory.isPaywallVisible() || factory.isPaymentSheetOpen()) return
         val paywallEntitlementIds = factory.currentPaywallEntitlements().map { it.id }.toSet()
         if (paywallEntitlementIds.isEmpty()) return
-        val heldIds = (webEntitlements + factory.getActiveDeviceEntitlements()).map { it.id }.toSet()
+        // Only active entitlements count: an expired web entitlement restores nothing.
+        val heldIds =
+            (webEntitlements.filter { it.isActive } + factory.getActiveDeviceEntitlements())
+                .map { it.id }
+                .toSet()
         if (heldIds.containsAll(paywallEntitlementIds)) {
             factory.triggerRestoreInPaywall()
         } else {

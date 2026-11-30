@@ -275,7 +275,7 @@ internal sealed class RestoreOutcome {
     companion object {
         /**
          * @param paywallEntitlementIds the entitlements of the paywall that restored, or `null`
-         * outside a paywall.
+         * outside a paywall. Empty is treated like `null`.
          * @param offersWebRestore web checkout has a restore page and the app shows the web
          * restoration alert.
          */
@@ -286,7 +286,9 @@ internal sealed class RestoreOutcome {
             offersWebRestore: Boolean,
         ): RestoreOutcome {
             val hasRestored = restorationResult is RestorationResult.Restored
-            if (offersWebRestore && hasRestored && paywallEntitlementIds != null) {
+            // A paywall offering no entitlements can't be covered, so it gets the plain check below:
+            // a restore that leaves nothing active is a failure.
+            if (offersWebRestore && hasRestored && !paywallEntitlementIds.isNullOrEmpty()) {
                 return if (activeEntitlementIds.containsAll(paywallEntitlementIds)) {
                     Restored
                 } else {

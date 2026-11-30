@@ -23,8 +23,8 @@ import kotlin.coroutines.coroutineContext
  * caller's coroutine rather than on the actor; only its state changes go through the actor.
  * Restores run one at a time, in the order they were asked for, as on iOS, so two taps on
  * restore don't run two purchase controller restores and show two alerts. A restore started
- * from inside one (the app's purchase controller restoring through Superwall) runs straight
- * away, as it would otherwise wait on itself.
+ * from inside one, and a restore the app starts outside a paywall with its own purchase
+ * controller, run straight away, as either could otherwise wait on itself.
  */
 internal class RestoreFlow(
     override val dependencies: TransactionDependencies,
@@ -43,7 +43,11 @@ internal class RestoreFlow(
             runInline(RestoreState.Actions.Restore(paywallView, presentsFailureAlert, result))
             return result.await()
         }
-        if (coroutineContext[RunningRestore] != null) return perform()
+        // As on iOS, an app-started restore with the app's own purchase controller runs straight
+        // away: the controller may restore through the SDK from inside a paywall's restore,
+        // including from another coroutine (the callback API), which would wait on itself.
+        val isFromPurchaseController = paywallView == null && dependencies.factory.makeHasExternalPurchaseController()
+        if (isFromPurchaseController || coroutineContext[RunningRestore] != null) return perform()
         return queue.withLock { withContext(RunningRestore()) { perform() } }
     }
 

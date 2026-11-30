@@ -26,6 +26,9 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -262,6 +265,34 @@ class RestoreFlowTest {
                     Then("both finish") {
                         assertTrue(result is RestorationResult.Restored)
                         assertEquals(2, depth)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a purchase controller restoring through the callback API from inside a paywall restore doesn't deadlock`() =
+        runTest {
+            Given("an external purchase controller that restores through the SDK from another coroutine") {
+                every { factory.makeHasExternalPurchaseController() } returns true
+                status = SubscriptionStatus.Active(setOf(Entitlement("pro")))
+                var calls = 0
+                coEvery { purchaseController.restorePurchases() } coAnswers {
+                    calls++
+                    if (calls == 1) {
+                        // Superwall.restorePurchases(onFinished) launches on its own scope, so the
+                        // nested restore doesn't carry the outer one's coroutine context.
+                        CoroutineScope(Dispatchers.Default).async { flow.restore(null, presentsFailureAlert = false) }.await()
+                    }
+                    RestorationResult.Restored()
+                }
+
+                When("the paywall restores") {
+                    val result = withContext(Dispatchers.Default) { withTimeout(10_000) { flow.restore(paywall("pro"), presentsFailureAlert = true) } }
+
+                    Then("both restores finish") {
+                        assertTrue(result is RestorationResult.Restored)
+                        assertEquals(2, calls)
                     }
                 }
             }
