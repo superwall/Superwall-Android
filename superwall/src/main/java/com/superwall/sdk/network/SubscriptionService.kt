@@ -74,17 +74,17 @@ class SubscriptionService(
         userId: UserId?,
         deviceId: DeviceVendorId,
     ) = signedGet<WebEntitlements>(
-        "users/${userId?.value ?: deviceId.value}/entitlements",
+        entitlementsPath(userId?.value ?: deviceId.value),
         signedAs = entitlementsSignedAs(userId?.value ?: deviceId.value, deviceId),
-        queryItems = listOf(URLQueryItem("deviceId", deviceId.value)),
+        queryItems = listOf(URLQueryItem("deviceId", encodeUriComponent(deviceId.value))),
         timeout = 5.seconds,
     )
 
     suspend fun webEntitlementsByDeviceId(deviceId: DeviceVendorId) =
         signedGet<WebEntitlements>(
-            "users/${deviceId.value}/entitlements",
+            entitlementsPath(deviceId.value),
             signedAs = entitlementsSignedAs(deviceId.value, deviceId),
-            queryItems = listOf(URLQueryItem("deviceId", deviceId.value)),
+            queryItems = listOf(URLQueryItem("deviceId", encodeUriComponent(deviceId.value))),
             timeout = 5.seconds,
         )
 
@@ -94,4 +94,5 @@ class SubscriptionService(
     ) = SignedResponse(ResponseVerifier.Endpoint.ENTITLEMENTS, subject, deviceId.value)
 
     suspend fun getProducts() = get<SuperwallProductsResponse>("products")
+
 }

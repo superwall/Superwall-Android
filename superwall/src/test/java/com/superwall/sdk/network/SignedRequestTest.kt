@@ -43,6 +43,8 @@ class SignedRequestTest {
         val nonce: String?,
         val apiKey: String?,
         val body: ByteArray,
+        /** The request target as sent: path and query, still percent-encoded. */
+        val target: String = "",
     )
 
     private class Reply(
@@ -75,7 +77,7 @@ class SignedRequestTest {
     private fun answer(socket: Socket) {
         val input = BufferedInputStream(socket.getInputStream())
         val headers = mutableMapOf<String, String>()
-        readLine(input) // request line
+        val target = readLine(input).split(" ").getOrElse(1) { "" }
         while (true) {
             val line = readLine(input)
             if (line.isEmpty()) break
@@ -95,6 +97,7 @@ class SignedRequestTest {
                 nonce = headers["x-superwall-nonce"],
                 apiKey = headers["authorization"]?.removePrefix("Bearer "),
                 body = body,
+                target = target,
             )
         received += request
         val answer = reply(request)
@@ -274,6 +277,60 @@ class SignedRequestTest {
                     }
                     val result = redeem(service(enforce = true))
                     assertEquals("malformed_header", ((result as Either.Failure).error as NetworkError.InvalidResponseSignature).reason)
+                }
+            }
+        }
+
+    @Test
+    fun `user IDs are percent-encoded so the server reads exactly that ID`() {
+        Given("IDs with characters a path or query would otherwise change") {
+            Then("each encodes to what decodes back to it, and plain IDs are unchanged") {
+                assertEquals("user_1-a.b~c", encodeUriComponent("user_1-a.b~c"))
+                assertEquals("a%2541", encodeUriComponent("a%41"))
+                assertEquals("a%2F1%3Fx%23y", encodeUriComponent("a/1?x#y"))
+                assertEquals("user%20%C3%A9%2B%40%2A", encodeUriComponent("user é+@*"))
+                assertEquals("%24SuperwallDevice%3AABC", encodeUriComponent("\$SuperwallDevice:ABC"))
+                assertEquals("users/a%2541/entitlements", entitlementsPath("a%41"))
+            }
+        }
+    }
+
+    @Test
+    fun `entitlements for an ID with reserved characters are fetched and verified for exactly that ID`() =
+        runBlocking {
+            Given("a server that decodes the path and query as the backend does, and signs for what it read") {
+                val userId = "a%41/b é+@?#"
+                val deviceId = "\$SuperwallDevice:ABC 1"
+                val read = CopyOnWriteArrayList<Pair<String, String>>()
+                reply = { request ->
+                    val (path, query) = request.target.split("?", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                    // The encoding never writes a bare "+", so URLDecoder's "+" rule doesn't apply.
+                    val subject =
+                        java.net.URLDecoder.decode(path.removePrefix("/v1/users/").removeSuffix("/entitlements"), "UTF-8")
+                    val queryDeviceId = java.net.URLDecoder.decode(query.removePrefix("deviceId="), "UTF-8")
+                    read += subject to queryDeviceId
+                    val context =
+                        ResponseVerifier.Context(
+                            ResponseVerifier.Endpoint.ENTITLEMENTS,
+                            request.apiKey!!,
+                            subject,
+                            queryDeviceId,
+                            request.nonce!!,
+                        )
+                    Reply("""{"ok":"yes"}""", listOf(signer.header(context, """{"ok":"yes"}""".toByteArray())))
+                }
+                val result =
+                    When("the SDK fetches that user's entitlements with signatures enforced") {
+                        service(enforce = true).signedGet<Answer>(
+                            entitlementsPath(userId),
+                            signedAs = SignedResponse(ResponseVerifier.Endpoint.ENTITLEMENTS, userId, deviceId),
+                            queryItems = listOf(URLQueryItem("deviceId", encodeUriComponent(deviceId))),
+                            retryCount = 0,
+                        )
+                    }
+                Then("the server read exactly the user and device IDs, and the answer verifies") {
+                    assertEquals(listOf(userId to deviceId), read.toList())
+                    assertEquals(Either.Success<Answer, NetworkError>(Answer("yes")), result)
                 }
             }
         }

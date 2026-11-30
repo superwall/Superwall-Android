@@ -10,6 +10,7 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 
 ## Fixes
 - Fixes web entitlements being cleared when a refresh of them failed, for example while the device was offline or the server returned an error. A failed refresh was treated as "no entitlements", which removed the user's web purchases and could downgrade their subscription status until the next successful refresh. The SDK now keeps the web entitlements it had.
+- Fixes web entitlements not refreshing for a user ID containing `%`, `/`, `?`, `#` or a space. The ID went into the request URL unencoded, so the server read a different ID (for example `a%41` as `aA`) or couldn't route the request. It's now percent-encoded, as on iOS; other user IDs are unaffected.
 
 ## 2.11.0
 
