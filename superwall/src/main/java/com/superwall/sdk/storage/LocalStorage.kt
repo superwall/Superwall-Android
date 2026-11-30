@@ -244,6 +244,12 @@ open class LocalStorage internal constructor(
         }
     }
 
+    open fun saveUnsentAssignments(experimentIds: Set<ExperimentID>) {
+        write(UnsentAssignments, experimentIds)
+    }
+
+    open fun getUnsentAssignments(): Set<ExperimentID> = read(UnsentAssignments) ?: emptySet()
+
     //endregion
 
     //region Cache Reading & Writing

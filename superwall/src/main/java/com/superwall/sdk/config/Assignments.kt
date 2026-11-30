@@ -21,7 +21,10 @@ class Assignments(
     private val ioScope: CoroutineScope,
     unconfirmedAssignments: Map<ExperimentID, Experiment.Variant> = emptyMap(),
 ) {
-    // A memory store of assignments that are yet to be confirmed.
+    private val lock = Any()
+
+    // A memory store of assignments that are yet to be confirmed. Kept while their
+    // variant is still in the experiment, so a config refresh doesn't re-roll them.
     private var _unconfirmedAssignments = unconfirmedAssignments.toMutableMap()
     val unconfirmedAssignments: Map<ExperimentID, Experiment.Variant>
         get() = _unconfirmedAssignments
@@ -31,6 +34,7 @@ class Assignments(
             ConfigLogic.chooseAssignments(
                 fromTriggers = triggers,
                 confirmedAssignments = confirmedAssignments,
+                unconfirmedAssignments = unconfirmedAssignments,
             )
         }
     }
@@ -47,12 +51,26 @@ class Assignments(
                         unconfirmedAssignments = unconfirmedAssignments,
                     )
                 }
+                // The server already has these.
+                markSent(it.map { assignment -> assignment.experimentId }.toSet())
             }
 
+    /**
+     * Whether the experiment's confirmed assignment still has to be posted to the
+     * server, because the last postback failed or hasn't finished.
+     */
+    fun isUnsent(experimentId: ExperimentID): Boolean =
+        withErrorTracking { experimentId in storage.getUnsentAssignments() }.getSuccess() ?: false
+
+    /**
+     * Confirms the assignment on the device straight away, so the user keeps the
+     * variant, and posts it to the server. Until the server accepts it, the
+     * assignment stays unsent and is posted again the next time its placement is
+     * presented, as on iOS.
+     */
     fun confirmAssignment(assignment: ConfirmableAssignment) {
         withErrorTracking {
             val postback: AssignmentPostback = AssignmentPostback.create(assignment)
-            ioScope.launch { network.confirmAssignments(postback) }
 
             updateAssignments { confirmedAssignments ->
                 ConfigLogic.move(
@@ -61,22 +79,48 @@ class Assignments(
                     confirmedAssignments,
                 )
             }
+            synchronized(lock) {
+                storage.saveUnsentAssignments(storage.getUnsentAssignments() + assignment.experimentId)
+            }
+
+            ioScope.launch {
+                if (network.confirmAssignments(postback) is Either.Success) {
+                    markSent(setOf(assignment.experimentId))
+                }
+            }
+        }
+    }
+
+    private fun markSent(experimentIds: Set<ExperimentID>) {
+        if (experimentIds.isEmpty()) {
+            return
+        }
+        withErrorTracking {
+            synchronized(lock) {
+                val unsent = storage.getUnsentAssignments()
+                if (unsent.any { it in experimentIds }) {
+                    storage.saveUnsentAssignments(unsent - experimentIds)
+                }
+            }
         }
     }
 
     private fun updateAssignments(operation: (Map<ExperimentID, Experiment.Variant>) -> ConfigLogic.AssignmentOutcome) {
         withErrorTracking {
-            var confirmedAssignments = storage.getConfirmedAssignments()
+            synchronized(lock) {
+                val confirmedAssignments = storage.getConfirmedAssignments()
 
-            val updatedAssignments = operation(confirmedAssignments)
-            _unconfirmedAssignments = updatedAssignments.unconfirmed.toMutableMap()
-            confirmedAssignments = updatedAssignments.confirmed.toMutableMap()
+                val updatedAssignments = operation(confirmedAssignments)
+                _unconfirmedAssignments = updatedAssignments.unconfirmed.toMutableMap()
 
-            storage.saveConfirmedAssignments(confirmedAssignments)
+                storage.saveConfirmedAssignments(updatedAssignments.confirmed.toMutableMap())
+            }
         }
     }
 
     fun reset() {
-        _unconfirmedAssignments.clear()
+        synchronized(lock) {
+            _unconfirmedAssignments.clear()
+        }
     }
 }

@@ -75,7 +75,9 @@ class RuleLogic(
                     )
                 }
 
-            if (variant !in confirmedAssignments.values) {
+            // An assignment the server hasn't acknowledged is confirmed again, so its
+            // postback is retried.
+            if (confirmedAssignments[rule.experiment.id] != variant || assignments.isUnsent(rule.experiment.id)) {
                 confirmableAssignment = ConfirmableAssignment(rule.experiment.id, variant)
             }
 

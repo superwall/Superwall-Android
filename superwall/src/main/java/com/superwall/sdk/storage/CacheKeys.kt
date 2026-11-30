@@ -319,6 +319,22 @@ object ConfirmedAssignments : Storable<Map<ExperimentID, Experiment.Variant>> {
         get() = MapSerializer(ExperimentID.serializer(), Experiment.Variant.serializer())
 }
 
+/**
+ * The experiments whose confirmed assignment the server hasn't acknowledged yet,
+ * because the postback failed or hasn't finished. Each is posted again the next
+ * time its placement is presented, as on iOS.
+ */
+object UnsentAssignments : Storable<Set<ExperimentID>> {
+    override val key: String
+        get() = "store.unsentAssignments"
+
+    override val directory: SearchPathDirectory
+        get() = SearchPathDirectory.USER_SPECIFIC_DOCUMENTS
+
+    override val serializer: KSerializer<Set<ExperimentID>>
+        get() = SetSerializer(ExperimentID.serializer())
+}
+
 object SdkVersion : Storable<String> {
     override val key: String
         get() = "store.sdkVersion"

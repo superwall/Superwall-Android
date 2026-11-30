@@ -103,11 +103,18 @@ object ConfigLogic {
         return groupedTriggerRules
     }
 
-    // Rest of the methods are converted similarly...
+    /**
+     * Chooses a variant for each experiment that has none yet, or whose variant was
+     * removed from it. An assignment, confirmed or not, is kept while its variant is
+     * still in the experiment, as on iOS, so a config refresh doesn't re-roll it.
+     */
+    @JvmOverloads
     fun chooseAssignments(
         fromTriggers: Set<Trigger>,
         confirmedAssignments: Map<ExperimentID, Experiment.Variant>,
+        unconfirmedAssignments: Map<ExperimentID, Experiment.Variant> = emptyMap(),
     ): AssignmentOutcome {
+        val existingUnconfirmed = unconfirmedAssignments
         var confirmedAssignments = confirmedAssignments.toMutableMap()
         var unconfirmedAssignments: MutableMap<ExperimentID, Experiment.Variant> = mutableMapOf()
 
@@ -134,6 +141,11 @@ object ConfigLogic {
                         confirmedAssignments.remove(rule.experiment.id)
                     }
                 } else {
+                    val unconfirmedVariant = existingUnconfirmed[rule.experiment.id]
+                    if (unconfirmedVariant != null && availableVariantIds.contains(unconfirmedVariant.id)) {
+                        unconfirmedAssignments[rule.experiment.id] = unconfirmedVariant
+                        continue
+                    }
                     val variant =
                         try {
                             chooseVariant(rule.experiment.variants)
