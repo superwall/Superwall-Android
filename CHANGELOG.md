@@ -2,6 +2,23 @@
 
 The changelog for `Superwall`. Also see the [releases](https://github.com/superwall/Superwall-Android/releases) on GitHub.
 
+## 2.11.1
+
+## Fixes
+- Fixes the config failing to load, so no paywalls showed, when it had something this version doesn't understand: a key the SDK doesn't know on a product's entitlement, a new presentation style, variant type, occurrence interval, computed property type, survey condition or back button setting, or one product, notification, survey, computed property or campaign that couldn't be read. As on iOS, an unknown value now falls back to a default (a presentation style to fullscreen, a variant type to treatment, an interval to no limit), and an item that can't be read is skipped while the rest of the config loads. Nulls and whole numbers written as decimals (`15000.0`) are also accepted where iOS accepts them.
+- Fixes the config failing to load when preloading was turned off for some placements, which the backend sends as `{"event_name": ...}` objects.
+- Fixes the dashboard's intro offer eligibility setting being ignored for Stripe and Paddle products. The SDK read a key the backend doesn't send, so it was always automatic.
+- Fixes a product whose store this version doesn't know being offered as a custom store product. Only `CUSTOM` and `OTHER` products are custom store products now.
+- Fixes a product listed more than once with different entitlements granting only the entitlements of its last listing. It now grants all of them, as on iOS.
+- Fixes `Superwall.instance.entitlements.all` and the entitlements checked after a purchase keeping products and entitlements removed from the dashboard. Each config now replaces the product entitlements instead of adding to them.
+- Fixes `preloadPaywalls(forPlacements:)` preloading the paywalls of audiences set never to preload, or whose filter doesn't match, and preloading the paywall on screen again. `preloadAllPaywalls()` no longer preloads the paywall on screen either.
+- Fixes an occurrence limit in minutes with no number of minutes never applying. It now applies for all time, as on iOS.
+- Fixes `PaywallInfo.localNotifications` listing notifications of a type the SDK can't schedule.
+- Fixes a product with a `null` composite ID getting the ID `"null"` instead of its store product ID.
+
+## Deprecations
+- `PaywallPreload.preloadPaywallsByNames(config, eventNames)` is deprecated. Use the overload that takes a `Context`, which applies each audience's preload behavior.
+
 ## 2.11.0
 
 ## Enhancements
