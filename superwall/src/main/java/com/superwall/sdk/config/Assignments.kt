@@ -23,6 +23,9 @@ class Assignments(
 ) {
     private val lock = Any()
 
+    // Raised on reset, so postbacks made for the previous user are ignored.
+    private var generation = 0
+
     // A memory store of assignments that are yet to be confirmed. Kept while their
     // variant is still in the experiment, so a config refresh doesn't re-roll them.
     private var _unconfirmedAssignments = unconfirmedAssignments.toMutableMap()
@@ -39,21 +42,30 @@ class Assignments(
         }
     }
 
-    suspend fun getAssignments(triggers: Set<Trigger>): Either<List<Assignment>, NetworkError> =
-        network
+    suspend fun getAssignments(triggers: Set<Trigger>): Either<List<Assignment>, NetworkError> {
+        val requestedFor = currentGeneration()
+        return network
             .getAssignments()
             .then {
-                updateAssignments { confirmedAssignments ->
-                    ConfigLogic.transferAssignmentsFromServerToDisk(
-                        assignments = it,
-                        triggers = triggers,
-                        confirmedAssignments = confirmedAssignments,
-                        unconfirmedAssignments = unconfirmedAssignments,
-                    )
+                synchronized(lock) {
+                    updateAssignments { confirmedAssignments ->
+                        ConfigLogic.transferAssignmentsFromServerToDisk(
+                            assignments = it,
+                            triggers = triggers,
+                            confirmedAssignments = confirmedAssignments,
+                            unconfirmedAssignments = unconfirmedAssignments,
+                        )
+                    }
+                    // The server already has these, but only where its variant is the
+                    // one confirmed here. One it sent for a variant no longer in the
+                    // experiment wasn't taken, so a replacement confirmed here stays unsent.
+                    val confirmed = storage.getConfirmedAssignments()
+                    it
+                        .filter { assignment -> confirmed[assignment.experimentId]?.id == assignment.variantId }
+                        .forEach { assignment -> markSent(assignment.experimentId, confirmed.getValue(assignment.experimentId), requestedFor) }
                 }
-                // The server already has these.
-                markSent(it.map { assignment -> assignment.experimentId }.toSet())
             }
+    }
 
     /**
      * Whether the experiment's confirmed assignment still has to be posted to the
@@ -79,27 +91,40 @@ class Assignments(
                     confirmedAssignments,
                 )
             }
-            synchronized(lock) {
-                storage.saveUnsentAssignments(storage.getUnsentAssignments() + assignment.experimentId)
-            }
+            val postedFor =
+                synchronized(lock) {
+                    storage.saveUnsentAssignments(storage.getUnsentAssignments() + assignment.experimentId)
+                    generation
+                }
 
             ioScope.launch {
                 if (network.confirmAssignments(postback) is Either.Success) {
-                    markSent(setOf(assignment.experimentId))
+                    markSent(assignment.experimentId, assignment.variant, postedFor)
                 }
             }
         }
     }
 
-    private fun markSent(experimentIds: Set<ExperimentID>) {
-        if (experimentIds.isEmpty()) {
-            return
-        }
+    private fun currentGeneration(): Int = synchronized(lock) { generation }
+
+    /**
+     * Marks the experiment's assignment sent, if the user hasn't changed since
+     * [postedFor] and [variant] is still the one confirmed: a postback that
+     * finishes after a reset or a newer confirmation mustn't clear their marker.
+     */
+    private fun markSent(
+        experimentId: ExperimentID,
+        variant: Experiment.Variant,
+        postedFor: Int,
+    ) {
         withErrorTracking {
             synchronized(lock) {
+                if (postedFor != generation || storage.getConfirmedAssignments()[experimentId] != variant) {
+                    return@synchronized
+                }
                 val unsent = storage.getUnsentAssignments()
-                if (unsent.any { it in experimentIds }) {
-                    storage.saveUnsentAssignments(unsent - experimentIds)
+                if (experimentId in unsent) {
+                    storage.saveUnsentAssignments(unsent - experimentId)
                 }
             }
         }
@@ -120,6 +145,7 @@ class Assignments(
 
     fun reset() {
         synchronized(lock) {
+            generation++
             _unconfirmedAssignments.clear()
         }
     }

@@ -1,6 +1,7 @@
 package com.superwall.sdk.config
 
 import com.superwall.sdk.misc.Either
+import com.superwall.sdk.models.assignment.Assignment
 import com.superwall.sdk.models.assignment.ConfirmableAssignment
 import com.superwall.sdk.models.triggers.Experiment
 import com.superwall.sdk.models.triggers.ExperimentID
@@ -15,9 +16,11 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,4 +115,82 @@ class AssignmentsTest {
             assertEquals(first, assignments.unconfirmedAssignments["exp"])
         }
     }
+
+    private fun triggerWith(vararg variantIds: String) =
+        setOf(
+            Trigger.stub().apply {
+                rules =
+                    listOf(
+                        TriggerRule.stub().apply {
+                            experimentId = "exp"
+                            experimentGroupId = "group"
+                            variants =
+                                variantIds.map { id ->
+                                    VariantOption.stub().apply {
+                                        this.id = id
+                                        paywallId = "pw_$id"
+                                        percentage = 100
+                                        type = Experiment.Variant.VariantType.TREATMENT
+                                    }
+                                }
+                        },
+                    )
+            },
+        )
+
+    /** The server's variant was removed from the experiment, so it isn't the one confirmed here. */
+    @Test
+    fun serverAssignmentForAnotherVariantDoesNotMarkTheLocalOneSent() =
+        runTest {
+            val scope = TestScope(StandardTestDispatcher(testScheduler))
+            coEvery { network.confirmAssignments(any()) } returns Either.Failure(NetworkError.Unknown())
+            coEvery { network.getAssignments() } returns Either.Success(listOf(Assignment("exp", "removed")))
+            val assignments = Assignments(storage, network, scope)
+
+            assignments.confirmAssignment(assignment)
+            scope.advanceUntilIdle()
+            assignments.getAssignments(triggerWith("a"))
+
+            assertEquals(variant, confirmed["exp"])
+            assertTrue(assignments.isUnsent("exp"))
+        }
+
+    @Test
+    fun serverAssignmentForTheConfirmedVariantMarksItSent() =
+        runTest {
+            val scope = TestScope(StandardTestDispatcher(testScheduler))
+            coEvery { network.confirmAssignments(any()) } returns Either.Failure(NetworkError.Unknown())
+            coEvery { network.getAssignments() } returns Either.Success(listOf(Assignment("exp", "a")))
+            val assignments = Assignments(storage, network, scope)
+
+            assignments.confirmAssignment(assignment)
+            scope.advanceUntilIdle()
+            assignments.getAssignments(triggerWith("a"))
+
+            assertFalse(assignments.isUnsent("exp"))
+        }
+
+    /** A postback that finishes after a reset is for the previous user. */
+    @Test
+    fun previousUsersPostbackDoesNotMarkTheNewUsersAssignmentSent() =
+        runTest {
+            val scope = TestScope(StandardTestDispatcher(testScheduler))
+            val oldUsersPostback = CompletableDeferred<Either<Unit, NetworkError>>()
+            coEvery { network.confirmAssignments(any()) } coAnswers { oldUsersPostback.await() }
+            val assignments = Assignments(storage, network, scope)
+
+            assignments.confirmAssignment(assignment)
+            scope.runCurrent()
+
+            // A new user, whose postback for the same variant fails.
+            assignments.reset()
+            coEvery { network.confirmAssignments(any()) } returns Either.Failure(NetworkError.Unknown())
+            assignments.confirmAssignment(assignment)
+            scope.runCurrent()
+
+            oldUsersPostback.complete(Either.Success(Unit))
+            scope.advanceUntilIdle()
+
+            assertTrue(assignments.isUnsent("exp"))
+        }
 }
