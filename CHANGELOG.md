@@ -2,6 +2,28 @@
 
 The changelog for `Superwall`. Also see the [releases](https://github.com/superwall/Superwall-Android/releases) on GitHub.
 
+## 2.11.1
+
+## Enhancements
+- Adds `PaywallOptions.shouldShowWebRestorationAlert`, as on iOS. When web checkout is set up and a restore from a paywall succeeds without restoring what the paywall offers, the SDK asks whether to check for subscriptions on the web. Set it to `false` to turn that alert off.
+- Paywalls now hear `restore_start`, `restore_complete`, `restore_fail`, `transaction_start`, `transaction_fail` and `transaction_restore`, as on iOS, so paywall actions bound to them run. A failed purchase and one waiting on approval both send `transaction_fail`.
+- `subscriptionStatus_didChange` now sends `status`, as `ACTIVE`, `INACTIVE` or `UNKNOWN`, with the same key and values as iOS. `subscription_status` is still sent, but will be removed in a future release, so move dashboards and audience filters to `status`.
+- The purchase failed, purchase pending and web restore alerts are now shown in the device's language.
+
+## Fixes
+- Fixes the paywall closing after any web checkout link was redeemed, including an invalid, expired or failed one, and closing even when `automaticallyDismiss` was off. As on iOS, only a code that restores every entitlement the paywall offers completes the restore and dismisses it; anything else keeps the paywall open with the restore failed alert. Opening the same link twice while the first was still being redeemed no longer redeems it twice.
+- Fixes a successful web redemption starting a Google Play restore on the paywall.
+- Fixes custom products never offering a free trial to users who had never bought anything, and paywalls getting an empty `device.customerInfo` for them. A user with no purchases was treated as if their purchases hadn't loaded yet.
+- Fixes `Superwall.instance.entitlements.active`, and the `activeEntitlements` device attribute used by audience filters, keeping entitlements that a later active status no longer included, such as after a downgrade or a refund, until the status became inactive.
+- `SubscriptionStatus.isActive` is now `false` for an active status whose entitlements are all inactive, as on iOS.
+- `SuperwallDelegate.subscriptionStatusDidChange` and `subscriptionStatus_didChange` no longer fire when only an entitlement's dates or renewal state change, such as on each renewal. They now fire when the entitlements, or whether each is active, change, as on iOS. `Entitlement.isDistinct` is deprecated.
+- `Entitlement.isRevoked` now reports whether the entitlement's latest subscription was revoked. It was always `null`.
+- When the same entitlement comes from several places, such as Google Play and the web, the SDK now keeps the same record as iOS: one with a latest product or granted in Superwall, then lifetime, then not revoked, then the latest expiry, then known renewal and state, then not in a grace period. Previously the dates, store and renewal details shown could come from a different record. `CustomerInfo` entitlements are now sorted by identifier, and a transaction the device and the web both have is taken from the device, as on iOS.
+- Fixes a failed restore showing a "No Subscription Found" prompt to check on the web instead of the `restoreFailed` alert when web checkout was on, and offering the web when no restore page was set. A failed restore now always shows `restoreFailed`.
+- A restore the app starts with `Superwall.instance.restorePurchases()` now tracks `transaction_restore` when it succeeds, as on iOS.
+- The "Waiting for Approval" alert now also shows for a purchase the app started, as on iOS.
+- Restores now run one at a time, so tapping restore twice no longer restores twice and shows two alerts.
+
 ## 2.11.0
 
 ## Enhancements
