@@ -2,6 +2,23 @@
 
 The changelog for `Superwall`. Also see the [releases](https://github.com/superwall/Superwall-Android/releases) on GitHub.
 
+## 2.12.0
+
+## Enhancements
+- Adds `SuperwallOptions.maxConfigRetryCount`, the number of times the SDK retries fetching its configuration after a network failure, as on iOS. It defaults to 6. Lower it if you want `register`'s `onError` handler to be called sooner when the configuration can't be fetched.
+- Subscribers now start from the configuration saved by the previous launch straight away, and the SDK refreshes it in the background, as on iOS. Before, they waited for the network on every launch, and an offline subscriber had no configuration at all unless the dashboard's config refresh setting was on. The configuration is now saved whatever that setting says.
+
+## Fixes
+- Fixes requests that can never succeed, such as those with an invalid API key or a response the SDK can't read, being retried for up to a minute, and the configuration fetch for several minutes, before failing. Only server errors, timeouts, rate limits and connection failures are retried now, as on iOS. Failed requests now report their HTTP status code.
+- Fixes requests having no timeout, so a server or network that never answered held up the configuration, and `register`, indefinitely. Requests now time out after 60 seconds, and the saved configuration is used after 1 second (0.5 seconds for subscribers) when the network doesn't answer, as intended.
+- Fixes user and device IDs containing characters such as `#`, `?`, `%`, spaces or non-ASCII letters changing the request they were sent in. For example, web entitlements for the user `a#b` were fetched for the user `a`. IDs are now percent-encoded as on iOS.
+- Fixes a configuration that failed to load being fetched again every time the SDK read it, and `config_fail` and `device_attributes` being tracked twice. A failed configuration is now fetched again when the app returns to the foreground or when you call `register`, as on iOS, and `device_attributes` is only tracked once a configuration has loaded.
+- Fixes a configuration saved while the dashboard's config refresh setting was on still being used after the setting was turned off.
+- Fixes the `X-Current-Time` request header using the device's time zone without saying which. It's now sent in UTC.
+- Fixes paywall requests being sent without the API key in their `Authorization` header.
+- The `X-Device-Locale` header and paywall locale now use the same form as iOS, such as `zh-Hans_CN` rather than `zh_CN_#Hans`, and `he` and `id` rather than the old codes `iw` and `in`, so paywalls localized for a locale with a script, or for Hebrew or Indonesian, are found. An empty `SuperwallOptions.localeIdentifier` now means the device's locale.
+- Release candidate builds now send enrichment and web entitlement requests to the production hosts, as on iOS. A custom network environment's scheme and port are now used.
+
 ## 2.11.0
 
 ## Enhancements
