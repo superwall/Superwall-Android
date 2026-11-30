@@ -2,6 +2,24 @@
 
 The changelog for `Superwall`. Also see the [releases](https://github.com/superwall/Superwall-Android/releases) on GitHub.
 
+## 2.11.1
+
+## Enhancements
+- `trigger_fire` with no matching audience now reports each audience that didn't match as `unmatched_audience_<experimentId>`, as on iOS.
+- `transaction_abandon` now gives audience filters every attribute of the abandoned product as `abandoned_product_<attribute>` (for example `abandoned_product_period` or `abandoned_product_trial_period_days`), as on iOS, so exit-offer audiences can filter on them. `transaction_complete` now sends `transaction_type` (`SUBSCRIPTION_START`, `FREE_TRIAL_START` or `NON_RECURRING_PRODUCT_PURCHASE`), and `transaction_fail` and `transaction_restore` send `source`.
+- `paywallPresentationRequest` sends the attributes its audience filters were evaluated against as `expression_params` when the `enable_expression_params` feature flag is on, as on iOS.
+
+## Fixes
+- Fixes analytics events tracked just before the app went to the background being lost. The event queue was only sent when the screen turned off or every 20 seconds, so events waiting when the app was backgrounded and then frozen or closed never reached Superwall. The queue is now sent when the app goes to the background, `app_close` included, as on iOS.
+- Fixes `device.isFirstAppOpen` staying true until the next cold start. It now becomes false once the app first goes to the background, as on iOS.
+- Fixes a `java.util.Date` placement parameter being dropped. Dates (`Date`, `java.time.Instant`, `ZonedDateTime`, `OffsetDateTime` and `LocalDateTime`) are now sent as ISO-8601 UTC strings such as `2023-11-14T22:13:20.123Z`, as on iOS, and `java.net.URL` as a string. A threeten `LocalDateTime` is now also sent as that string instead of epoch milliseconds.
+- Fixes a placement parameter of `Double.NaN` or infinity, or a deep link query value of `NaN` or `Infinity`, losing every analytics event sent in the same batch. They're now left out of the event's parameters, and an event that still can't be encoded is dropped on its own.
+- Events now send `created_at` in UTC with a `Z`, as iOS does, instead of without a time zone.
+- Fixes several differences from iOS in `deepLink_open`'s parameters. `pathExtension` is empty for a path with no extension (it was the whole last path segment), a trailing `/` no longer empties `lastPathComponent`, query values are percent-decoded and can contain `=`, empty names and values are skipped, and query parameters named `host`, `url` or `path` now take precedence over the link's own values. Numbers follow the same rules on both platforms: `1f`, `0x10` and `inf` stay strings, and whole numbers too big for an `Int` stay whole. A link `java.net.URI` can't parse, such as `myapp://` or one with a space, is now tracked instead of being dropped.
+- `register` now rejects every placement named after an event the SDK sends, including `reset`, `config_refresh`, `identity_alias`, `device_attributes` and the `enrichment_*` events, and reports it to the handler's `onError`, as on iOS. It used to accept those names, and ignore a rejected one without telling the handler.
+- The SDK's internal `error_thrown` and `cel_expression_result` events no longer reach `SuperwallDelegate.handleSuperwallEvent` or `Superwall.placements`.
+- `shimmerView_complete` always sends `visible_duration`, as 0 when unknown, as on iOS.
+
 ## 2.11.0
 
 ## Enhancements
