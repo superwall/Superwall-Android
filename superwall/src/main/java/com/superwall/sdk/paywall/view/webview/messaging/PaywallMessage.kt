@@ -439,7 +439,15 @@ private fun punycode(input: String): String {
     val tMax = 26
     val skew = 38
     val damp = 700
-    val codePoints = input.codePoints().toArray()
+    // String.codePoints() needs API 24; minSdk is 23.
+    val codePointList = ArrayList<Int>(input.length)
+    var offset = 0
+    while (offset < input.length) {
+        val codePoint = Character.codePointAt(input, offset)
+        codePointList.add(codePoint)
+        offset += Character.charCount(codePoint)
+    }
+    val codePoints = codePointList.toIntArray()
     val output = StringBuilder()
     codePoints.filter { it < 0x80 }.forEach { output.append(it.toChar()) }
     val basicCount = output.length
