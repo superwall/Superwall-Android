@@ -10,6 +10,7 @@ import com.superwall.sdk.models.paywall.Paywalls
 import com.superwall.sdk.network.session.CustomHttpUrlConnection
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlin.time.Duration
 
 class BaseHostService(
     override val host: String,
@@ -17,6 +18,8 @@ class BaseHostService(
     val factory: ApiFactory,
     private val json: Json,
     override val customHttpUrlConnection: CustomHttpUrlConnection,
+    override val scheme: String = Api.scheme,
+    override val port: Int? = null,
 ) : NetworkService() {
     override suspend fun makeHeaders(
         isForDebugging: Boolean,
@@ -26,11 +29,15 @@ class BaseHostService(
     suspend fun config(
         requestId: String,
         isRetryingCallback: (suspend () -> Unit)? = null,
+        retryCount: Int = NetworkConsts.retryCount(),
+        timeout: Duration? = null,
     ) = get<Config>(
         "static_config",
         requestId = requestId,
         queryItems = listOf(URLQueryItem("pk", factory.storage.apiKey)),
+        retryCount = retryCount,
         isRetryingCallback = isRetryingCallback,
+        timeout = timeout,
     )
 
     suspend fun assignments() = get<ConfirmedAssignmentResponse>("assignments")
@@ -63,8 +70,13 @@ class BaseHostService(
                     )
                 queryItems.add(localeQuery)
             } else {
-                val shortLocale = factory.deviceHelper.locale.split("_")[0]
-                if (config.locales.contains(shortLocale)) {
+                // The first non-empty part, as Swift's split gives on iOS, so `_US` and `_`
+                // match the same way on both platforms.
+                val shortLocale =
+                    factory.deviceHelper.locale
+                        .split("_")
+                        .firstOrNull { it.isNotEmpty() }
+                if (shortLocale != null && config.locales.contains(shortLocale)) {
                     val localeQuery =
                         URLQueryItem(
                             name = "locale",
@@ -76,6 +88,7 @@ class BaseHostService(
             }
         }
 
-        return get<Paywall>("paywall/$identifier", queryItems = queryItems, isForDebugging = true)
+        // Sent with the API key, as on iOS. The debug key is only for the debugger's requests.
+        return get<Paywall>("paywall/$identifier", queryItems = queryItems)
     }
 }

@@ -36,9 +36,10 @@ class SuperwallOptions() {
         open val collectorHost: String
             get() = "collector.$hostDomain"
 
+        // Release candidates use the production hosts, as on iOS.
         open val subscriptionHost: String
             get() =
-                if (this is Release) {
+                if (this is Release || this is ReleaseCandidate) {
                     "subscriptions-api.superwall.com"
                 } else {
                     "subscriptions-api.superwall.dev"
@@ -49,7 +50,7 @@ class SuperwallOptions() {
 
         open val enrichmentHost: String
             get() =
-                if (this is Release) {
+                if (this is Release || this is ReleaseCandidate) {
                     "enrichment-api.superwall.com"
                 } else {
                     "enrichment-api.superwall.dev"
@@ -182,6 +183,16 @@ class SuperwallOptions() {
     // Set this to `true` to forward events from the Game Controller to the Paywall via ``Superwall/gamepadValueChanged(gamepad:element:)``.
     var isGameControllerEnabled: Boolean = false
 
+    // The number of times the SDK retries fetching the Superwall configuration after a
+    // network failure before it gives up. Defaults to 6, and can't be negative.
+    //
+    // Lower it if you want `register`'s `onError` handler to be called sooner when the
+    // configuration can't be fetched.
+    var maxConfigRetryCount: Int = 6
+        set(value) {
+            field = value.coerceAtLeast(0)
+        }
+
     // Enables passing identifier to the Play Store as AccountId's. Defaults to `false`.
     var passIdentifiersToPlayStore: Boolean = false
 
@@ -244,6 +255,7 @@ internal fun SuperwallOptions.toMap(): Map<String, Any> =
         "is_ad_consent_set" to isAdConsentSet,
         localeIdentifier?.let { "locale_identifier" to it },
         "is_game_controller_enabled" to isGameControllerEnabled,
+        "max_config_retry_count" to maxConfigRetryCount,
         "logging" to logging.toMap(),
         "test_mode_behavior" to testModeBehavior.name,
     ).toMap()
