@@ -29,6 +29,7 @@ class AppSessionManager internal constructor(
     private val backgroundScope: IOScope,
     private val track: suspend (Trackable) -> Unit,
     private val republishAdConsentIfChanged: suspend () -> Unit,
+    private val flushEvents: suspend () -> Unit = {},
 ) : DefaultLifecycleObserver {
     interface Factory :
         AppManagerDelegate,
@@ -73,8 +74,13 @@ class AppSessionManager internal constructor(
     // Called when the app goes to the background
     override fun onStop(owner: LifecycleOwner) {
         super.onStop(owner)
+        // After the first background, the device is no longer on its first app open.
+        storage.recordFirstSessionTracked()
         backgroundScope.launch {
             track(InternalSuperwallEvent.AppClose())
+            // Send the queued events, app_close included, before the process can be frozen
+            // or killed: the queue is only in memory.
+            flushEvents()
         }
         lastAppClose = Date()
         appSession.endAt = Date()
