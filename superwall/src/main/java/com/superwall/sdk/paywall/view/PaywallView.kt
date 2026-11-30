@@ -769,10 +769,8 @@ class PaywallView internal constructor(
         }
 
         if (isPaymentSheetPresented) {
-            // The checkout tab is still open over the paywall. The paywall is closing, so the
-            // tab's result no longer matters. Don't clean the view up here: that drops the
-            // activity, which then never finishes, and the paywall stays counted as presented.
-            // The activity cleans the view up when it is destroyed.
+            beforeOnDestroy()
+            cleanup()
             paymentSheetNotOpened()
         }
 
