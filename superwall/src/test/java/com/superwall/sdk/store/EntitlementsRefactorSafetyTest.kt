@@ -632,6 +632,32 @@ class EntitlementsRefactorSafetyTest {
         }
 
     @Test
+    fun `setEntitlementsByProductId drops products the new config no longer has`() =
+        runTest {
+            Given("product entitlements from an earlier config") {
+                val storage = mockStorage()
+                val entitlements =
+                    makeEntitlements(storage, backgroundScope)
+                val removed = Entitlement("removed")
+                val kept = Entitlement("kept")
+                entitlements.setEntitlementsByProductId(
+                    mapOf("old_product" to setOf(removed), "prod1" to setOf(kept)),
+                )
+
+                When("a config without the old product arrives") {
+                    entitlements.setEntitlementsByProductId(mapOf("prod1" to setOf(kept)))
+
+                    Then("only the current config's products remain") {
+                        assertEquals(mapOf("prod1" to setOf(kept)), entitlements.entitlementsByProductId)
+                    }
+                    And("the removed product's entitlement is gone from all") {
+                        assertTrue(!entitlements.all.contains(removed))
+                    }
+                }
+            }
+        }
+
+    @Test
     fun `addEntitlementsByProductId with empty map does not crash`() =
         runTest {
             Given("a fresh Entitlements instance") {

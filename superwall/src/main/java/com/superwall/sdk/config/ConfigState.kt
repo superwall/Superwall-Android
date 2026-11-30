@@ -297,14 +297,9 @@ sealed class ConfigState {
             deviceHelper.startIpCollectionIfEnabled(config)
             assignments.choosePaywallVariants(config.triggers)
 
-            ConfigLogic.extractEntitlementsByProductId(config.products).let {
-                entitlements.addEntitlementsByProductId(it)
-            }
-            config.productsV3?.let { productsV3 ->
-                ConfigLogic.extractEntitlementsByProductIdFromCrossplatform(productsV3).let {
-                    entitlements.addEntitlementsByProductId(it)
-                }
-            }
+            // Replaces the mapping, so products and entitlements removed from the dashboard
+            // don't linger from earlier configs.
+            entitlements.setEntitlementsByProductId(ConfigLogic.extractAllEntitlementsByProductId(config))
 
             val manager = testMode
             val wasTestMode = manager?.isTestMode == true
@@ -377,7 +372,7 @@ sealed class ConfigState {
             val eventNames: Set<String>,
         ) : Actions(exec@{
             val config = state.value.getConfig() ?: return@exec
-            paywallPreload.preloadPaywallsByNames(config, eventNames)
+            paywallPreload.preloadPaywallsByNames(config, eventNames, context)
         })
 
         object GetAssignments : Actions(exec@{

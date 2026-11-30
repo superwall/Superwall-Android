@@ -112,6 +112,13 @@ data class EntitlementsState(
                 state.copy(entitlementsByProduct = newProducts)
             })
 
+        /** Replaces the product to entitlement mapping with the current config's. */
+        data class ConfigProductEntitlementsReceived(
+            val idToEntitlements: Map<String, Set<Entitlement>>,
+        ) : Updates({ state ->
+                state.copy(entitlementsByProduct = idToEntitlements.mapValues { (_, v) -> v.toSet() })
+            })
+
         data class SetDeviceEntitlements(
             val entitlements: Set<Entitlement>,
         ) : Updates({ state ->
