@@ -19,7 +19,19 @@ sealed class PresentationRequestType {
 
     object GetPresentationResult : PresentationRequestType()
 
+    /**
+     * Checks whether a paywall should show when a paywall is declined. Assignments aren't
+     * confirmed and no `trigger_fire` is tracked.
+     */
     object GetImplicitPresentationResult : PresentationRequestType()
+
+    /**
+     * Checks whether an implicit placement that replaces the presented paywall
+     * (`transaction_abandon`, `transaction_fail`, `paywall_decline`, `custom_placement`,
+     * `survey_response`) will show a paywall. Unlike [GetImplicitPresentationResult], it
+     * confirms holdout and paywall assignments and tracks `trigger_fire`, as on iOS.
+     */
+    object HandleImplicitTrigger : PresentationRequestType()
 
     val description: String
         get() =
@@ -28,6 +40,7 @@ sealed class PresentationRequestType {
                 is GetPaywall -> "getPaywallViewController"
                 is GetPresentationResult -> "getPresentationResult"
                 is GetImplicitPresentationResult -> "getImplicitPresentationResult"
+                is HandleImplicitTrigger -> "handleImplicitTrigger"
                 is ConfirmAllAssignments -> "confirmAllAssignments"
                 else -> "Unknown"
             }
@@ -73,6 +86,7 @@ data class PresentationRequest(
                         is PresentationRequestType.Presentation -> "register"
                         is PresentationRequestType.GetPresentationResult -> null
                         is PresentationRequestType.GetImplicitPresentationResult -> null
+                        is PresentationRequestType.HandleImplicitTrigger -> null
                         is PresentationRequestType.ConfirmAllAssignments -> null
                         else -> null
                     }
