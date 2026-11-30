@@ -52,6 +52,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val WEB_TRIAL_NOTIFICATION_TIMEOUT_MILLIS = 30_000L
 
@@ -103,8 +104,6 @@ class WebPaywallRedeemer(
         fun getExternalAccountId(): String
 
         fun getIntegrationProps(): Map<String, Any>
-
-        fun closePaywallIfExists()
 
         fun isPaymentSheetOpen(): Boolean
 
@@ -208,8 +207,33 @@ class WebPaywallRedeemer(
         }
     }
 
+    /**
+     * Set while a code redemption runs with a paywall open. A code redemption can dismiss the
+     * paywall, so a second one started meanwhile returns straight away, as on iOS.
+     */
+    private val isRedeemingCodeOnPaywall = AtomicBoolean(false)
+
     suspend fun redeem(redemption: RedeemType) {
-        //     delay(10.seconds)
+        if (redemption is RedeemType.Code && factory.isPaywallVisible()) {
+            if (!isRedeemingCodeOnPaywall.compareAndSet(false, true)) {
+                Logger.debug(
+                    LogLevel.debug,
+                    LogScope.webEntitlements,
+                    "Skipping a code redemption while another one is running on the paywall",
+                )
+                return
+            }
+            try {
+                performRedeem(redemption)
+            } finally {
+                isRedeemingCodeOnPaywall.set(false)
+            }
+        } else {
+            performRedeem(redemption)
+        }
+    }
+
+    private suspend fun performRedeem(redemption: RedeemType) {
         Logger.debug(
             LogLevel.debug,
             LogScope.webEntitlements,
@@ -321,16 +345,7 @@ class WebPaywallRedeemer(
                             if (codeResult != null) {
                                 // Restoration can dismiss the paywall too, so finish trial work first.
                                 handleTrialRedemption(codeResult)
-                                if (factory.isPaywallVisible() && !factory.isPaymentSheetOpen()) {
-                                    if (it.customerInfo?.entitlements?.map { it.id }?.containsAll(
-                                            factory.currentPaywallEntitlements().map { it.id },
-                                        ) ?: false
-                                    ) {
-                                        factory.triggerRestoreInPaywall()
-                                    } else {
-                                        factory.trackRestorationFailed("Failed to restore subscriptions from the web")
-                                    }
-                                }
+                                settleRestoreInPaywall(it.customerInfo?.entitlements.orEmpty())
                             }
                         }
 
@@ -339,7 +354,6 @@ class WebPaywallRedeemer(
                         }
                     }
                     if (codeResult != null) {
-                        factory.closePaywallIfExists()
                         factory.didRedeemLink(codeResult)
                     }
 
@@ -383,6 +397,26 @@ class WebPaywallRedeemer(
     }
 
     private fun currentUser(): Pair<UserId?, String?> = factory.getUserId() to factory.getAliasId()
+
+    /**
+     * Tells the open paywall whether a redeemed code restored what it offers, as iOS does. The
+     * restore succeeds, and dismisses the paywall when `automaticallyDismiss` is on, only when the
+     * paywall offers entitlements and every one of them is now held. A paywall that offers no
+     * entitlements hears neither: nothing can be claimed as restored. Any other result keeps the
+     * paywall open with the restore-failed alert, so a user who taps an expired or invalid link
+     * doesn't lose the paywall they were on.
+     */
+    private suspend fun settleRestoreInPaywall(webEntitlements: List<Entitlement>) {
+        if (!factory.isPaywallVisible() || factory.isPaymentSheetOpen()) return
+        val paywallEntitlementIds = factory.currentPaywallEntitlements().map { it.id }.toSet()
+        if (paywallEntitlementIds.isEmpty()) return
+        val heldIds = (webEntitlements + factory.getActiveDeviceEntitlements()).map { it.id }.toSet()
+        if (heldIds.containsAll(paywallEntitlementIds)) {
+            factory.triggerRestoreInPaywall()
+        } else {
+            factory.trackRestorationFailed("Failed to restore subscriptions from the web")
+        }
+    }
 
     private suspend fun handleTrialRedemption(result: RedemptionResult) {
         val product = (result as? RedemptionResult.Success)?.redemptionInfo?.paywallInfo?.product ?: return

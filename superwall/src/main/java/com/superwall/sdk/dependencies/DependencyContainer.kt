@@ -1777,12 +1777,6 @@ class DependencyContainer internal constructor(
         return attrs.mapKeys { it.key.toString() }
     }
 
-    override fun closePaywallIfExists() {
-        ioScope.launch {
-            dismissPaywall()
-        }
-    }
-
     override suspend fun scheduleTrialNotifications(notifications: List<LocalNotification>) {
         withContext(Dispatchers.Main.immediate) {
             val paywallView = presentationCoordinator.paywallView ?: return@withContext
