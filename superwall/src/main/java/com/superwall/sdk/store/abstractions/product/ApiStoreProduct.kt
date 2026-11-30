@@ -3,8 +3,7 @@ package com.superwall.sdk.store.abstractions.product
 import com.superwall.sdk.store.testmode.models.SuperwallProduct
 import com.superwall.sdk.store.testmode.models.SuperwallProductPlatform
 import com.superwall.sdk.store.testmode.models.SuperwallSubscriptionPeriod
-import com.superwall.sdk.utilities.DateUtils
-import com.superwall.sdk.utilities.localizedDateFormat
+import com.superwall.sdk.utilities.localizedMediumDateFormat
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Calendar
@@ -25,8 +24,9 @@ open class ApiStoreProduct(
 
     private val priceFormatterProvider = PriceFormatterProvider()
 
+    // A product without a price formats as USD, as on iOS.
     private val priceFormatter by lazy {
-        currencyCode?.let { priceFormatterProvider.priceFormatter(it) }
+        priceFormatterProvider.priceFormatter(currencyCode ?: "USD")
     }
 
     override val fullIdentifier: String
@@ -40,15 +40,20 @@ open class ApiStoreProduct(
 
     override val price: BigDecimal by lazy {
         val amount = superwallProduct.price?.amount ?: 0
-        BigDecimal(amount).divide(BigDecimal(100), 2, RoundingMode.DOWN)
+        // The amount is in cents for every currency.
+        BigDecimal.valueOf(amount.toLong(), 2)
     }
 
     override val localizedPrice: String by lazy {
-        priceFormatter?.format(price) ?: "${currencySymbol ?: "$"}$price"
+        format(price)
     }
 
+    /**
+     * The billing period, or null for a non-subscription product or a `period_count` below 1,
+     * which then shows "n/a" for the computed prices instead of dividing by zero.
+     */
     override val subscriptionPeriod: SubscriptionPeriod? by lazy {
-        superwallProduct.subscription?.let { sub ->
+        superwallProduct.subscription?.takeIf { it.periodCount > 0 }?.let { sub ->
             val unit =
                 when (sub.period) {
                     SuperwallSubscriptionPeriod.DAY -> SubscriptionPeriod.Unit.day
@@ -56,144 +61,64 @@ open class ApiStoreProduct(
                     SuperwallSubscriptionPeriod.MONTH -> SubscriptionPeriod.Unit.month
                     SuperwallSubscriptionPeriod.YEAR -> SubscriptionPeriod.Unit.year
                 }
-            SubscriptionPeriod(value = sub.periodCount, unit = unit)
+            SubscriptionPeriod(value = sub.periodCount, unit = unit).normalized()
         }
     }
 
     override val localizedSubscriptionPeriod: String by lazy {
-        subscriptionPeriod?.let {
-            val count = it.value
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> if (count == 1) "1 day" else "$count days"
-                SubscriptionPeriod.Unit.week -> if (count == 1) "1 week" else "$count weeks"
-                SubscriptionPeriod.Unit.month -> if (count == 1) "1 month" else "$count months"
-                SubscriptionPeriod.Unit.year -> if (count == 1) "1 year" else "$count years"
-            }
-        } ?: ""
+        subscriptionPeriod?.localizedDescription ?: ""
     }
 
-    override val period: String by lazy {
-        subscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> if (it.value == 7) "week" else "day"
-                SubscriptionPeriod.Unit.week -> "week"
-                SubscriptionPeriod.Unit.month ->
-                    when (it.value) {
-                        2 -> "2 months"
-                        3 -> "quarter"
-                        6 -> "6 months"
-                        else -> "month"
-                    }
-                SubscriptionPeriod.Unit.year -> "year"
-            }
-        } ?: ""
-    }
+    override val period: String by lazy { subscriptionPeriod?.periodName ?: "" }
 
-    override val periodly: String by lazy {
-        subscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.month ->
-                    when (it.value) {
-                        2, 6 -> "every $period"
-                        else -> "${period}ly"
-                    }
-                else -> "${period}ly"
-            }
-        } ?: ""
-    }
+    override val periodly: String by lazy { subscriptionPeriod?.periodlyName ?: "" }
 
-    override val periodWeeks: Int by lazy {
-        subscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> (it.value) / 7
-                SubscriptionPeriod.Unit.week -> it.value
-                SubscriptionPeriod.Unit.month -> 4 * it.value
-                SubscriptionPeriod.Unit.year -> 52 * it.value
-            }
-        } ?: 0
-    }
+    override val periodWeeks: Int by lazy { subscriptionPeriod?.periodWeeks ?: 0 }
 
     override val periodWeeksString: String by lazy { periodWeeks.toString() }
 
-    override val periodMonths: Int by lazy {
-        subscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> it.value / 30
-                SubscriptionPeriod.Unit.week -> it.value / 4
-                SubscriptionPeriod.Unit.month -> it.value
-                SubscriptionPeriod.Unit.year -> 12 * it.value
-            }
-        } ?: 0
-    }
+    override val periodMonths: Int by lazy { subscriptionPeriod?.periodMonths ?: 0 }
 
     override val periodMonthsString: String by lazy { periodMonths.toString() }
 
-    override val periodYears: Int by lazy {
-        subscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> it.value / 365
-                SubscriptionPeriod.Unit.week -> it.value / 52
-                SubscriptionPeriod.Unit.month -> it.value / 12
-                SubscriptionPeriod.Unit.year -> it.value
-            }
-        } ?: 0
-    }
+    override val periodYears: Int by lazy { subscriptionPeriod?.periodYears ?: 0 }
 
     override val periodYearsString: String by lazy { periodYears.toString() }
 
-    override val periodDays: Int by lazy {
-        subscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> it.value
-                SubscriptionPeriod.Unit.week -> 7 * it.value
-                SubscriptionPeriod.Unit.month -> 30 * it.value
-                SubscriptionPeriod.Unit.year -> 365 * it.value
-            }
-        } ?: 0
-    }
+    override val periodDays: Int by lazy { subscriptionPeriod?.periodDays ?: 0 }
 
     override val periodDaysString: String by lazy { periodDays.toString() }
 
-    override val dailyPrice: String by lazy {
-        val sp = subscriptionPeriod ?: return@lazy "n/a"
-        if (price.compareTo(BigDecimal.ZERO) == 0) return@lazy priceFormatter?.format(BigDecimal.ZERO) ?: "$0.00"
-        priceFormatter?.format(sp.pricePerDay(price)) ?: "n/a"
+    private fun computedPrice(unit: SubscriptionPeriod.Unit): String {
+        val sp = subscriptionPeriod ?: return "n/a"
+        if (price.signum() == 0) return format(BigDecimal.ZERO)
+        return format(sp.pricePer(unit, price))
     }
 
-    override val weeklyPrice: String by lazy {
-        val sp = subscriptionPeriod ?: return@lazy "n/a"
-        if (price.compareTo(BigDecimal.ZERO) == 0) return@lazy priceFormatter?.format(BigDecimal.ZERO) ?: "$0.00"
-        priceFormatter?.format(sp.pricePerWeek(price)) ?: "n/a"
-    }
+    override val dailyPrice: String by lazy { computedPrice(SubscriptionPeriod.Unit.day) }
 
-    override val monthlyPrice: String by lazy {
-        val sp = subscriptionPeriod ?: return@lazy "n/a"
-        if (price.compareTo(BigDecimal.ZERO) == 0) return@lazy priceFormatter?.format(BigDecimal.ZERO) ?: "$0.00"
-        priceFormatter?.format(sp.pricePerMonth(price)) ?: "n/a"
-    }
+    override val weeklyPrice: String by lazy { computedPrice(SubscriptionPeriod.Unit.week) }
 
-    override val yearlyPrice: String by lazy {
-        val sp = subscriptionPeriod ?: return@lazy "n/a"
-        if (price == BigDecimal.ZERO) return@lazy priceFormatter?.format(BigDecimal.ZERO) ?: "$0.00"
-        priceFormatter?.format(sp.pricePerYear(price)) ?: "n/a"
-    }
+    override val monthlyPrice: String by lazy { computedPrice(SubscriptionPeriod.Unit.month) }
 
+    override val yearlyPrice: String by lazy { computedPrice(SubscriptionPeriod.Unit.year) }
+
+    /** The trial length in days, as `/v1/products` sends it. Negative values count as no trial. */
     private val trialDays: Int
-        get() = superwallProduct.subscription?.trialPeriodDays ?: 0
+        get() = maxOf(0, superwallProduct.subscription?.trialPeriodDays ?: 0)
 
     override val hasFreeTrial: Boolean by lazy {
         trialDays > 0
     }
 
     override val localizedTrialPeriodPrice: String by lazy {
-        priceFormatter?.format(trialPeriodPrice) ?: "$0.00"
+        format(trialPeriodPrice)
     }
 
-    override val trialPeriodPrice: BigDecimal = BigDecimal.ZERO
-
-    private val trialSubscriptionPeriod: SubscriptionPeriod? by lazy {
-        if (trialDays <= 0) return@lazy null
-        SubscriptionPeriod(value = trialDays, unit = SubscriptionPeriod.Unit.day).normalized()
+    /** The price of the trial (`trial_period_price`), zero for a free one. */
+    override val trialPeriodPrice: BigDecimal by lazy {
+        val amount = superwallProduct.subscription?.trialPeriodPrice?.amount ?: 0
+        BigDecimal.valueOf(amount.toLong(), 2)
     }
 
     override val trialPeriodEndDate: Date? by lazy {
@@ -204,60 +129,24 @@ open class ApiStoreProduct(
     }
 
     override val trialPeriodEndDateString: String by lazy {
-        trialPeriodEndDate?.let {
-            localizedDateFormat(DateUtils.MMM_dd_yyyy).format(it)
-        } ?: ""
+        trialPeriodEndDate?.let { localizedMediumDateFormat().format(it) } ?: ""
     }
 
-    override val trialPeriodDays: Int by lazy {
-        trialSubscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> it.value
-                SubscriptionPeriod.Unit.week -> 7 * it.value
-                SubscriptionPeriod.Unit.month -> 30 * it.value
-                SubscriptionPeriod.Unit.year -> 365 * it.value
-            }
-        } ?: 0
-    }
+    // The trial counts come straight from the days the backend sends, as on iOS: a 360-day
+    // trial is 51 weeks, not normalised into a year.
+    override val trialPeriodDays: Int by lazy { trialDays }
 
     override val trialPeriodDaysString: String by lazy { trialPeriodDays.toString() }
 
-    override val trialPeriodWeeks: Int by lazy {
-        trialSubscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> it.value / 7
-                SubscriptionPeriod.Unit.week -> it.value
-                SubscriptionPeriod.Unit.month -> 4 * it.value
-                SubscriptionPeriod.Unit.year -> 52 * it.value
-            }
-        } ?: 0
-    }
+    override val trialPeriodWeeks: Int by lazy { trialDays / 7 }
 
     override val trialPeriodWeeksString: String by lazy { trialPeriodWeeks.toString() }
 
-    override val trialPeriodMonths: Int by lazy {
-        trialSubscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> it.value / 30
-                SubscriptionPeriod.Unit.week -> it.value / 4
-                SubscriptionPeriod.Unit.month -> it.value
-                SubscriptionPeriod.Unit.year -> 12 * it.value
-            }
-        } ?: 0
-    }
+    override val trialPeriodMonths: Int by lazy { trialDays / 30 }
 
     override val trialPeriodMonthsString: String by lazy { trialPeriodMonths.toString() }
 
-    override val trialPeriodYears: Int by lazy {
-        trialSubscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> it.value / 365
-                SubscriptionPeriod.Unit.week -> it.value / 52
-                SubscriptionPeriod.Unit.month -> it.value / 12
-                SubscriptionPeriod.Unit.year -> it.value
-            }
-        } ?: 0
-    }
+    override val trialPeriodYears: Int by lazy { trialDays / 365 }
 
     override val trialPeriodYearsString: String by lazy { trialPeriodYears.toString() }
 
@@ -266,13 +155,34 @@ open class ApiStoreProduct(
         "$trialDays-day"
     }
 
-    override fun trialPeriodPricePerUnit(unit: SubscriptionPeriod.Unit): String = priceFormatter?.format(BigDecimal.ZERO) ?: "$0.00"
+    /**
+     * The trial price spread over [unit]: the trial price divided by the trial's days, times
+     * 1, 7, 365/12 or 365, rounded down to 2 decimal places, as on iOS.
+     */
+    override fun trialPeriodPricePerUnit(unit: SubscriptionPeriod.Unit): String {
+        val trialPrice = trialPeriodPrice
+        if (trialPrice.signum() == 0 || subscriptionPeriod == null || trialDays <= 0) {
+            return format(trialPrice)
+        }
+        // Days in one unit: 1, 7, 365/12 or 365. Multiply before dividing so the result is exact.
+        val (days, perUnits) = unit.unitsOf(SubscriptionPeriod.Unit.day)
+        val perUnit =
+            trialPrice
+                .multiply(BigDecimal.valueOf(days))
+                .divide(BigDecimal.valueOf(perUnits * trialDays), 2, RoundingMode.DOWN)
+        return format(perUnit)
+    }
 
+    private fun format(amount: BigDecimal): String = priceFormatter.format(amount)
+
+    // Android formats prices for the device locale, so this is the device locale, not a
+    // storefront's.
     override val locale: String by lazy { Locale.getDefault().toString() }
 
     override val languageCode: String? by lazy { Locale.getDefault().language }
 
-    override val currencyCode: String? by lazy { superwallProduct.price?.currency }
+    // The backend sends lower-case codes ("usd"); Currency.getInstance only accepts upper case.
+    override val currencyCode: String? by lazy { superwallProduct.price?.currency?.uppercase(Locale.ROOT) }
 
     override val currencySymbol: String? by lazy {
         currencyCode?.let {
