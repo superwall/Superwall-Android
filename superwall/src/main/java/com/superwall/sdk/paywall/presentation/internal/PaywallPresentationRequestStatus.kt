@@ -84,7 +84,7 @@ sealed class PaywallPresentationRequestStatusReason(
     class SubscriptionStatusTimeout(
         reason: String = "The entitlement status stayed 'unknown' for over 5 seconds.  Ensure that Google Play Billing is available and if you're using a custom purchase controller, ensure you're setting the entitlement status on time.",
     ) : PaywallPresentationRequestStatusReason(
-            "subscription_status_timeout",
+            "subscriptionStatus_timeout",
             reason,
         )
 }
