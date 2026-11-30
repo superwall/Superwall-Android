@@ -539,6 +539,50 @@ sealed class InternalSuperwallEvent(
         }
     }
 
+    class StripeCheckout(
+        val state: State,
+        val productId: String,
+        val paywallInfo: PaywallInfo,
+        val isTriggeredFromEvent: Boolean,
+    ) : InternalSuperwallEvent(SuperwallEvent.StripeCheckoutStart(paywallInfo)) {
+        enum class State {
+            Start,
+            Submit,
+            Complete,
+            Fail,
+        }
+
+        override val superwallPlacement: SuperwallEvent
+            get() =
+                when (state) {
+                    State.Start -> SuperwallEvent.StripeCheckoutStart(paywallInfo)
+                    State.Submit -> SuperwallEvent.StripeCheckoutSubmit(paywallInfo)
+                    State.Complete -> SuperwallEvent.StripeCheckoutComplete(paywallInfo)
+                    State.Fail -> SuperwallEvent.StripeCheckoutFail(paywallInfo)
+                }
+
+        override val audienceFilterParams: Map<String, Any>
+            get() = paywallInfo.audienceFilterParams()
+
+        override suspend fun getSuperwallParameters(): HashMap<String, Any> {
+            val params = HashMap(paywallInfo.eventParams())
+            params["is_triggered_from_event"] = isTriggeredFromEvent
+            params["store"] = "STRIPE"
+            params["product_identifier"] = productId
+            return params
+        }
+    }
+
+    class TeleportOpen(
+        val paywallInfo: PaywallInfo,
+    ) : InternalSuperwallEvent(SuperwallEvent.TeleportOpen(paywallInfo)) {
+        override val audienceFilterParams: Map<String, Any>
+            get() = paywallInfo.audienceFilterParams()
+
+        // No URL: a teleport link's path carries its sealed teleport.
+        override suspend fun getSuperwallParameters(): HashMap<String, Any> = HashMap(paywallInfo.eventParams())
+    }
+
     class Transaction(
         val state: State,
         val paywallInfo: PaywallInfo,
