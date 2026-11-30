@@ -655,16 +655,19 @@ class DeviceHelper internal constructor(
             identityInfo.appUserId ?: "",
             identityInfo.aliasId,
             locale,
-            ((TimeZone.getDefault().rawOffset) / 1000).toString(),
+            preferredLocaleIdentifier,
+            // The current offset, so a daylight saving change rebuilds the template.
+            timezoneOffsetSeconds.toString(),
             radioType,
             interfaceStyle,
             if (interfaceStyleOverride == null) "automatic" else "manual",
             fontSize.toString(),
             fontScale.toString(),
             isLowPowerModeEnabled,
+            // Every field, since activeEntitlementObjects carries renewal and expiry details.
             factory.activeEntitlements()
                 .sortedBy { it.id }
-                .joinToString(",") { "${it.id}:${it.type.raw}" },
+                .joinToString(",") { it.toString() },
             subscriptionStatusString ?: "null",
             factory.activeProductIds().sorted().joinToString(","),
             isFirstAppOpen.toString(),

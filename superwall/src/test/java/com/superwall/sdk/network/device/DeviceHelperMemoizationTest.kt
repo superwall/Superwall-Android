@@ -29,6 +29,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import java.util.Calendar
+import java.util.SimpleTimeZone
+import java.util.TimeZone
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -150,6 +153,58 @@ class DeviceHelperMemoizationTest {
                         assertNotSame(cachedAfterFirst, deviceHelper.cachedTemplate)
                     }
                 }
+            }
+        }
+
+    @Test
+    fun `a renewal change on the same entitlement invalidates the memoized template`() =
+        runTest {
+            Given("a memoized template with an entitlement that will renew") {
+                currentEntitlements = setOf(Entitlement("basic", isActive = true, willRenew = true))
+                deviceHelper.getTemplateDevice()
+                val cachedAfterFirst = deviceHelper.cachedTemplate
+
+                When("the subscription is cancelled, keeping the same id and type") {
+                    currentEntitlements = setOf(Entitlement("basic", isActive = true, willRenew = false))
+                    val second = deviceHelper.getTemplateDevice()
+
+                    Then("activeEntitlementObjects carries the new renewal state") {
+                        assertNotSame(cachedAfterFirst, deviceHelper.cachedTemplate)
+                        @Suppress("UNCHECKED_CAST")
+                        val objects = second["activeEntitlementObjects"] as List<Map<String, Any?>>
+                        assertEquals(false, objects.single()["willRenew"])
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a daylight saving change invalidates the memoized template`() =
+        runTest {
+            val previous = TimeZone.getDefault()
+            try {
+                Given("a memoized template in a zone with a one-hour offset") {
+                    TimeZone.setDefault(SimpleTimeZone(3_600_000, "Test/Standard"))
+                    val first = deviceHelper.getTemplateDevice()
+                    assertEquals(3600.0, first["timezoneOffset"])
+
+                    When("the effective offset changes but the raw offset doesn't") {
+                        TimeZone.setDefault(
+                            SimpleTimeZone(
+                                3_600_000, "Test/Summer",
+                                Calendar.JANUARY, 1, 0, 0,
+                                Calendar.DECEMBER, 31, 0, 86_399_999,
+                            ),
+                        )
+                        val second = deviceHelper.getTemplateDevice()
+
+                        Then("timezoneOffset includes daylight saving time") {
+                            assertEquals(7200.0, second["timezoneOffset"])
+                        }
+                    }
+                }
+            } finally {
+                TimeZone.setDefault(previous)
             }
         }
 
