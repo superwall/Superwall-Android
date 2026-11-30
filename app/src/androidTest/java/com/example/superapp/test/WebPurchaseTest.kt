@@ -106,9 +106,12 @@ class WebPurchaseTest {
             timeline.assertContains<SuperwallEvent.DeepLink>()
             assertTrue("no redemption_complete event. Recorded: ${timeline.eventNames()}", "redemption_complete" in timeline.eventNames())
 
-            // With the entitlement, the gated paywall no longer shows.
+            // With the entitlement, the gated paywall no longer shows. First get back to the
+            // app: the checkout tab is still in front, on its "Redirecting…" page.
             StripeCheckout.closeTab()
-            if (Superwall.instance.paywallView?.isShown == true) dismissPaywall()
+            val appPackage = getInstrumentation().targetContext.packageName
+            if (!device.wait(Until.hasObject(By.pkg(appPackage).depth(0)), 10_000)) fail("the app isn't in front after closing the checkout")
+            if (Superwall.instance.isPaywallPresented) dismissPaywall()
             val opensBefore = timeline.eventsOf<SuperwallEvent.PaywallOpen>().size
             val requestsBefore = timeline.eventsOf<SuperwallEvent.PaywallPresentationRequest>().size
             Superwall.instance.register(placement = "test_web")
@@ -117,7 +120,7 @@ class WebPurchaseTest {
                     timeline.eventsOf<SuperwallEvent.PaywallOpen>().size > opensBefore
             }
             assertEquals(
-                "a paywall opened for a user with the pro entitlement. Recorded: ${timeline.eventNames()}",
+                "a paywall opened for a user with the pro entitlement. ${state()}",
                 opensBefore,
                 timeline.eventsOf<SuperwallEvent.PaywallOpen>().size,
             )
@@ -125,7 +128,7 @@ class WebPurchaseTest {
                 timeline.eventsOf<SuperwallEvent.PaywallPresentationRequest>().lastOrNull()?.event
                     as? SuperwallEvent.PaywallPresentationRequest
             assertTrue(
-                "expected the request to be turned down, got ${request?.status?.status}. Recorded: ${timeline.eventNames()}",
+                "expected a new request, turned down; the last one is ${request?.status?.status}. ${state()}",
                 timeline.eventsOf<SuperwallEvent.PaywallPresentationRequest>().size > requestsBefore &&
                     request?.status == PaywallPresentationRequestStatus.NoPresentation,
             )
@@ -140,5 +143,12 @@ class WebPurchaseTest {
             ?: fail("the paywall didn't close")
     }
 
-    private fun fail(what: String): Nothing = throw AssertionError("$what. Recorded: ${timeline.eventNames()}")
+    private fun fail(what: String): Nothing = throw AssertionError("$what. ${state()}")
+
+    /** What the SDK recorded and what is on screen, for a failure message. */
+    private fun state(): String {
+        val texts = device.findObjects(By.textStartsWith("")).mapNotNull { it.text }.filter { it.isNotBlank() && "@" !in it }.distinct()
+        return "Recorded: ${timeline.eventNames()}. In front: ${device.currentPackageName}, " +
+            "paywall presented: ${Superwall.instance.isPaywallPresented}. On screen: ${texts.take(30)}"
+    }
 }
