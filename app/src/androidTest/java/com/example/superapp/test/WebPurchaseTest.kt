@@ -31,7 +31,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,8 +43,7 @@ import kotlin.time.Duration.Companion.seconds
  * Play: the paywall's Stripe product opens Stripe's checkout, the checkout redirects back with a
  * redemption code, and the SDK redeems it.
  *
- * Every run creates a subscription in Stripe's sandbox for a new throwaway customer, so the test
- * only runs when asked to, with the instrumentation argument `webPurchase=true`. It needs a
+ * Every run creates a subscription in Stripe's sandbox for a new throwaway customer. It needs a
  * device with a Google account, as the paywall doesn't present without Play billing even though
  * its only product is Stripe's, and Chrome.
  */
@@ -60,10 +58,6 @@ class WebPurchaseTest {
 
     @Before
     fun setup() {
-        assumeTrue(
-            "Web purchase tests buy a sandbox subscription; pass webPurchase=true to run them",
-            InstrumentationRegistry.getArguments().getString("webPurchase") == "true",
-        )
         // The web-to-app project: `test_internal` is the paywall with the Stripe product, and
         // `test_web` a paywall for users without the `pro` entitlement.
         Superwall.configure(
