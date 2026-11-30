@@ -22,6 +22,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -197,17 +198,16 @@ class DeviceHelperMemoizationTest {
         }
 
     @Test
-    fun `null time-since-paywall fields stay null on cache hits`() =
+    fun `null time-since-paywall fields stay out on cache hits`() =
         runTest {
             Given("a device helper with no recorded paywall view") {
                 When("getting the template twice") {
                     deviceHelper.getTemplateDevice()
                     val second = deviceHelper.getTemplateDevice()
 
-                    Then("the null time-since fields are preserved") {
-                        assertTrue(second.containsKey("daysSinceLastPaywallView"))
-                        assertNull(second["daysSinceLastPaywallView"])
-                        assertNull(second["minutesSinceLastPaywallView"])
+                    Then("the null time-since fields are left out, as on iOS") {
+                        assertFalse(second.containsKey("daysSinceLastPaywallView"))
+                        assertFalse(second.containsKey("minutesSinceLastPaywallView"))
                     }
                 }
             }
