@@ -13,6 +13,9 @@ import com.superwall.sdk.storage.core_data.entities.ManagedTriggerRuleOccurrence
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Date
 import java.util.GregorianCalendar
@@ -26,7 +29,13 @@ class CoreDataManager(
 
     // Event data inserts happen on every tracked event, so they get their own lane
     // to keep occurrence writes from queueing behind them.
-    private val eventDataScope = CoroutineScope(Dispatchers.IO.limitedParallelism(1))
+    private val eventDataDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val eventDataScope = CoroutineScope(eventDataDispatcher)
+
+    // Room's suspending calls give the lane up while they run, so the lane alone
+    // doesn't keep a read behind a save queued before it. Each save, delete and
+    // read of event data takes this lock first, in the order they reached the lane.
+    private val eventDataLock = Mutex()
     private val superwallDatabase by lazy { SuperwallDatabase.getDatabase(context = context) }
 
     fun saveEventData(
@@ -48,7 +57,9 @@ class CoreDataManager(
                     )
 
                 // Insert the data into the Room database
-                superwallDatabase.managedEventDataDao().insert(managedEventData)
+                eventDataLock.withLock {
+                    superwallDatabase.managedEventDataDao().insert(managedEventData)
+                }
 
                 // Call the completion (note: still on a bg thread)
                 completion?.invoke(managedEventData)
@@ -106,7 +117,9 @@ class CoreDataManager(
         }
         eventDataScope.launch {
             try {
-                superwallDatabase.managedEventDataDao().deleteAll()
+                eventDataLock.withLock {
+                    superwallDatabase.managedEventDataDao().deleteAll()
+                }
             } catch (error: Throwable) {
                 Logger.debug(
                     logLevel = LogLevel.error,
@@ -146,10 +159,12 @@ class CoreDataManager(
 
         try {
             val lastEvent =
-                superwallDatabase.managedEventDataDao().getLastSavedEvent(
-                    name = request.eventName,
-                    date = lastEventDate,
-                ) ?: return null
+                afterPendingEventWrites {
+                    superwallDatabase.managedEventDataDao().getLastSavedEvent(
+                        name = request.eventName,
+                        date = lastEventDate,
+                    )
+                } ?: return null
 
             return timeSince(request.type, from = lastEvent.createdAt, to = Date())
         } catch (error: Throwable) {
@@ -162,6 +177,17 @@ class CoreDataManager(
             return null
         }
     }
+
+    /**
+     * Runs [read] on the lane that saves placements, after the saves already
+     * queued. `track()` doesn't wait for its placement to be saved, so without
+     * this an audience filter checked straight after could miss it, as iOS
+     * avoids by reading on the context that saves.
+     */
+    private suspend fun <T> afterPendingEventWrites(read: suspend () -> T): T =
+        withContext(eventDataDispatcher) {
+            eventDataLock.withLock { read() }
+        }
 
     suspend fun countTriggerRuleOccurrences(ruleOccurrence: TriggerRuleOccurrence): Int {
         val dao = superwallDatabase.managedTriggerRuleOccurrenceDao()
@@ -188,11 +214,13 @@ class CoreDataManager(
         endDate: Date,
     ): Int =
         try {
-            superwallDatabase.managedEventDataDao().countEventsByNameInPeriod(
-                name = name,
-                startDate = startDate,
-                endDate = endDate,
-            )
+            afterPendingEventWrites {
+                superwallDatabase.managedEventDataDao().countEventsByNameInPeriod(
+                    name = name,
+                    startDate = startDate,
+                    endDate = endDate,
+                )
+            }
         } catch (error: Throwable) {
             Logger.debug(
                 logLevel = LogLevel.error,
