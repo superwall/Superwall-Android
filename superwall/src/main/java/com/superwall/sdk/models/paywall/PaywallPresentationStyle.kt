@@ -1,10 +1,18 @@
 package com.superwall.sdk.models.paywall
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 @Serializable
 sealed class PaywallPresentationStyle(
@@ -80,5 +88,32 @@ sealed class PaywallPresentationStyle(
             json: Json,
             value: String,
         ): PaywallPresentationStyle = json.decodeFromString(value)
+    }
+}
+
+/**
+ * Decodes `presentation_style_v3`. A style type this SDK doesn't know is shown fullscreen, as on
+ * iOS, rather than failing the paywall.
+ */
+internal object LenientPaywallPresentationStyleSerializer : KSerializer<PaywallPresentationStyle> {
+    private val knownTypes = setOf("MODAL", "FULLSCREEN", "NO_ANIMATION", "PUSH", "DRAWER", "NONE", "POPUP")
+
+    override val descriptor: SerialDescriptor = PaywallPresentationStyle.serializer().descriptor
+
+    override fun serialize(
+        encoder: Encoder,
+        value: PaywallPresentationStyle,
+    ) = encoder.encodeSerializableValue(PaywallPresentationStyle.serializer(), value)
+
+    override fun deserialize(decoder: Decoder): PaywallPresentationStyle {
+        val jsonDecoder =
+            decoder as? JsonDecoder
+                ?: return decoder.decodeSerializableValue(PaywallPresentationStyle.serializer())
+        val element = jsonDecoder.decodeJsonElement()
+        val type = ((element as? JsonObject)?.get("type") as? JsonPrimitive)?.contentOrNull
+        if (type != null && type !in knownTypes) {
+            return PaywallPresentationStyle.Fullscreen
+        }
+        return jsonDecoder.json.decodeFromJsonElement(PaywallPresentationStyle.serializer(), element)
     }
 }
