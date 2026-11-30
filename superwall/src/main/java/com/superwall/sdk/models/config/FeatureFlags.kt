@@ -23,8 +23,6 @@ data class FeatureFlags(
     @SerialName("web_2_app") var web2App: Boolean,
     /** Whether the SDK reports the device's push token to Superwall, so Superwall can send it notifications. */
     @SerialName("user_notifications") var userNotifications: Boolean = false,
-    /** Whether `paywallPresentationRequest` carries the audience filter attributes as `expression_params`. */
-    @SerialName("enable_expression_params") var enableExpressionParameters: Boolean = false,
 )
 
 fun List<RawFeatureFlag>.value(

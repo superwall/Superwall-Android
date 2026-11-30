@@ -238,6 +238,32 @@ class TrackingLogicTest {
     }
 
     @Test
+    fun encodeEvents_logsOnlyTheDroppedEventsName() {
+        io.mockk.mockkObject(com.superwall.sdk.logger.Logger)
+        try {
+            val bad = EventData(id = "bad", name = "bad_event", parameters = mapOf("k" to Double.NaN), createdAt = java.util.Date(0))
+
+            com.superwall.sdk.network.encodeEvents(
+                com.superwall.sdk.models.events.EventsRequest(listOf(bad)),
+                com.superwall.sdk.network.JsonFactory.JSON,
+            )
+
+            // The encoder's exception can quote the event's parameters, and logs reach handleLog.
+            io.mockk.verify(exactly = 1) {
+                com.superwall.sdk.logger.Logger.debug(
+                    logLevel = any<com.superwall.sdk.logger.LogLevel>(),
+                    scope = any<com.superwall.sdk.logger.LogScope>(),
+                    message = match<String> { it.contains("bad_event") },
+                    info = any<Map<String, Any>>(),
+                    error = isNull<Throwable>(),
+                )
+            }
+        } finally {
+            io.mockk.unmockkObject(com.superwall.sdk.logger.Logger)
+        }
+    }
+
+    @Test
     fun eventData_createdAtIsUtcWithZoneDesignator() {
         val body =
             com.superwall.sdk.network.JsonFactory.JSON.encodeToString(

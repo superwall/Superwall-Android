@@ -7,7 +7,6 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 ## Enhancements
 - `trigger_fire` with no matching audience now reports each audience that didn't match as `unmatched_audience_<experimentId>`, as on iOS.
 - `transaction_abandon` now gives audience filters every attribute of the abandoned product as `abandoned_product_<attribute>` (for example `abandoned_product_period` or `abandoned_product_trial_period_days`), as on iOS, so exit-offer audiences can filter on them. `transaction_complete` now sends `transaction_type` (`SUBSCRIPTION_START`, `FREE_TRIAL_START` or `NON_RECURRING_PRODUCT_PURCHASE`), and `transaction_fail` and `transaction_restore` send `source`.
-- `paywallPresentationRequest` sends the attributes its audience filters were evaluated against as `expression_params` when the `enable_expression_params` feature flag is on, as on iOS.
 
 ## Fixes
 - Fixes analytics events tracked just before the app went to the background being lost. The event queue was only sent when the screen turned off or every 20 seconds, so events waiting when the app was backgrounded and then frozen or closed never reached Superwall. The queue is now sent when the app goes to the background, `app_close` included, as on iOS.

@@ -78,9 +78,6 @@ data class Config(
                 userNotifications =
                     rawFeatureFlags.find { it.key == "user_notifications" }?.enabled
                         ?: false,
-                enableExpressionParameters =
-                    rawFeatureFlags.find { it.key == "enable_expression_params" }?.enabled
-                        ?: false,
             )
 
     companion object {

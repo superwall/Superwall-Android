@@ -288,6 +288,29 @@ class InternalSuperwallEventTest {
             }
         }
 
+    /** Foundation encodes brackets outside the host, and a non-ASCII letter makes it encode `%` too. */
+    @Test
+    fun deepLink_encodesEachPartLikeFoundation() =
+        runTest {
+            val bracketed = InternalSuperwallEvent.DeepLink(url = "myapp://host/a[b]?q=[1]#x[1]")
+            val params = bracketed.getSuperwallParameters()
+            assertEquals("myapp://host/a%5Bb%5D?q=%5B1%5D#x%5B1%5D", params["url"])
+            assertEquals("/a[b]", params["path"])
+            assertEquals("host", params["host"])
+            // SuperwallEvent.DeepLink.uri keeps the host too.
+            assertEquals("host", bracketed.uri.host)
+            assertEquals("/a[b]", bracketed.uri.path)
+
+            val ipv6 = InternalSuperwallEvent.DeepLink(url = "myapp://[::1]/p")
+            assertEquals("myapp://[::1]/p", ipv6.getSuperwallParameters()["url"])
+            assertEquals("::1", ipv6.getSuperwallParameters()["host"])
+
+            val mixed = InternalSuperwallEvent.DeepLink(url = "myapp://h/ü%20")
+            assertEquals("myapp://h/%C3%BC%2520", mixed.getSuperwallParameters()["url"])
+            assertEquals("/ü%20", mixed.getSuperwallParameters()["path"])
+            assertEquals("h", mixed.uri.host)
+        }
+
     @Test
     fun paywallLoad_completeEmitsPaywallInfoParameters() =
         runTest {
@@ -479,28 +502,15 @@ class InternalSuperwallEventTest {
         }
 
     @Test
-    fun presentationRequest_includesExpressionParamsWhenFlagIsOn() =
+    fun presentationRequest_neverSendsTheAudienceAttributes() =
         runTest {
-            Given("expression parameters are enabled") {
+            Given("a presentation request whose audience attributes hold user data") {
                 val factory =
                     object : InternalSuperwallEvent.PresentationRequest.Factory by NoopPresentationFactory {
                         override suspend fun makeRuleAttributes(
                             event: EventData?,
                             computedPropertyRequests: List<ComputedPropertyRequest>,
-                        ): Map<String, Any> = mapOf("user" to mapOf("plan" to "pro"))
-
-                        override fun makeFeatureFlags(): FeatureFlags =
-                            FeatureFlags(
-                                enableConfigRefresh = false,
-                                enableSessionEvents = false,
-                                enablePostback = false,
-                                enableUserIdSeed = false,
-                                disableVerboseEvents = false,
-                                enableMultiplePaywallUrls = false,
-                                enableCELLogging = false,
-                                web2App = false,
-                                enableExpressionParameters = true,
-                            )
+                        ): Map<String, Any> = mapOf("user" to mapOf("email" to "a@b.c"))
                     }
                 val event =
                     InternalSuperwallEvent.PresentationRequest(
@@ -514,8 +524,9 @@ class InternalSuperwallEventTest {
                 When("parameters are requested") {
                     val params = event.getSuperwallParameters()
 
-                    Then("the audience filter attributes are sent as JSON") {
-                        assertEquals("{\"user\":{\"plan\":\"pro\"}}", params["expression_params"])
+                    Then("they don't carry the attributes, which would reach the delegate and logs") {
+                        assertFalse(params.containsKey("expression_params"))
+                        assertFalse(params.values.any { it.toString().contains("a@b.c") })
                     }
                 }
             }

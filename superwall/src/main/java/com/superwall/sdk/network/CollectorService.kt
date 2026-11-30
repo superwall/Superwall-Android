@@ -50,8 +50,8 @@ internal fun encodeEvents(
                     Logger.debug(
                         LogLevel.warn,
                         LogScope.network,
+                        // Only the name: the error can quote the event's parameters.
                         "Dropped event ${event.name} that couldn't be encoded",
-                        error = e,
                     )
                     false
                 }

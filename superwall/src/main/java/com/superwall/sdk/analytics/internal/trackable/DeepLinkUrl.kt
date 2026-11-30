@@ -83,7 +83,15 @@ internal class DeepLinkUrl private constructor(
             URI(absoluteString)
         } catch (e: Exception) {
             try {
-                URI(scheme, null, rawPath.ifEmpty { null }, query, fragment)
+                // The multi-argument constructor quotes what it needs to, so it gets the
+                // decoded parts. The authority is kept, so the host survives.
+                URI(
+                    scheme,
+                    authority?.let { percentDecoded(it) ?: it },
+                    (percentDecoded(rawPath) ?: rawPath).ifEmpty { null },
+                    query?.let { percentDecoded(it) ?: it },
+                    fragment?.let { percentDecoded(it) ?: it },
+                )
             } catch (e: Exception) {
                 URI("")
             }
@@ -93,8 +101,14 @@ internal class DeepLinkUrl private constructor(
         private val urlPattern =
             Regex("^(?:([A-Za-z][A-Za-z0-9+.-]*):)?(?://([^/?#]*))?([^?#]*)(?:\\?([^#]*))?(?:#(.*))?$")
 
-        private const val ALLOWED =
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/?[]"
+        private const val UNRESERVED_AND_SUB_DELIMS =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;="
+
+        // The characters each part may hold unencoded (RFC 3986). Brackets are only for an
+        // IPv6 host, so Foundation encodes them anywhere else.
+        private const val AUTHORITY_ALLOWED = "$UNRESERVED_AND_SUB_DELIMS:@[]"
+        private const val PATH_ALLOWED = "$UNRESERVED_AND_SUB_DELIMS:@/"
+        private const val QUERY_ALLOWED = "$PATH_ALLOWED?"
 
         private val integer = Regex("^[+-]?[0-9]+$")
         private val decimal = Regex("^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?$")
@@ -103,12 +117,15 @@ internal class DeepLinkUrl private constructor(
             // The pattern matches any string, so split first and encode each part on its own.
             val match = urlPattern.matchEntire(raw)!!
 
-            fun group(index: Int) = match.groups[index]?.value?.let(::encodedComponent)
-            val scheme = group(1)
-            val authority = group(2)
-            val path = group(3) ?: ""
-            val query = group(4)
-            val fragment = group(5)
+            fun group(
+                index: Int,
+                allowed: String,
+            ) = match.groups[index]?.value?.let { encodedComponent(it, allowed) }
+            val scheme = match.groups[1]?.value
+            val authority = group(2, AUTHORITY_ALLOWED)
+            val path = group(3, PATH_ALLOWED) ?: ""
+            val query = group(4, QUERY_ALLOWED)
+            val fragment = group(5, QUERY_ALLOWED)
             val absoluteString =
                 buildString {
                     scheme?.let { append(it).append(':') }
@@ -139,19 +156,21 @@ internal class DeepLinkUrl private constructor(
         }
 
         /**
-         * Percent-encodes one part of a link the way Foundation does. A part holding an ASCII
-         * character a URL can't hold (a space, say) or a stray `%` has every such character
-         * and every `%` encoded. Otherwise only non-ASCII characters are, and escapes are kept.
+         * Percent-encodes one part of a link the way Foundation does: a part that holds any
+         * character it can't (a space, a bracket outside the host, a non-ASCII letter) or a stray
+         * `%` has every such character, and every `%`, encoded. Otherwise it's left as it is.
          */
-        private fun encodedComponent(component: String): String {
-            var hasNonAscii = false
+        private fun encodedComponent(
+            component: String,
+            allowed: String,
+        ): String {
             var needsFullEncoding = false
             var index = 0
             while (index < component.length) {
                 val char = component[index]
                 when {
                     char.code >= 0x80 -> {
-                        hasNonAscii = true
+                        needsFullEncoding = true
                     }
 
                     char == '%' -> {
@@ -163,20 +182,20 @@ internal class DeepLinkUrl private constructor(
                         }
                     }
 
-                    char !in ALLOWED -> {
+                    char !in allowed -> {
                         needsFullEncoding = true
                     }
                 }
                 index++
             }
-            if (!hasNonAscii && !needsFullEncoding) return component
+            if (!needsFullEncoding) return component
             val out = StringBuilder()
             index = 0
             while (index < component.length) {
                 val codePoint = component.codePointAt(index)
                 val char = component[index]
                 val keep =
-                    codePoint < 0x80 && (char in ALLOWED || (char == '%' && !needsFullEncoding))
+                    codePoint < 0x80 && char in allowed
                 if (keep) {
                     out.append(char)
                 } else {

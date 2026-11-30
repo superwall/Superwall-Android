@@ -18,7 +18,6 @@ import com.superwall.sdk.logger.LogLevel
 import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.misc.camelCaseToSnakeCase
-import com.superwall.sdk.storage.core_data.convertToJsonElement
 import com.superwall.sdk.models.customer.CustomerInfo
 import com.superwall.sdk.models.enrichment.Enrichment
 import com.superwall.sdk.models.entitlements.Entitlement
@@ -427,25 +426,16 @@ sealed class InternalSuperwallEvent(
             FeatureFlagsFactory,
             ComputedPropertyRequestsFactory
 
-        override suspend fun getSuperwallParameters(): HashMap<String, Any> {
-            val params: HashMap<String, Any> =
-                hashMapOf(
-                    "source_event_name" to (eventData?.name ?: ""),
-                    "pipeline_type" to type.description,
-                    "status" to status.status,
-                    "status_reason" to (statusReason?.description ?: ""),
-                )
-            if (factory.makeFeatureFlags()?.enableExpressionParameters == true) {
-                // The attributes the audience filters were evaluated against, as on iOS.
-                val audienceFilters =
-                    factory.makeRuleAttributes(
-                        event = eventData,
-                        computedPropertyRequests = factory.makeComputedPropertyRequests(),
-                    )
-                params["expression_params"] = audienceFilters.convertToJsonElement().toString()
-            }
-            return params
-        }
+        // iOS also sends `expression_params` (every audience filter attribute, user
+        // attributes included) behind `enable_expression_params`. It isn't ported: this event
+        // reaches the delegate and logs, so it needs a server-only path first.
+        override suspend fun getSuperwallParameters(): HashMap<String, Any> =
+            hashMapOf(
+                "source_event_name" to (eventData?.name ?: ""),
+                "pipeline_type" to type.description,
+                "status" to status.status,
+                "status_reason" to (statusReason?.description ?: ""),
+            )
     }
 
     class PaywallOpen(
