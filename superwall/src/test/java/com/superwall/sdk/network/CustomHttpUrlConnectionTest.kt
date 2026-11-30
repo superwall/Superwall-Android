@@ -4,6 +4,7 @@ import com.superwall.sdk.misc.Either
 import com.superwall.sdk.network.session.CustomHttpUrlConnection
 import com.superwall.sdk.network.session.TaskRetryLogic
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
@@ -160,6 +161,41 @@ class CustomHttpUrlConnectionTest {
                     true
                 }
             val elapsedMs = (System.nanoTime() - start) / 1_000_000
+            assertTrue(timedOut)
+            assertTrue("Gave up after ${elapsedMs}ms, not when the server answered", elapsedMs < 2_000)
+        }
+
+    @Test
+    fun `withTimeout gives up on a hanging server when the io context has one thread`() =
+        runBlocking {
+            val ioThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+            val singleThreaded =
+                CustomHttpUrlConnection(
+                    json = JsonFactory.JSON,
+                    requestExecutor =
+                        RequestExecutor(ioContext = ioThread) { _, _ -> mapOf("Authorization" to "Bearer pk_test") },
+                )
+            val start = System.nanoTime()
+            val timedOut =
+                try {
+                    withTimeout(500) {
+                        singleThreaded.request<Probe>(
+                            buildRequestData = {
+                                NetworkRequestData(
+                                    url = URI("http://127.0.0.1:${server.localPort}/hang"),
+                                    factory = { _, _ -> emptyMap() },
+                                    timeout = null,
+                                )
+                            },
+                            retryCount = 0,
+                        )
+                    }
+                    false
+                } catch (_: TimeoutCancellationException) {
+                    true
+                }
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000
+            ioThread.close()
             assertTrue(timedOut)
             assertTrue("Gave up after ${elapsedMs}ms, not when the server answered", elapsedMs < 2_000)
         }

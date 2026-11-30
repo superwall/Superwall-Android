@@ -58,9 +58,10 @@ class BaseHostService(
 
         // In the config endpoint we return all the locales, this code will check if:
         // 1. The device locale (ex: en_US) exists in the locales list
-        // 2. The shortened device locale (ex: en) exists in the locale list
-        // If either exist (preferring the most specific) include the locale in the
-        // the url as a query param.
+        // 2. The shortened device locale (ex: en, or sr-Latn for sr-Latn_RS) exists in it
+        // 3. For a locale with a script, its language alone (ex: sr) exists in it
+        // If any exist (preferring the most specific) include the locale in the
+        // the url as a query param. iOS checks the same three.
         factory.configManager.config?.let { config ->
             if (config.locales.contains(factory.deviceHelper.locale)) {
                 val localeQuery =
@@ -71,12 +72,21 @@ class BaseHostService(
                 queryItems.add(localeQuery)
             } else {
                 // The first non-empty part, as Swift's split gives on iOS, so `_US` and `_`
-                // match the same way on both platforms.
+                // match the same way on both platforms. Then, for a locale with a script
+                // (`sr-Latn`), the language before it.
                 val shortLocale =
                     factory.deviceHelper.locale
                         .split("_")
                         .firstOrNull { it.isNotEmpty() }
-                if (shortLocale != null && config.locales.contains(shortLocale)) {
+                        ?.let { short ->
+                            val language = short.substringBefore('-')
+                            when {
+                                config.locales.contains(short) -> short
+                                language.isNotEmpty() && config.locales.contains(language) -> language
+                                else -> null
+                            }
+                        }
+                if (shortLocale != null) {
                     val localeQuery =
                         URLQueryItem(
                             name = "locale",

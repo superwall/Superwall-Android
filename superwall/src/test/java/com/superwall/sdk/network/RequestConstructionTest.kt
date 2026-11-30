@@ -155,4 +155,18 @@ class RequestConstructionTest {
         assertEquals(null, query("", listOf("en"))["locale"])
         assertEquals(null, query("_", listOf("", "en"))["locale"])
     }
+
+    @Test
+    fun `a locale with a script falls back to its language`() {
+        fun query(
+            locale: String,
+            configLocales: List<String>,
+        ) = paywallRequest(locale, configLocales).components!!.queryItems!!.associate { it.name to it.value }
+
+        assertEquals("sr", query("sr-Latn_RS", listOf("sr"))["locale"])
+        assertEquals("sr-Latn", query("sr-Latn_RS", listOf("sr", "sr-Latn"))["locale"])
+        assertEquals("sr-Latn_RS", query("sr-Latn_RS", listOf("sr", "sr-Latn", "sr-Latn_RS"))["locale"])
+        assertEquals("zh", query("zh-Hans_CN", listOf("zh", "en"))["locale"])
+        assertEquals(null, query("zh-Hans_CN", listOf("en"))["locale"])
+    }
 }

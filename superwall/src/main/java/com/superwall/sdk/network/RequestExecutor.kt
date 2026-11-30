@@ -43,9 +43,12 @@ class RequestExecutor(
         withContext(ioContext) {
             val activeConnection = AtomicReference<HttpURLConnection?>()
             // The request blocks this thread, so disconnecting from another one is the only way
-            // to stop it. Disconnecting makes the blocked read throw.
+            // to stop it. Disconnecting makes the blocked read throw. The watcher is unconfined,
+            // so it disconnects on the thread that cancels: on ioContext it would wait behind the
+            // blocked request for a free thread, which a single-thread or saturated context
+            // never has before the socket times out.
             val disconnectOnCancel =
-                launch(start = CoroutineStart.UNDISPATCHED) {
+                launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
                     try {
                         awaitCancellation()
                     } finally {
