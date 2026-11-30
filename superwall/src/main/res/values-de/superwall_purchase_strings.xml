@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Ein Fehler ist aufgetreten</string>
+    <string name="superwall_purchase_pending_title">Warten auf Genehmigung</string>
+    <string name="superwall_purchase_pending_message">Vielen Dank! Dieser Kauf wartet auf die Genehmigung eines Elternteils. Bitte versuchen Sie es erneut, sobald er genehmigt wurde.</string>
+    <string name="superwall_restore_web_has_subs_title">Über das Web wiederherstellen?</string>
+    <string name="superwall_restore_web_has_subs_message">Ihre Play Store-Abonnements wurden wiederhergestellt. Möchten Sie im Web nach weiteren suchen?</string>
+    <string name="superwall_restore_web_no_subs_title">Kein Abonnement gefunden</string>
+    <string name="superwall_restore_web_no_subs_message">Kein Play Store-Abonnement gefunden. Möchten Sie im Web nachsehen?</string>
+    <string name="superwall_restore_web_action_yes">Ja</string>
+    <string name="superwall_restore_web_action_cancel">Abbrechen</string>
+</resources>

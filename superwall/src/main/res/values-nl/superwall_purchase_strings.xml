@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Er is een fout opgetreden</string>
+    <string name="superwall_purchase_pending_title">Wachten op goedkeuring</string>
+    <string name="superwall_purchase_pending_message">Bedankt! Deze aankoop wacht op goedkeuring van uw ouder. Probeer het opnieuw zodra deze is goedgekeurd.</string>
+    <string name="superwall_restore_web_has_subs_title">Herstellen via het web?</string>
+    <string name="superwall_restore_web_has_subs_message">Uw Play Store-abonnementen zijn hersteld. Wilt u op het web controleren of er meer zijn?</string>
+    <string name="superwall_restore_web_no_subs_title">Geen abonnement gevonden</string>
+    <string name="superwall_restore_web_no_subs_message">Geen Play Store-abonnement gevonden. Wilt u op het web controleren?</string>
+    <string name="superwall_restore_web_action_yes">Ja</string>
+    <string name="superwall_restore_web_action_cancel">Annuleren</string>
+</resources>

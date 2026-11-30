@@ -71,6 +71,7 @@ import com.superwall.sdk.logger.LogLevel
 import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.misc.ActivityProvider
+import com.superwall.sdk.misc.AlertControllerFactory
 import com.superwall.sdk.misc.AppLifecycleObserver
 import com.superwall.sdk.misc.CurrentActivityTracker
 import com.superwall.sdk.misc.IOScope
@@ -1003,18 +1004,45 @@ class DependencyContainer internal constructor(
                     openRestoreOnWeb = {
                         openRestoreOnWeb()
                     },
+                    notifyPaywall = { key, message ->
+                        resolvePaywallViewForKey(
+                            makeViewStore(),
+                            presentationCoordinator.paywallView,
+                            key,
+                        )?.webView?.messageHandler?.handle(message)
+                    },
+                    localizedString = { context.getString(it) },
                     refreshReceipt = {
                         storeManager.refreshReceipt()
                     },
-                    showAlert = {
-                        presentationCoordinator.paywallView?.showAlert(
-                            it.title,
-                            it.message,
-                            it.actionTitle,
-                            it.closeActionTitle,
-                            it.action,
-                            it.onClose,
-                        )
+                    showAlert = { alert ->
+                        val paywallView = presentationCoordinator.paywallView
+                        if (paywallView != null) {
+                            paywallView.showAlert(
+                                alert.title,
+                                alert.message,
+                                alert.actionTitle,
+                                alert.closeActionTitle,
+                                alert.action,
+                                alert.onClose,
+                            )
+                        } else {
+                            // No paywall, such as for a purchase the app started: show it over the app.
+                            activityProvider?.getCurrentActivity()?.let { activity ->
+                                activity.runOnUiThread {
+                                    AlertControllerFactory
+                                        .make(
+                                            context = activity,
+                                            title = alert.title,
+                                            message = alert.message,
+                                            actionTitle = alert.actionTitle,
+                                            closeActionTitle = alert.closeActionTitle,
+                                            action = alert.action,
+                                            onClose = alert.onClose,
+                                        ).show()
+                                }
+                            }
+                        }
                     },
                     updateState = { key, state ->
                         val paywallView =
@@ -1611,7 +1639,8 @@ class DependencyContainer internal constructor(
                         paywallInfo = paywallView.info,
                     ),
                 )
-                paywallView.handle(PaywallMessage.Restore)
+                // Restore asks the paywall to restore again; RestoreComplete tells it this one worked.
+                paywallView.handle(PaywallMessage.RestoreComplete)
             }
             if (makeSuperwallOptions().paywalls.automaticallyDismiss) {
                 ioScope.launch {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Сталася помилка</string>
+    <string name="superwall_purchase_pending_title">Очікування схвалення</string>
+    <string name="superwall_purchase_pending_message">Дякуємо! Ця покупка очікує на схвалення від вашого батька чи матері. Будь ласка, спробуйте ще раз після схвалення.</string>
+    <string name="superwall_restore_web_has_subs_title">Відновити через веб?</string>
+    <string name="superwall_restore_web_has_subs_message">Ваші підписки з Play Store було відновлено. Бажаєте перевірити ще в інтернеті?</string>
+    <string name="superwall_restore_web_no_subs_title">Підписку не знайдено</string>
+    <string name="superwall_restore_web_no_subs_message">Підписку з Play Store не знайдено. Бажаєте перевірити в інтернеті?</string>
+    <string name="superwall_restore_web_action_yes">Так</string>
+    <string name="superwall_restore_web_action_cancel">Скасувати</string>
+</resources>
