@@ -625,7 +625,7 @@ class TrackingLogicTest {
         }
 
     @Test
-    fun `canTriggerPaywall allows chaining different exit offer events`() =
+    fun `canTriggerPaywall blocks chaining different exit offer events`() =
         Given("a PaywallDecline event while paywall was presented by TransactionAbandon") {
             val paywallInfo =
                 PaywallInfo.empty().copy(
@@ -642,8 +642,41 @@ class TrackingLogicTest {
             When("checking if can trigger paywall") {
                 val result = TrackingLogic.canTriggerPaywall(event, triggers, paywallView)
 
-                Then("it should return ClosePaywallThenTriggerPaywall allowing event chaining") {
-                    assertEquals(TrackingLogic.ImplicitTriggerOutcome.ClosePaywallThenTriggerPaywall, result)
+                Then("it should return DontTriggerPaywall, as on iOS") {
+                    assertEquals(TrackingLogic.ImplicitTriggerOutcome.DontTriggerPaywall, result)
+                }
+            }
+        }
+
+    @Test
+    fun `canTriggerPaywall doesn't show a paywall over a presented one for session_start and app_launch`() =
+        Given("session_start and app_launch in triggers while a register paywall is presented") {
+            val paywallView =
+                mockk<PaywallView> {
+                    every { info } returns PaywallInfo.empty().copy(presentedByEventWithName = "campaign_trigger")
+                }
+            val events = listOf(InternalSuperwallEvent.SessionStart(), InternalSuperwallEvent.AppLaunch())
+            val triggers = events.map { it.rawName }.toSet()
+
+            When("checking if each can trigger a paywall") {
+                val withPaywall = events.map { TrackingLogic.canTriggerPaywall(it, triggers, paywallView) }
+                val withoutPaywall = events.map { TrackingLogic.canTriggerPaywall(it, triggers, null) }
+
+                Then("they don't trigger while a paywall is on screen, and do otherwise") {
+                    assertEquals(
+                        listOf(
+                            TrackingLogic.ImplicitTriggerOutcome.DontTriggerPaywall,
+                            TrackingLogic.ImplicitTriggerOutcome.DontTriggerPaywall,
+                        ),
+                        withPaywall,
+                    )
+                    assertEquals(
+                        listOf(
+                            TrackingLogic.ImplicitTriggerOutcome.TriggerPaywall,
+                            TrackingLogic.ImplicitTriggerOutcome.TriggerPaywall,
+                        ),
+                        withoutPaywall,
+                    )
                 }
             }
         }

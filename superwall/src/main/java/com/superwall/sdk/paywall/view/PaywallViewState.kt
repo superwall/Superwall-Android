@@ -102,6 +102,9 @@ data class PaywallViewState(
                         swProductVariablesTemplate = from.swProductVariablesTemplate,
                         isFreeTrialAvailable = from.isFreeTrialAvailable,
                         productsLoadingInfo = from.productsLoadingInfo,
+                        // A paywall an implicit trigger shows in place of another takes on the
+                        // replaced paywall's gating (see PaywallRequestManager), as on iOS.
+                        featureGating = from.featureGating,
                     )
                 // Note: `experiment`, `presentationSourceType` and `presentationId` are deliberately
                 // NOT merged here. The view is cached per paywall identifier and shared by every

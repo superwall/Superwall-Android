@@ -194,40 +194,37 @@ sealed class TrackingLogic {
                 return ImplicitTriggerOutcome.DontTriggerPaywall
             }
 
-            // Check if we're trying to trigger the same exit offer event again to prevent infinite loops
-            // Allow different exit offer events to chain (e.g., transaction_abandon -> paywall_decline)
+            // A paywall presented by one of these placements can't be replaced by another, by
+            // any event. This prevents loops and chains of exit offers, as on iOS.
+            val notAllowedReferringEventNames =
+                setOf(
+                    SuperwallEvents.TransactionAbandon.rawName,
+                    SuperwallEvents.TransactionFail.rawName,
+                    SuperwallEvents.PaywallDecline.rawName,
+                    SuperwallEvents.CustomPlacement.rawName,
+                )
             val referringEventName = paywallView?.info?.presentedByEventWithName
-            if (referringEventName != null && event is TrackableSuperwallEvent) {
-                val currentEventName = event.superwallPlacement.backingEvent.rawName
-                val exitOfferEvents =
-                    setOf(
-                        SuperwallEvents.TransactionAbandon.rawName,
-                        SuperwallEvents.TransactionFail.rawName,
-                        SuperwallEvents.PaywallDecline.rawName,
-                        SuperwallEvents.CustomPlacement.rawName,
-                    )
-
-                // Only block if the current event matches the referring event (same exit offer type)
-                if (exitOfferEvents.contains(referringEventName) && referringEventName == currentEventName) {
-                    Logger.debug(
-                        LogLevel.debug,
-                        LogScope.all,
-                        "!! canTriggerPaywall: Blocking duplicate exit offer event: $currentEventName",
-                    )
-                    return ImplicitTriggerOutcome.DontTriggerPaywall
-                }
+            if (referringEventName != null && notAllowedReferringEventNames.contains(referringEventName)) {
+                Logger.debug(
+                    LogLevel.debug,
+                    LogScope.all,
+                    "!! canTriggerPaywall: paywall presented by $referringEventName can't be replaced",
+                )
+                return ImplicitTriggerOutcome.DontTriggerPaywall
             }
 
             if (event is TrackableSuperwallEvent) {
-                return when (event.superwallPlacement.backingEvent) {
+                when (event.superwallPlacement.backingEvent) {
                     SuperwallEvents.TransactionAbandon,
                     SuperwallEvents.TransactionFail,
                     SuperwallEvents.SurveyResponse,
                     SuperwallEvents.PaywallDecline,
                     SuperwallEvents.CustomPlacement,
-                    -> ImplicitTriggerOutcome.ClosePaywallThenTriggerPaywall
+                    -> return ImplicitTriggerOutcome.ClosePaywallThenTriggerPaywall
 
-                    else -> ImplicitTriggerOutcome.TriggerPaywall
+                    // Other events, such as session_start and app_launch, don't show a paywall
+                    // over one that's already on screen (checked below).
+                    else -> Unit
                 }
             }
 
