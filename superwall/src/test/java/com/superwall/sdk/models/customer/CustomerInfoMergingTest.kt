@@ -322,6 +322,15 @@ class CustomerInfoMergingTest {
     }
 
     @Test
+    fun `merging loaded customer info with no purchases is not a placeholder`() {
+        val loadedButEmpty = CustomerInfo.empty().copy(isPlaceholder = false)
+
+        assertEquals(false, loadedButEmpty.merge(loadedButEmpty).isPlaceholder)
+        assertEquals(false, loadedButEmpty.merge(CustomerInfo.empty()).isPlaceholder)
+        assertEquals(false, CustomerInfo.empty().merge(loadedButEmpty).isPlaceholder)
+    }
+
+    @Test
     fun `merge returns empty CustomerInfo when both are blank`() {
         val deviceInfo = CustomerInfo.empty()
         val webInfo = CustomerInfo.empty()

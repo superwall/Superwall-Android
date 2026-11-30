@@ -69,17 +69,14 @@ fun CustomerInfo.merge(other: CustomerInfo): CustomerInfo {
             else -> ""
         }
 
-    val isBlank =
-        mergedSubscriptions.isEmpty() &&
-            mergedNonSubscriptions.isEmpty() &&
-            mergedEntitlements.isEmpty()
-
     return CustomerInfo(
         subscriptions = mergedSubscriptions,
         nonSubscriptions = mergedNonSubscriptions,
         userId = mergedUserId,
         entitlements = mergedEntitlements,
-        isPlaceholder = isBlank,
+        // Stays a placeholder until real data has arrived from either side. Having no purchases
+        // is real data, so it isn't a placeholder.
+        isPlaceholder = this.isPlaceholder && other.isPlaceholder,
     )
 }
 
