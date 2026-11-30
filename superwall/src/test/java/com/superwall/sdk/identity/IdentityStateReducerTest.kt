@@ -68,7 +68,7 @@ class IdentityStateReducerTest {
                 assertEquals("user-1", result.appUserId)
             }
             And("phase is Pending with Seed") {
-                assertEquals(Phase.Pending(setOf(Pending.Seed)), result.phase)
+                assertEquals(Phase.Pending(setOf(Pending.Seed("user-1"))), result.phase)
             }
             And("userAttributes contain the userId") {
                 assertEquals("user-1", result.userAttributes[Keys.APP_USER_ID])
@@ -86,7 +86,7 @@ class IdentityStateReducerTest {
 
             Then("phase has both Seed and Assignments pending") {
                 assertEquals(
-                    Phase.Pending(setOf(Pending.Seed, Pending.Assignments)),
+                    Phase.Pending(setOf(Pending.Seed("user-1"), Pending.Assignments)),
                     result.phase,
                 )
             }
@@ -158,10 +158,10 @@ class IdentityStateReducerTest {
     @Test
     fun `SeedResolved - updates seed and resolves Pending Seed`() =
         Given("a state with Seed pending") {
-            val state = pendingState(Pending.Seed, appUserId = "user-1", seed = 42)
+            val state = pendingState(Pending.Seed("user-1"), appUserId = "user-1", seed = 42)
 
             val result = When("SeedResolved is applied") {
-                Updates.SeedResolved(seed = 77).reduce(state)
+                Updates.SeedResolved("user-1", UserIdSeed.Derived(77)).reduce(state)
             }
 
             Then("seed is updated") {
@@ -178,10 +178,10 @@ class IdentityStateReducerTest {
     @Test
     fun `SeedResolved - preserves other pending items`() =
         Given("a state with Seed and Assignments pending") {
-            val state = pendingState(Pending.Seed, Pending.Assignments, appUserId = "user-1")
+            val state = pendingState(Pending.Seed("user-1"), Pending.Assignments, appUserId = "user-1")
 
             val result = When("SeedResolved is applied") {
-                Updates.SeedResolved(seed = 55).reduce(state)
+                Updates.SeedResolved("user-1", UserIdSeed.Derived(55)).reduce(state)
             }
 
             Then("Seed is resolved but Assignments remains") {
@@ -193,16 +193,16 @@ class IdentityStateReducerTest {
         }
 
     // -----------------------------------------------------------------------
-    // Updates.SeedSkipped
+    // Updates.SeedResolved with user id seeds off
     // -----------------------------------------------------------------------
 
     @Test
-    fun `SeedSkipped - resolves Pending Seed without changing seed value`() =
+    fun `SeedResolved Off - resolves Pending Seed without changing seed value`() =
         Given("a state with Seed pending") {
-            val state = pendingState(Pending.Seed, seed = 42)
+            val state = pendingState(Pending.Seed("user-1"), seed = 42)
 
-            val result = When("SeedSkipped is applied") {
-                Updates.SeedSkipped.reduce(state)
+            val result = When("the config says user id seeds are off") {
+                Updates.SeedResolved("user-1", UserIdSeed.Off).reduce(state)
             }
 
             Then("seed is unchanged") {
@@ -214,12 +214,12 @@ class IdentityStateReducerTest {
         }
 
     @Test
-    fun `SeedSkipped - preserves other pending items`() =
+    fun `SeedResolved Off - preserves other pending items`() =
         Given("a state with Seed and Assignments pending") {
-            val state = pendingState(Pending.Seed, Pending.Assignments)
+            val state = pendingState(Pending.Seed("user-1"), Pending.Assignments)
 
-            val result = When("SeedSkipped is applied") {
-                Updates.SeedSkipped.reduce(state)
+            val result = When("the config says user id seeds are off") {
+                Updates.SeedResolved("user-1", UserIdSeed.Off).reduce(state)
             }
 
             Then("only Assignments remains pending") {
@@ -312,14 +312,14 @@ class IdentityStateReducerTest {
     @Test
     fun `AssignmentsCompleted - preserves other pending items`() =
         Given("a state with Seed and Assignments pending") {
-            val state = pendingState(Pending.Seed, Pending.Assignments)
+            val state = pendingState(Pending.Seed("user-1"), Pending.Assignments)
 
             val result = When("AssignmentsCompleted is applied") {
                 Updates.AssignmentsCompleted.reduce(state)
             }
 
             Then("only Seed remains pending") {
-                assertEquals(Phase.Pending(setOf(Pending.Seed)), result.phase)
+                assertEquals(Phase.Pending(setOf(Pending.Seed("user-1"))), result.phase)
             }
         }
 
@@ -358,14 +358,14 @@ class IdentityStateReducerTest {
     @Test
     fun `Configure - preserves existing Seed pending from concurrent identify`() =
         Given("a state with both Configuration and Seed pending (identify ran before config)") {
-            val state = pendingState(Pending.Configuration, Pending.Seed)
+            val state = pendingState(Pending.Configuration, Pending.Seed("user-1"))
 
             val result = When("Configure is applied with needsAssignments = false") {
                 Updates.Configure(needsAssignments = false).reduce(state)
             }
 
             Then("Configuration is resolved but Seed remains") {
-                assertEquals(Phase.Pending(setOf(Pending.Seed)), result.phase)
+                assertEquals(Phase.Pending(setOf(Pending.Seed("user-1"))), result.phase)
             }
             And("state is not ready") {
                 assertFalse(result.isReady)
@@ -375,7 +375,7 @@ class IdentityStateReducerTest {
     @Test
     fun `Configure - preserves Seed and adds Assignments`() =
         Given("a state with Configuration and Seed pending") {
-            val state = pendingState(Pending.Configuration, Pending.Seed)
+            val state = pendingState(Pending.Configuration, Pending.Seed("user-1"))
 
             val result = When("Configure is applied with needsAssignments = true") {
                 Updates.Configure(needsAssignments = true).reduce(state)
@@ -383,7 +383,7 @@ class IdentityStateReducerTest {
 
             Then("both Seed and Assignments are pending") {
                 assertEquals(
-                    Phase.Pending(setOf(Pending.Seed, Pending.Assignments)),
+                    Phase.Pending(setOf(Pending.Seed("user-1"), Pending.Assignments)),
                     result.phase,
                 )
             }
@@ -484,10 +484,10 @@ class IdentityStateReducerTest {
     @Test
     fun `resolve - removes item and transitions to Ready when last item`() =
         Given("a state with a single pending item") {
-            val state = pendingState(Pending.Seed)
+            val state = pendingState(Pending.Seed("user-1"))
 
             val result = When("that item is resolved") {
-                state.resolve(Pending.Seed)
+                state.resolve(Pending.Seed("user-1"))
             }
 
             Then("state is Ready") {
@@ -498,10 +498,10 @@ class IdentityStateReducerTest {
     @Test
     fun `resolve - removes item but stays Pending when others remain`() =
         Given("a state with multiple pending items") {
-            val state = pendingState(Pending.Seed, Pending.Assignments, Pending.Configuration)
+            val state = pendingState(Pending.Seed("user-1"), Pending.Assignments, Pending.Configuration)
 
             val result = When("one item is resolved") {
-                state.resolve(Pending.Seed)
+                state.resolve(Pending.Seed("user-1"))
             }
 
             Then("remaining items are still pending") {
@@ -515,14 +515,14 @@ class IdentityStateReducerTest {
     @Test
     fun `resolve - no-op when item not in pending set`() =
         Given("a state without Assignments pending") {
-            val state = pendingState(Pending.Seed)
+            val state = pendingState(Pending.Seed("user-1"))
 
             val result = When("Assignments is resolved") {
                 state.resolve(Pending.Assignments)
             }
 
             Then("state is unchanged (Seed still pending)") {
-                assertEquals(Phase.Pending(setOf(Pending.Seed)), result.phase)
+                assertEquals(Phase.Pending(setOf(Pending.Seed("user-1"))), result.phase)
             }
         }
 
@@ -532,7 +532,7 @@ class IdentityStateReducerTest {
             val state = readyState()
 
             val result = When("any item is resolved") {
-                state.resolve(Pending.Seed)
+                state.resolve(Pending.Seed("user-1"))
             }
 
             Then("state is unchanged") {
@@ -598,11 +598,11 @@ class IdentityStateReducerTest {
             }
 
             Then("state is Pending Seed") {
-                assertEquals(Phase.Pending(setOf(Pending.Seed)), afterIdentify.phase)
+                assertEquals(Phase.Pending(setOf(Pending.Seed("user-1"))), afterIdentify.phase)
             }
 
             val afterSeed = When("SeedResolved is applied") {
-                Updates.SeedResolved(seed = 77).reduce(afterIdentify)
+                Updates.SeedResolved("user-1", UserIdSeed.Derived(77)).reduce(afterIdentify)
             }
 
             Then("state is Ready") {
@@ -624,13 +624,13 @@ class IdentityStateReducerTest {
 
             Then("both Seed and Assignments are pending") {
                 assertEquals(
-                    Phase.Pending(setOf(Pending.Seed, Pending.Assignments)),
+                    Phase.Pending(setOf(Pending.Seed("user-1"), Pending.Assignments)),
                     afterIdentify.phase,
                 )
             }
 
             val afterSeed = When("SeedResolved is applied") {
-                Updates.SeedResolved(seed = 50).reduce(afterIdentify)
+                Updates.SeedResolved("user-1", UserIdSeed.Derived(50)).reduce(afterIdentify)
             }
 
             Then("still not ready — Assignments pending") {
@@ -656,7 +656,7 @@ class IdentityStateReducerTest {
             val afterIdentify = When("Identify runs (adding Seed) while Configuration still pending") {
                 // This simulates the state after identify runs but before configure
                 initial.copy(
-                    phase = Phase.Pending(setOf(Pending.Configuration, Pending.Seed)),
+                    phase = Phase.Pending(setOf(Pending.Configuration, Pending.Seed("user-1"))),
                     appUserId = "user-1",
                 )
             }
@@ -666,7 +666,7 @@ class IdentityStateReducerTest {
             }
 
             Then("Seed is preserved, Configuration is resolved") {
-                assertEquals(Phase.Pending(setOf(Pending.Seed)), afterConfigure.phase)
+                assertEquals(Phase.Pending(setOf(Pending.Seed("user-1"))), afterConfigure.phase)
                 assertFalse(afterConfigure.isReady)
             }
         }
@@ -688,6 +688,88 @@ class IdentityStateReducerTest {
             }
             And("user is cleared") {
                 assertNull(afterReset.appUserId)
+            }
+        }
+
+    // -----------------------------------------------------------------------
+    // Seeds keyed by the user they were derived for (parity with iOS)
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun `SeedResolved - a seed derived for a user who has since logged out only resolves`() =
+        Given("u1 identified, then reset, while u1's seed waited on the config") {
+            val identified = Updates.Identify("u1", restoreAssignments = false).reduce(readyState(seed = 5))
+            val afterReset = Updates.Reset.reduce(identified)
+
+            val result = When("u1's derived seed arrives") {
+                Updates.SeedResolved("u1", UserIdSeed.Derived(48)).reduce(afterReset)
+            }
+
+            Then("the anonymous user keeps their own seed") {
+                assertEquals(afterReset.seed, result.seed)
+                assertEquals(afterReset.seed, result.userAttributes[Keys.SEED])
+            }
+            And("no appUserId attribute is written for the anonymous user") {
+                assertFalse(result.userAttributes.containsKey(Keys.APP_USER_ID))
+            }
+            And("the pending seed is resolved") {
+                assertTrue(result.isReady)
+            }
+        }
+
+    @Test
+    fun `SeedResolved - another user's seed doesn't resolve the current user's`() =
+        Given("u1 then u2 identified, both seeds waiting") {
+            val state =
+                pendingState(Pending.Seed("u1"), Pending.Seed("u2"), appUserId = "u2", seed = 5)
+
+            val result = When("u1's seed arrives") {
+                Updates.SeedResolved("u1", UserIdSeed.Derived(48)).reduce(state)
+            }
+
+            Then("u2 keeps their seed, still pending") {
+                assertEquals(5, result.seed)
+                assertEquals(Phase.Pending(setOf(Pending.Seed("u2"))), result.phase)
+            }
+        }
+
+    @Test
+    fun `SeedResolved - an unknown seed keeps waiting on the config`() =
+        Given("a user whose seed waits on the config") {
+            val state = Updates.Identify("u1", restoreAssignments = false).reduce(readyState(seed = 5))
+            assertTrue(state.seedAwaitsConfig)
+
+            val unknown = When("the config doesn't arrive") {
+                Updates.SeedResolved("u1", UserIdSeed.Unknown).reduce(state)
+            }
+            val off = When("the config says seeds are off") {
+                Updates.SeedResolved("u1", UserIdSeed.Off).reduce(state)
+            }
+
+            Then("unknown resolves the pending seed but still awaits the config") {
+                assertTrue(unknown.isReady)
+                assertTrue(unknown.seedAwaitsConfig)
+                assertEquals(5, unknown.seed)
+            }
+            And("off stops waiting") {
+                assertFalse(off.seedAwaitsConfig)
+            }
+        }
+
+    @Test
+    fun `Identify - a seed from the options applies at once`() =
+        Given("an anonymous ready state") {
+            val state = readyState(seed = 5)
+
+            val result = When("Identify carries the seed derived from the options") {
+                Updates.Identify("user", restoreAssignments = false, seed = 48).reduce(state)
+            }
+
+            Then("the seed is applied with nothing pending") {
+                assertEquals(48, result.seed)
+                assertEquals(48, result.userAttributes[Keys.SEED])
+                assertTrue(result.isReady)
+                assertFalse(result.seedAwaitsConfig)
             }
         }
 }

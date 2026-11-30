@@ -116,7 +116,6 @@ class IdentityActorIntegrationTest {
         val actor = SequentialActor<IdentityContext, IdentityState>(initial, scope)
         actors.add(actor)
         installPrintlnDebug(actor, name = "IdentityTest")
-        IdentityPendingInterceptor.install(actor)
         IdentityPersistenceInterceptor.install(actor, storage)
 
         return IdentityManager(
@@ -219,7 +218,8 @@ class IdentityActorIntegrationTest {
 
             When("reset is called") {
                 manager.reset()
-                assertFalse(manager.actor.state.value.isReady)
+                // reset() finishes before it returns, as on iOS.
+                assertNull(manager.appUserId)
                 manager.awaitLatestIdentity()
             }
 
@@ -377,14 +377,14 @@ class IdentityActorIntegrationTest {
 
             When("reset/identify/reset/identify is called in sequence") {
                 managerWithCounter.reset()
-                managerWithCounter.actor.state.first { !it.isReady }
+                assertNull(managerWithCounter.appUserId)
                 managerWithCounter.awaitLatestIdentity()
 
                 managerWithCounter.identify("user-2")
                 managerWithCounter.awaitLatestIdentity()
 
                 managerWithCounter.reset()
-                managerWithCounter.actor.state.first { !it.isReady }
+                assertNull(managerWithCounter.appUserId)
                 managerWithCounter.awaitLatestIdentity()
 
                 managerWithCounter.identify("user-3")
@@ -605,7 +605,7 @@ class IdentityActorIntegrationTest {
                     val pending = manager.actor.state.value.pending
                     assertTrue(
                         "expected Pending.Seed, was: $pending",
-                        pending.contains(IdentityState.Pending.Seed),
+                        pending.contains(IdentityState.Pending.Seed("user-1")),
                     )
                 }
             }
@@ -645,7 +645,7 @@ class IdentityActorIntegrationTest {
                     val pending = manager.actor.state.value.pending
                     assertFalse(
                         "Pending.Seed should be resolved, pending = $pending",
-                        pending.contains(IdentityState.Pending.Seed),
+                        pending.contains(IdentityState.Pending.Seed("user-1")),
                     )
                 }
                 And("identity is Ready") {

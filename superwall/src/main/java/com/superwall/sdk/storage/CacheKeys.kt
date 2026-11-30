@@ -221,6 +221,21 @@ internal object StoredNotificationTokenLastSent : Storable<NotificationTokenLast
         get() = NotificationTokenLastSent.serializer()
 }
 
+/**
+ * Whether the logged in user's seed is still waiting on the config to say if it's derived from
+ * their id, so that a launch where the config didn't arrive asks again on the next one.
+ */
+object SeedAwaitsConfig : Storable<Boolean> {
+    override val key: String
+        get() = "store.seedAwaitsConfig"
+
+    override val directory: SearchPathDirectory
+        get() = SearchPathDirectory.USER_SPECIFIC_DOCUMENTS
+
+    override val serializer: KSerializer<Boolean>
+        get() = Boolean.serializer()
+}
+
 object DidTrackFirstSeen : Storable<Boolean> {
     override val key: String
         get() = "store.didTrackFirstSeen.v2"

@@ -70,7 +70,6 @@ class IdentityManagerTest {
                 CoroutineScope(Dispatchers.Unconfined),
             )
         installPrintlnDebug(actor, name = "IdentityTest")
-        IdentityPendingInterceptor.install(actor)
         IdentityPersistenceInterceptor.install(actor, storage)
         return actor
     }
