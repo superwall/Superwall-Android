@@ -218,11 +218,10 @@ class SubscriptionStatusDelegateOverrideTest {
                     verify { storage.write(StoredSubscriptionStatus, capture(writes)) }
                     assertEquals(setOf("pro"), writes.last().ids())
                 }
-                // Active statuses only ever add to `entitlements.active`; it is cleared by
-                // Inactive/Unknown. Same as before the actor refactor. Pinned so a change
-                // here is a deliberate one.
-                And("entitlements.active still holds it until the status goes Inactive") {
-                    assertEquals(setOf("pro", "legacy"), superwall.entitlements.active.map { it.id }.toSet())
+                // Each Active status replaces `entitlements.active`, as on iOS, so the removed
+                // entitlement stops matching activeEntitlements audience filters straight away.
+                And("entitlements.active no longer holds it") {
+                    assertEquals(setOf("pro"), superwall.entitlements.active.map { it.id }.toSet())
                 }
             }
         }
