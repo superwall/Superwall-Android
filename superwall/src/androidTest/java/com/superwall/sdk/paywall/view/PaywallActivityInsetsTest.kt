@@ -6,7 +6,9 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -127,6 +129,8 @@ class PaywallActivityInsetsTest {
         }
         assertTrue("The device must have a bottom navigation bar", bottomInset > 0)
 
+        closeSystemErrorDialogs()
+
         val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
         File(context.getExternalFilesDir(null), "interface-style-${override.rawValue}.png").outputStream().use {
             bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
@@ -140,6 +144,35 @@ class PaywallActivityInsetsTest {
             pixel,
         )
     }
+
+    /**
+     * Closes a system "isn't responding" or "has stopped" dialog, if one is up. On a loaded CI
+     * emulator the launcher sometimes gets one while the tests run. It is not this app's, but it
+     * sits over the paywall and dims the whole screen to 40%, so a pixel read from a screenshot
+     * is the right colour darkened (#060606 for #0e0e0e).
+     */
+    private fun closeSystemErrorDialogs() {
+        if (!systemErrorDialogShowing()) return
+        Log.w("PaywallActivityInsetsTest", "A system error dialog is over the paywall, closing it")
+        shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (systemErrorDialogShowing()) {
+            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("A system error dialog is covering the paywall and didn't close")
+            SystemClock.sleep(250)
+        }
+        // The dim fades out with the dialog.
+        SystemClock.sleep(500)
+    }
+
+    private fun systemErrorDialogShowing() =
+        shell("dumpsys window windows").lineSequence().any { line ->
+            "Window{" in line && ("Application Not Responding" in line || "Application Error" in line)
+        }
+
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use {
+            it.readText()
+        }
 
     private fun finishActivity() {
         instrumentation.runOnMainSync { activity?.finish() }
