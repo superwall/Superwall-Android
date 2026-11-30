@@ -325,6 +325,86 @@ class PaywallEventHandlerTest {
         }
 
     @Test
+    fun `external review is counted and tracked like an in-app one`() =
+        runTest(dispatcher) {
+            Given("an app-supplied activity and two earlier review requests") {
+                providedActivity = mockk<Activity>()
+                every { deviceHelper.urlScheme } returns "com.example.app"
+                coEvery { deviceHelper.reviewRequestsTotal() } returns 2
+                val handler = handler()
+
+                When("the paywall requests an external review") {
+                    handler.eventDidOccur(
+                        PaywallWebEvent.RequestReview(PaywallWebEvent.RequestReview.Type.EXTERNAL),
+                        paywallView,
+                    )
+                    advanceUntilIdle()
+
+                    Then("the count becomes 3 and review_requested is tracked") {
+                        verify { storage.write(ReviewData, match<ReviewCount> { it.timesQueried == 3 }) }
+                        val event = tracked.single() as InternalSuperwallEvent.ReviewRequested
+                        assertEquals(3, event.count)
+                        assertEquals("external", event.type)
+                        assertEquals(1, rechecks)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a deep link closes the paywall but a redemption link leaves it open`() =
+        runTest(dispatcher) {
+            Given("a presented paywall") {
+                val handler = handler()
+                val deepLink = mockk<Uri> { every { this@mockk.toString() } returns "myapp://settings" }
+                val redemption =
+                    mockk<Uri> { every { this@mockk.toString() } returns "myapp://superwall/redeem?code=redemption_123" }
+
+                When("the paywall opens a deep link and then a redemption link") {
+                    handler.eventDidOccur(PaywallWebEvent.OpenedDeepLink(deepLink), paywallView)
+                    handler.eventDidOccur(PaywallWebEvent.OpenedDeepLink(redemption), paywallView)
+                    advanceUntilIdle()
+
+                    Then("only the deep link dismisses it, as a system decline") {
+                        val (view, result, reason) = dismissed.single()
+                        assertEquals(paywallView, view)
+                        assert(result is PaywallResult.Declined)
+                        assertEquals(PaywallCloseReason.SystemLogic, reason)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `redemption links are recognised as on Android's deep link router`() {
+        assert(isRedemptionLink("myapp://superwall/redeem?code=abc"))
+        assert(isRedemptionLink("https://myapp.superwall.app/app-link/superwall/redeem?codes=a,b"))
+        assert(!isRedemptionLink("myapp://superwall/redeem"))
+        assert(!isRedemptionLink("myapp://settings/redeem?code=abc"))
+        assert(!isRedemptionLink("myapp://superwall/paywall?code=abc"))
+    }
+
+    @Test
+    fun `custom placement params keep whole numbers as integers`() =
+        runTest(dispatcher) {
+            Given("a paywall that sends a custom placement with a whole number") {
+                val handler = handler()
+                val params = JsonObject(mapOf("count" to JsonPrimitive(3), "ratio" to JsonPrimitive(1.5)))
+
+                When("the placement arrives") {
+                    handler.eventDidOccur(PaywallWebEvent.CustomPlacement("tapped", params), paywallView)
+                    advanceUntilIdle()
+
+                    Then("the count is tracked as 3, not 3.0") {
+                        val event = tracked.single() as InternalSuperwallEvent.CustomPlacement
+                        assertEquals(3, event.params["count"])
+                        assertEquals(1.5, event.params["ratio"])
+                    }
+                }
+            }
+        }
+
+    @Test
     fun `review failure is caught`() =
         runTest(dispatcher) {
             Given("a review flow that fails") {
