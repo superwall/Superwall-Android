@@ -250,6 +250,46 @@ class TrackingLogicTest {
     }
 
     @Test
+    fun notifiesDelegate_excludesInternalDiagnostics() {
+        assertFalse(TrackingLogic.notifiesDelegate(InternalSuperwallEvent.ErrorThrown("m", "s", 0L, "t", false)))
+        assertFalse(TrackingLogic.notifiesDelegate(InternalSuperwallEvent.ExpressionResult()))
+        assertTrue(TrackingLogic.notifiesDelegate(InternalSuperwallEvent.AppOpen()))
+        assertFalse(
+            TrackingLogic.notifiesDelegate(
+                TrackableTestUtils.fakeTrackable(rawName = "custom", superwallParams = emptyMap()),
+            ),
+        )
+    }
+
+    /** The reserved names iOS rejects (SuperwallEventObjc) that Android used to accept. */
+    @Test
+    fun checkNotSuperwallEvent_rejectsEveryNameIosRejects() {
+        listOf(
+            "reset",
+            "config_refresh",
+            "identity_alias",
+            "device_attributes",
+            "enrichment_start",
+            "enrichment_fail",
+            "enrichment_complete",
+            "touches_began",
+            "stripeCheckout_start",
+            "teleport_open",
+            "networkDecoding_fail",
+            "paywallWebviewLoad_processTerminated",
+            "adServicesTokenRequest_start",
+        ).forEach { name ->
+            val error = assertThrows(name, Exception::class.java) { TrackingLogic.checkNotSuperwallEvent(name) }
+            assertEquals(
+                "\"$name\" is the name of a standard Superwall event, so it can't be used as a placement. Rename your placement.",
+                error.message,
+            )
+        }
+        // Case matters, as on iOS.
+        TrackingLogic.checkNotSuperwallEvent("Reset")
+    }
+
+    @Test
     fun checkNotSuperwallEvent_throwsForReservedNames() {
         assertThrows(Exception::class.java) {
             TrackingLogic.checkNotSuperwallEvent(SuperwallEvent.AppOpen().rawName)

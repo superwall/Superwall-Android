@@ -51,8 +51,9 @@ suspend fun Superwall.track(event: Trackable): Result<TrackingResult> {
                 appSessionId = dependencyContainer.appSessionManager.appSession.id,
             )
 
-        // For a trackable superwall event, send params to delegate
-        if (event is TrackableSuperwallEvent) {
+        // For a trackable superwall event, send params to delegate. The SDK's own
+        // diagnostics, such as error_thrown, only go to Superwall's servers.
+        if (event is TrackableSuperwallEvent && TrackingLogic.notifiesDelegate(event)) {
             val info =
                 SuperwallEventInfo(
                     event = event.superwallPlacement,

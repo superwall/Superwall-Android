@@ -5,6 +5,7 @@ import com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent
 import com.superwall.sdk.analytics.internal.trackable.PrivateSuperwallEvent
 import com.superwall.sdk.analytics.internal.trackable.Trackable
 import com.superwall.sdk.analytics.internal.trackable.TrackableSuperwallEvent
+import com.superwall.sdk.analytics.superwall.IsInternalEvent
 import com.superwall.sdk.analytics.superwall.SuperwallEvents
 import com.superwall.sdk.logger.LogLevel
 import com.superwall.sdk.logger.LogScope
@@ -89,6 +90,13 @@ sealed class TrackingLogic {
 
                 return@withContext TrackingParameters(delegateParams, audienceFilterParams)
             }
+
+        /**
+         * Whether the event goes to `SuperwallDelegate.handleSuperwallEvent` and
+         * `Superwall.placements`. The SDK's internal diagnostics don't, as on iOS.
+         */
+        internal fun notifiesDelegate(event: Trackable): Boolean =
+            event is TrackableSuperwallEvent && event.superwallPlacement !is IsInternalEvent
 
         fun isNotDisabledVerboseEvent(
             event: Trackable,
@@ -212,17 +220,59 @@ sealed class TrackingLogic {
                 null
             }
 
+        /**
+         * Every event name the SDK can send, on Android or iOS. A placement can't use one, so the
+         * same names are rejected on both platforms.
+         */
+        internal val reservedEventNames: Set<String> =
+            SuperwallEvents.values().map { it.rawName }.toSet() +
+                setOf(
+                    // Events Android sends that aren't in SuperwallEvents.
+                    "config_refresh",
+                    "device_attributes",
+                    "enrichment_start",
+                    "enrichment_fail",
+                    "enrichment_complete",
+                    "identity_alias",
+                    "reset",
+                    "error_thrown",
+                    "cel_expression_result",
+                    "notification_token",
+                    "notification_open",
+                    // Events only iOS sends.
+                    "adServicesTokenRequest_start",
+                    "adServicesTokenRequest_fail",
+                    "adServicesTokenRequest_complete",
+                    "networkDecoding_fail",
+                    "paywallProductsLoad_missingProducts",
+                    "paywallProductsLoad_retry",
+                    "paywallWebviewLoad_processTerminated",
+                    "stripeCheckout_start",
+                    "stripeCheckout_submit",
+                    "stripeCheckout_complete",
+                    "stripeCheckout_fail",
+                    "teleport_open",
+                    "teleport_return",
+                    "touches_began",
+                )
+
+        /**
+         * Throws if [event] is the name of an event the SDK sends, which a placement can't use.
+         * The error is the one iOS gives, so `register` reports it to the presentation handler.
+         */
         @Throws(Exception::class)
         fun checkNotSuperwallEvent(event: String) {
-            // Try to create a SuperwallEvents event from the event string
-            val superwallEvent =
-                SuperwallEvents.values().find { superwallEvent ->
-                    superwallEvent.rawName == event
-                }
-            if (superwallEvent != null) {
-                // Log error saying do not track an event with the same name as a SuperwallEvent
-                throw Exception("Do not track an event with the same name as a SuperwallEvent")
-            }
+            if (event !in reservedEventNames) return
+            val message =
+                "\"$event\" is the name of a standard Superwall event, so it can't be " +
+                    "used as a placement. Rename your placement."
+            Logger.debug(
+                logLevel = LogLevel.error,
+                scope = LogScope.paywallPresentation,
+                message = message,
+                info = mapOf("event" to event),
+            )
+            throw ReservedPlacementNameException(message)
         }
 
         fun canTriggerPaywall(
@@ -294,3 +344,7 @@ sealed class TrackingLogic {
     }
 }
 
+/** Thrown when a placement has the name of an event the SDK sends. */
+internal class ReservedPlacementNameException(
+    message: String,
+) : Exception(message)
