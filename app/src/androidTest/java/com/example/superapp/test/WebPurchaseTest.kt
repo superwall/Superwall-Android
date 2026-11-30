@@ -69,11 +69,7 @@ class WebPurchaseTest {
         Superwall.configure(
             getInstrumentation().targetContext.applicationContext as Application,
             Keys.WEB_2_APP_API_KEY,
-            options =
-                SuperwallOptions().apply {
-                    paywalls.shouldPreload = false
-                    logging.level = com.superwall.sdk.logger.LogLevel.debug
-                },
+            options = SuperwallOptions().apply { paywalls.shouldPreload = false },
         )
         Superwall.instance.delegate =
             object : SuperwallDelegate {
@@ -141,7 +137,11 @@ class WebPurchaseTest {
             val appPackage = getInstrumentation().targetContext.packageName
             if (!device.wait(Until.hasObject(By.pkg(appPackage).depth(0)), 10_000)) fail("the app isn't in front after closing the checkout")
             step("back in the app")
-            if (Superwall.instance.isPaywallPresented) dismissPaywall()
+            // The SDK closes the paywall itself once the purchase is redeemed. It used to leave
+            // the paywall's activity behind, blank and still counted as presented.
+            withTimeoutOrNull(10.seconds) {
+                while (Superwall.instance.isPaywallPresented) delay(250)
+            } ?: fail("the paywall is still presented after the purchase was redeemed")
             step("registering test_web after the purchase")
             val opensBefore = timeline.eventsOf<SuperwallEvent.PaywallOpen>().size
             val requestsBefore = timeline.eventsOf<SuperwallEvent.PaywallPresentationRequest>().size
