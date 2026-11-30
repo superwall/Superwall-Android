@@ -7,7 +7,7 @@ data class RequestResult(
     val duration: Double,
     /** The request's headers, as sent. */
     val headers: Map<String, String>,
-    /** The response's `X-Superwall-Signature`, several joined with ", " (which then don't parse). */
+    /** The response's `X-Superwall-Signature` lines, joined with ", " (RFC 9110: the same value). */
     val signatureHeader: String? = null,
     /** The response body exactly as received; `responseMessage` is it decoded as UTF-8. */
     val body: ByteArray? = null,
