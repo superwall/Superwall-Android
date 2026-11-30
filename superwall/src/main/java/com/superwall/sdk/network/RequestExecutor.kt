@@ -34,8 +34,10 @@ class RequestExecutor(
                 } catch (e: Throwable) {
                     return Either.Failure(NetworkError.Unknown(e))
                 }
+            // From the headers that were set rather than read back from the connection: the JDK's
+            // HttpURLConnection hides Authorization from getRequestProperty.
             val auth =
-                request?.getRequestProperty("Authorization")
+                request?.let { headers["Authorization"] ?: it.getRequestProperty("Authorization") }
                     ?: return Either.Failure(NetworkError.NotAuthenticated())
 
             Logger.debug(
@@ -170,13 +172,14 @@ class RequestExecutor(
         connection.connectTimeout = timeout?.inWholeMilliseconds?.toInt()?:0
         connection.readTimeout = timeout?.inWholeMilliseconds?.toInt()?:0
 
+        // Before the body: writing it opens the connection, and the method can't change after.
+        connection.requestMethod = method.method
+
         if (components?.bodyData != null) {
             val outputStream = connection.outputStream
             outputStream.write(components.bodyData)
             outputStream.close()
         }
-
-        connection.requestMethod = method.method
 
         return connection
     }
