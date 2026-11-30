@@ -178,12 +178,10 @@ class InternalSuperwallEventTest {
     fun deepLink_coercesQueryParametersToTypedValues() =
         runTest {
             Given("a deep link uri with assorted query params") {
-                val uri = mockk<URI>(relaxed = true)
-                every { uri.path } returns "/path/file.html?enabled=true&count=3&amount=4.2&label=beta"
-                every { uri.host } returns "promo"
-                every { uri.query } returns "enabled=true&count=3&amount=4.2&label=beta"
-                every { uri.fragment } returns null
-                val event = InternalSuperwallEvent.DeepLink(uri)
+                val event =
+                    InternalSuperwallEvent.DeepLink(
+                        URI("myapp://promo/path/file.html?enabled=true&count=3&amount=4.2&label=beta"),
+                    )
 
                 When("audience filter parameters are inspected") {
                     val filters = event.audienceFilterParams
@@ -194,6 +192,98 @@ class InternalSuperwallEventTest {
                         assertEquals(4.2, filters["amount"])
                         assertEquals("beta", filters["label"])
                     }
+                }
+            }
+        }
+
+    /**
+     * Golden vectors from iOS (Foundation's URL and URLComponents), shared with
+     * TrackableSuperwallEventTests.deepLink_matchesAndroid on iOS.
+     */
+    @Test
+    fun deepLink_matchesIosParameters() =
+        runTest {
+            data class Vector(
+                val url: String,
+                val path: String,
+                val pathExtension: String,
+                val lastPathComponent: String,
+                val host: String,
+                val query: String,
+                val absolute: String = url,
+                val audience: Map<String, Any?> = emptyMap(),
+            )
+            val vectors =
+                listOf(
+                    Vector("myapp://host/path", "/path", "", "path", "host", ""),
+                    Vector("myapp://host/a/b/", "/a/b", "", "b", "host", ""),
+                    Vector(
+                        "myapp://host/a/b.txt?c=FALSE#f",
+                        "/a/b.txt",
+                        "txt",
+                        "b.txt",
+                        "host",
+                        "c=FALSE",
+                        audience = mapOf("c" to false),
+                    ),
+                    Vector("myapp://h/.hidden", "/.hidden", "", ".hidden", "h", ""),
+                    Vector("myapp://host?host=evil&url=x", "", "", "", "host", "host=evil&url=x", audience = mapOf("host" to "evil", "url" to "x")),
+                    Vector("myapp://h/p?h=a%26b&i=x=y", "/p", "", "p", "h", "h=a%26b&i=x=y", audience = mapOf("h" to "a&b", "i" to "x=y")),
+                    Vector(
+                        "myapp://h/p?j=1f&k=1d&o=0x10&n=inf&l=NaN&p=99999999999&q=+5&u=007",
+                        "/p",
+                        "",
+                        "p",
+                        "h",
+                        "j=1f&k=1d&o=0x10&n=inf&l=NaN&p=99999999999&q=+5&u=007",
+                        audience =
+                            mapOf(
+                                "j" to "1f",
+                                "k" to "1d",
+                                "o" to "0x10",
+                                "n" to "inf",
+                                "l" to "NaN",
+                                "p" to 99999999999L,
+                                "q" to 5,
+                                "u" to 7,
+                            ),
+                    ),
+                    Vector("myapp://h/p?e=&=x&f", "/p", "", "p", "h", "e=&=x&f", audience = mapOf("e" to null, "" to null, "f" to null)),
+                    Vector("myapp://", "", "", "", "", ""),
+                    Vector(
+                        "myapp://host/p?v= 5",
+                        "/p",
+                        "",
+                        "p",
+                        "host",
+                        "v=%205",
+                        absolute = "myapp://host/p?v=%205",
+                        audience = mapOf("v" to " 5"),
+                    ),
+                    Vector(
+                        "myapp://h/ü/ß?s=%E2%9C%93",
+                        "/ü/ß",
+                        "",
+                        "ß",
+                        "h",
+                        "s=%E2%9C%93",
+                        absolute = "myapp://h/%C3%BC/%C3%9F?s=%E2%9C%93",
+                        audience = mapOf("s" to "✓"),
+                    ),
+                    Vector("myapp:opaque?x=1.", "opaque", "", "opaque", "", "x=1.", audience = mapOf("x" to 1.0)),
+                )
+
+            vectors.forEach { vector ->
+                val event = InternalSuperwallEvent.DeepLink(url = vector.url)
+                val params = event.getSuperwallParameters()
+                assertEquals(vector.url, vector.absolute, params["url"])
+                assertEquals(vector.url, vector.path, params["path"])
+                assertEquals(vector.url, vector.pathExtension, params["pathExtension"])
+                assertEquals(vector.url, vector.lastPathComponent, params["lastPathComponent"])
+                assertEquals(vector.url, vector.host, params["host"])
+                assertEquals(vector.url, vector.query, params["query"])
+                vector.audience.forEach { (key, value) ->
+                    assertEquals("${vector.url} $key", value, event.audienceFilterParams[key])
                 }
             }
         }

@@ -173,60 +173,36 @@ sealed class InternalSuperwallEvent(
         override suspend fun getSuperwallParameters(): HashMap<String, Any> = HashMap()
     }
 
-    class DeepLink(
+    class DeepLink private constructor(
         val uri: URI,
+        private val link: DeepLinkUrl,
     ) : InternalSuperwallEvent(SuperwallEvent.DeepLink(uri)) {
+        constructor(uri: URI) : this(uri, DeepLinkUrl.parse(uri.toString()))
+
+        /** Accepts any link, including ones `java.net.URI` rejects, such as `myapp://`. */
+        internal constructor(url: String) : this(DeepLinkUrl.parse(url))
+
+        private constructor(link: DeepLinkUrl) : this(link.toUri(), link)
+
         private fun extractedParams(): HashMap<String, Any> =
             hashMapOf(
-                "url" to uri.toString(),
-                "path" to (uri.path ?: ""),
-                "pathExtension" to (
-                    uri.path?.substringAfterLast("/")?.substringAfterLast('.')
-                        ?: ""
-                ),
-                "lastPathComponent" to (uri.path?.substringAfterLast("/") ?: ""),
-                "host" to (uri.host ?: ""),
-                "query" to (uri.query ?: ""),
-                "fragment" to (uri.fragment ?: ""),
+                "url" to link.absoluteString,
+                "path" to link.path,
+                "pathExtension" to link.pathExtension,
+                "lastPathComponent" to link.lastPathComponent,
+                "host" to (link.host ?: ""),
+                "query" to (link.query ?: ""),
+                "fragment" to (link.fragment ?: ""),
             )
 
         override suspend fun getSuperwallParameters(): HashMap<String, Any> = extractedParams()
 
+        // Query items are applied last, so they win over the base keys, as on iOS.
         override var audienceFilterParams: HashMap<String, Any> =
-            HashMap(extractQueryParameters(uri).plus(extractedParams()))
+            HashMap(extractedParams().plus(link.queryParameters))
 
-        companion object {
-            private fun extractQueryParameters(uri: URI): HashMap<String, Any> =
-                HashMap(
-                    (uri.query ?: "")
-                        .split("&")
-                        .associate {
-                            it.split("=").let {
-                                it[0] to it.getOrNull(1)
-                            }
-                        }.map { (paramName, paramValue) ->
-                            when {
-                                paramValue == null -> null
-                                paramValue.equals("true", ignoreCase = true) ->
-                                    paramName to true
-
-                                paramValue.equals("false", ignoreCase = true) ->
-                                    paramName to false
-
-                                paramValue.toIntOrNull() != null ->
-                                    paramName to
-                                        paramValue.toInt()
-
-                                paramValue.toDoubleOrNull() != null ->
-                                    paramName to
-                                        paramValue.toDouble()
-
-                                else -> paramName to paramValue
-                            }
-                        }.filterNotNull()
-                        .toMap<String, Any>(),
-                )
-        }
+        // Kept so the public API (and its binary dump) doesn't change.
+        companion object
     }
 
     class FirstSeen(
