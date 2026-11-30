@@ -220,6 +220,54 @@ class RestoreFlowTest {
         }
 
     @Test
+    fun `restores run one at a time`() =
+        runTest {
+            Given("a restore waiting on the purchase controller") {
+                val gate = CompletableDeferred<RestorationResult>()
+                var calls = 0
+                coEvery { purchaseController.restorePurchases() } coAnswers {
+                    calls++
+                    gate.await()
+                }
+                val first = async(Dispatchers.Unconfined) { flow.restore(null, presentsFailureAlert = false) }
+
+                When("a second restore is asked for") {
+                    val second = async(Dispatchers.Unconfined) { flow.restore(null, presentsFailureAlert = false) }
+
+                    Then("it waits until the first finishes") {
+                        assertEquals(1, calls)
+                        gate.complete(RestorationResult.Restored())
+                        first.await()
+                        second.await()
+                        assertEquals(2, calls)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a restore started from inside a restore runs straight away`() =
+        runTest {
+            Given("a purchase controller that restores through the SDK again") {
+                var depth = 0
+                coEvery { purchaseController.restorePurchases() } coAnswers {
+                    depth++
+                    if (depth == 1) flow.restore(null, presentsFailureAlert = false)
+                    RestorationResult.Restored()
+                }
+
+                When("a restore runs") {
+                    val result = flow.restore(null, presentsFailureAlert = false)
+
+                    Then("both finish") {
+                        assertTrue(result is RestorationResult.Restored)
+                        assertEquals(2, depth)
+                    }
+                }
+            }
+        }
+
+    @Test
     fun `a restore missing the paywall's web entitlements asks about the web and resets the paywall`() =
         runTest {
             Given("a restore that leaves the user active but without the paywall's entitlement, web checkout on") {
