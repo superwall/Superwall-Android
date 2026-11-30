@@ -560,7 +560,7 @@ class IdentityActorIntegrationTest {
                     val pending = manager.actor.state.value.pending
                     assertTrue(
                         "expected Pending.Assignments, was: $pending",
-                        pending.contains(IdentityState.Pending.Assignments),
+                        pending.contains(IdentityState.Pending.RestoredAssignments("user-1")),
                     )
                 }
             }

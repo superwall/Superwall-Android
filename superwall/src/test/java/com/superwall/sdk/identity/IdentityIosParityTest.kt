@@ -25,6 +25,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -223,5 +224,67 @@ class IdentityIosParityTest {
         assertEquals(71, manager.seed)
         manager.awaitReady()
         assertEquals(71, manager.seed)
+    }
+
+    /** Config arrives with seeds off; each fetchAssignments call waits for its own signal. */
+    private class GatedAssignments : SdkContext {
+        val gates = CopyOnWriteArrayList<CompletableDeferred<Unit>>()
+
+        override suspend fun reevaluateTestMode(
+            appUserId: String?,
+            aliasId: String?,
+        ) {}
+
+        override suspend fun fetchAssignments() {
+            val gate = CompletableDeferred<Unit>()
+            gates += gate
+            gate.await()
+        }
+
+        override suspend fun awaitConfig(): Config? =
+            Config.stub().copy(rawFeatureFlags = listOf(RawFeatureFlag("enable_userid_seed", false)))
+    }
+
+    @Test
+    fun `an earlier identify's restored assignments don't end a later one's`() {
+        val sdkContext = GatedAssignments()
+        val manager = manager(sdkContext)
+        val restore = IdentityOptions(restorePaywallAssignments = true)
+
+        manager.identify("a", restore)
+        manager.identify("b", restore)
+        runBlocking { withTimeout(5_000) { while (sdkContext.gates.size < 2) kotlinx.coroutines.delay(10) } }
+        // The first fetch to start is a's or b's; finish the one that isn't b's last.
+        sdkContext.gates.first().complete(Unit)
+        Thread.sleep(200)
+
+        val state = manager.actor.state.value
+        assertTrue(
+            "b's restore should still be pending: ${state.pending}",
+            IdentityState.Pending.RestoredAssignments("b") in state.pending ||
+                IdentityState.Pending.RestoredAssignments("a") in state.pending,
+        )
+        assertFalse(state.isReady)
+
+        sdkContext.gates.forEach { it.complete(Unit) }
+        manager.awaitReady()
+    }
+
+    @Test
+    fun `switching user never publishes a ready anonymous identity`() {
+        val manager = manager(LateConfig(), SuperwallOptions().apply { enableUserIdSeed = true })
+        manager.identify("u1")
+        manager.awaitReady()
+        val readyAnonymous = java.util.concurrent.atomic.AtomicBoolean(false)
+        manager.actor.onUpdate { reducer, next ->
+            next(reducer)
+            val state = manager.actor.state.value
+            if (state.isReady && state.appUserId == null) readyAnonymous.set(true)
+        }
+
+        manager.identify("u2")
+
+        assertEquals("u2", manager.appUserId)
+        assertFalse("an anonymous identity was ready mid-switch", readyAnonymous.get())
     }
 }

@@ -54,7 +54,17 @@ data class IdentityState(
 
         object Reset : Pending()
 
+        /** Assignments being fetched for `configure()`. */
         object Assignments : Pending()
+
+        /**
+         * Assignments being restored for [userId] by an `identify` with
+         * `restorePaywallAssignments`. Keyed by user, so an earlier identify's fetch can't end
+         * a later one's, as on iOS.
+         */
+        data class RestoredAssignments(
+            val userId: String,
+        ) : Pending()
     }
 
     sealed class Phase {
@@ -150,7 +160,7 @@ data class IdentityState(
                             seedAwaitsConfig = seed == null,
                         )
                     if (seed == null) next = next.begin(Pending.Seed(userId))
-                    if (restoreAssignments) next = next.begin(Pending.Assignments)
+                    if (restoreAssignments) next = next.begin(Pending.RestoredAssignments(userId))
                     next.mergingIds()
                 }
             })
@@ -200,6 +210,11 @@ data class IdentityState(
         object AssignmentsCompleted : Updates({ state ->
             state.resolve(Pending.Assignments)
         })
+
+        /** Ends the restore of [userId]'s assignments that an identify started. */
+        data class AssignmentsRestored(
+            val userId: String,
+        ) : Updates({ state -> state.resolve(Pending.RestoredAssignments(userId)) })
 
         object BeginReset : Updates({ state -> state.begin(Pending.Reset) })
 

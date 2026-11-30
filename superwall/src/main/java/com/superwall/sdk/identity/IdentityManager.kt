@@ -101,13 +101,20 @@ class IdentityManager internal constructor(
         val alias: String
         synchronized(userChangeLock) {
             if (sanitized == identity.appUserId) return
-            if (identity.appUserId != null) {
-                // Reset the rest of the SDK BEFORE updating state so storage.reset() doesn't wipe
-                // the new ids.
-                replaceUser(keptAttributes ?: installScopedAttributes())
+            val switchesUserNow = identity.appUserId != null
+            try {
+                if (switchesUserNow) {
+                    // Reset the rest of the SDK BEFORE updating state so storage.reset() doesn't
+                    // wipe the new ids.
+                    replaceUser(keptAttributes ?: installScopedAttributes())
+                }
+                seedFromOptions = userIdSeedFromOptions(sanitized)
+                update(IdentityState.Updates.Identify(sanitized, restoreAssignments, seedFromOptions))
+            } finally {
+                // Ended only once the new user is in place, so the in-between anonymous user is
+                // never ready, as on iOS.
+                if (switchesUserNow) update(IdentityState.Updates.EndReset)
             }
-            seedFromOptions = userIdSeedFromOptions(sanitized)
-            update(IdentityState.Updates.Identify(sanitized, restoreAssignments, seedFromOptions))
             alias = identity.aliasId
 
             track(InternalSuperwallEvent.IdentityAlias())
@@ -121,7 +128,7 @@ class IdentityManager internal constructor(
             try {
                 sdkContext.fetchAssignments()
             } finally {
-                if (restoreAssignments) update(IdentityState.Updates.AssignmentsCompleted)
+                if (restoreAssignments) update(IdentityState.Updates.AssignmentsRestored(sanitized))
             }
         }
     }
@@ -130,7 +137,11 @@ class IdentityManager internal constructor(
     fun reset() {
         val keptAttributes = installScopedAttributes()
         synchronized(userChangeLock) {
-            replaceUser(keptAttributes)
+            try {
+                replaceUser(keptAttributes)
+            } finally {
+                update(IdentityState.Updates.EndReset)
+            }
             trackUserAttributes()
         }
     }
@@ -167,17 +178,14 @@ class IdentityManager internal constructor(
 
     /**
      * Resets the rest of the SDK, then replaces the user with a new anonymous one who keeps
-     * [keptAttributes]. The identity isn't ready until both are done. Call with [userChangeLock].
+     * [keptAttributes]. Leaves `Pending.Reset` in place: the caller ends it with
+     * `Updates.EndReset` once the identity has its final value. Call with [userChangeLock].
      */
     private fun replaceUser(keptAttributes: Map<String, Any?>) {
         update(IdentityState.Updates.BeginReset)
-        try {
-            completeReset()
-            update(IdentityState.Updates.Reset)
-            if (keptAttributes.isNotEmpty()) update(IdentityState.Updates.AttributesMerged(keptAttributes))
-        } finally {
-            update(IdentityState.Updates.EndReset)
-        }
+        completeReset()
+        update(IdentityState.Updates.Reset)
+        if (keptAttributes.isNotEmpty()) update(IdentityState.Updates.AttributesMerged(keptAttributes))
     }
 
     /** Asks the config again about a seed that an earlier launch left waiting on it. */

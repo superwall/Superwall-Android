@@ -86,7 +86,7 @@ class IdentityStateReducerTest {
 
             Then("phase has both Seed and Assignments pending") {
                 assertEquals(
-                    Phase.Pending(setOf(Pending.Seed("user-1"), Pending.Assignments)),
+                    Phase.Pending(setOf(Pending.Seed("user-1"), Pending.RestoredAssignments("user-1"))),
                     result.phase,
                 )
             }
@@ -624,7 +624,7 @@ class IdentityStateReducerTest {
 
             Then("both Seed and Assignments are pending") {
                 assertEquals(
-                    Phase.Pending(setOf(Pending.Seed("user-1"), Pending.Assignments)),
+                    Phase.Pending(setOf(Pending.Seed("user-1"), Pending.RestoredAssignments("user-1"))),
                     afterIdentify.phase,
                 )
             }
@@ -635,11 +635,11 @@ class IdentityStateReducerTest {
 
             Then("still not ready — Assignments pending") {
                 assertFalse(afterSeed.isReady)
-                assertEquals(Phase.Pending(setOf(Pending.Assignments)), afterSeed.phase)
+                assertEquals(Phase.Pending(setOf(Pending.RestoredAssignments("user-1"))), afterSeed.phase)
             }
 
             val afterAssignments = When("AssignmentsCompleted is applied") {
-                Updates.AssignmentsCompleted.reduce(afterSeed)
+                Updates.AssignmentsRestored("user-1").reduce(afterSeed)
             }
 
             Then("now Ready") {
