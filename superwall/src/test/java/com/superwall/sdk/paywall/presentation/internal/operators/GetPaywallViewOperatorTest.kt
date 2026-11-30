@@ -93,13 +93,14 @@ class GetPaywallViewOperatorTest {
                 mockkObject(WebviewChecker)
                 every { WebviewChecker.webviewExists } returns false
 
+                val states = MutableSharedFlow<PaywallState>(replay = 1)
                 val result =
                     When("getPaywallView is executed") {
                         getPaywallView(
                             request = request,
                             rulesOutcome = rulesOutcome,
                             debugInfo = emptyMap(),
-                            paywallStatePublisher = null,
+                            paywallStatePublisher = states,
                             dependencyContainer = dependencyContainer,
                         )
                     }
@@ -109,6 +110,10 @@ class GetPaywallViewOperatorTest {
                     val reason = result.exceptionOrNull()
                     assertNotNull(reason)
                     assertTrue(reason is PaywallPresentationRequestStatusReason.NoPaywallView)
+                }
+
+                Then("the handler is told with a presentation error, as on iOS") {
+                    assertTrue(states.replayCache.firstOrNull() is PaywallState.PresentationError)
                 }
             }
         }
@@ -142,6 +147,43 @@ class GetPaywallViewOperatorTest {
                 Then("the paywall view is returned") {
                     assertTrue(result.isSuccess)
                     assertSame(paywallView, result.getOrNull())
+                }
+            }
+        }
+
+    @Test
+    fun reportsBillingFailureAsNoPaywallView() =
+        runTest {
+            Given("loading the paywall fails with a billing error") {
+                mockkObject(WebviewChecker)
+                every { WebviewChecker.webviewExists } returns true
+                coEvery {
+                    paywallManager.getPaywallView(
+                        request = any(),
+                        isForPresentation = any(),
+                        isPreloading = any(),
+                        delegate = any(),
+                    )
+                } returns Either.Failure(com.superwall.sdk.billing.BillingError.UnknownError)
+
+                val result =
+                    When("getPaywallView is executed") {
+                        getPaywallView(
+                            request = request,
+                            rulesOutcome = rulesOutcome,
+                            debugInfo = emptyMap(),
+                            paywallStatePublisher = null,
+                            dependencyContainer = dependencyContainer,
+                        )
+                    }
+
+                Then("the reason is no_paywall_view_controller, not a subscription status timeout") {
+                    val reason = result.exceptionOrNull()
+                    assertTrue(reason is PaywallPresentationRequestStatusReason.NoPaywallView)
+                    assertEquals(
+                        "no_paywall_view_controller",
+                        (reason as PaywallPresentationRequestStatusReason).description,
+                    )
                 }
             }
         }
