@@ -4,6 +4,7 @@ name: Firebase trial
 # uses, to check it before that workflow runs it on a pull request into main.
 #
 # Runs only on pushes to this branch that touch this file. Delete it before merging.
+# Run 2.
 
 on:
   push:
