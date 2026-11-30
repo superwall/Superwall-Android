@@ -8,6 +8,7 @@ import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.models.config.Config
 import com.superwall.sdk.models.triggers.Experiment
 import com.superwall.sdk.models.triggers.Trigger
+import com.superwall.sdk.models.triggers.TriggerPreloadBehavior
 import com.superwall.sdk.models.triggers.TriggerRule
 import com.superwall.sdk.models.paywall.Paywall
 import com.superwall.sdk.paywall.manager.PaywallManager
@@ -297,6 +298,88 @@ class PaywallPreloadTest {
                             setOf("other_paywall", "unconfirmed_paywall"),
                             requestedPaywallIds.drop(1).toSet(),
                         )
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `preloadPaywallsByNames skips NEVER audiences and the paywall on screen`() =
+        runTest(testDispatcher) {
+            Given("a placement with NEVER, ALWAYS and on-screen paywall audiences") {
+                val factory = mockk<PaywallPreload.Factory>(relaxed = true)
+                val storage = mockk<LocalStorage>(relaxed = true)
+                val assignments = mockk<Assignments>(relaxed = true)
+                val paywallManager = mockk<PaywallManager>(relaxed = true)
+
+                fun rule(
+                    experimentId: String,
+                    behavior: TriggerPreloadBehavior,
+                ) = TriggerRule.stub().apply {
+                    this.experimentId = experimentId
+                    this.experimentGroupId = "campaign"
+                    this.preload.behavior = behavior
+                }
+
+                fun treatment(paywallId: String) =
+                    Experiment.Variant("variant_$paywallId", Experiment.Variant.VariantType.TREATMENT, paywallId)
+
+                val config =
+                    Config.stub().copy(
+                        triggers =
+                            setOf(
+                                Trigger(
+                                    eventName = "placement",
+                                    rules =
+                                        listOf(
+                                            rule("never_exp", TriggerPreloadBehavior.NEVER),
+                                            rule("always_exp", TriggerPreloadBehavior.ALWAYS),
+                                            rule("presented_exp", TriggerPreloadBehavior.ALWAYS),
+                                        ),
+                                ),
+                            ),
+                    )
+                every { storage.getConfirmedAssignments() } returns
+                    mapOf(
+                        "never_exp" to treatment("never_paywall"),
+                        "always_exp" to treatment("always_paywall"),
+                        "presented_exp" to treatment("presented_paywall"),
+                    )
+                every { assignments.unconfirmedAssignments } returns emptyMap()
+                val presentedView =
+                    mockk<PaywallView> {
+                        every { state } returns
+                            PaywallViewState(Paywall.stub().copy(identifier = "presented_paywall"), locale = "en")
+                    }
+                every { paywallManager.currentView } returns presentedView
+
+                mockkObject(WebviewChecker)
+                every { WebviewChecker.webviewExists } returns true
+
+                val requestedPaywallIds = mutableListOf<String?>()
+                every {
+                    factory.makePaywallRequest(any(), any(), any(), any(), any())
+                } answers {
+                    requestedPaywallIds.add(secondArg<ResponseIdentifiers>().paywallId)
+                    mockk(relaxed = true)
+                }
+
+                val preload =
+                    PaywallPreload(
+                        factory = factory,
+                        scope = IOScope(testDispatcher),
+                        storage = storage,
+                        assignments = assignments,
+                        paywallManager = paywallManager,
+                        track = {},
+                    )
+
+                When("the placement's paywalls are preloaded") {
+                    preload.preloadPaywallsByNames(config, setOf("placement"), mockk())
+                    testDispatcher.scheduler.advanceUntilIdle()
+
+                    Then("only the ALWAYS audience's paywall that isn't on screen is preloaded") {
+                        assertEquals(listOf("always_paywall"), requestedPaywallIds)
                     }
                 }
             }
