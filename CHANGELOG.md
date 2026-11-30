@@ -2,6 +2,28 @@
 
 The changelog for `Superwall`. Also see the [releases](https://github.com/superwall/Superwall-Android/releases) on GitHub.
 
+## 2.12.0
+
+## Enhancements
+- Adds `SuperwallOptions.enableUserIdSeed`, which derives `user.seed` from the ID passed to `identify`, as on iOS. Users who are already identified keep their current seed.
+- `identify`, `reset` and `setUserAttributes` now take effect before they return, as on iOS, so reading `Superwall.instance.userId` or `userAttributes` straight after sees the change. They used to be queued, so a read straight after saw the previous user, and a process killed just after `identify` lost it.
+- A `Date` passed to `setUserAttributes` is stored as an ISO 8601 string in UTC, and a URL (`java.net.URL`, `java.net.URI` or `android.net.Uri`) as a string, as on iOS. Other values that can't be represented as JSON, and numbers that aren't finite, are dropped.
+- Paywall device variables now have the same names as on iOS: `platformWrapper`, `platformWrapperVersion`, `capabilitiesConfig`, `totalReviewRequests` and `activeEntitlementObjects` (the active entitlements in full), and `interfaceType` is added. `capabilities` is now a comma-separated string, as on iOS. The old names `platform_wrapper`, `platform_wrapper_version`, `capabilities_config`, `reviewRequestCount` and `activeEntitlementsObject` are deprecated and still sent until the next major release. Device variables with no value, such as `daysSinceLastPaywallView` before the first paywall view, are now left out instead of being sent as `null`.
+
+## Fixes
+- Fixes users getting a different `user.seed` on Android and iOS for the same user ID when the seed is derived from it, which put a user who signs in on both platforms in different audience buckets. The seed is now worked out as on iOS. Seeds already saved for existing users are kept.
+- Fixes `identify`, `reset` and `setUserAttributes` waiting until the config had loaded when they followed an `identify` made before it, so a second `identify` or new attributes were never applied while the config couldn't load.
+- Fixes the seed derived from a user ID being applied to a user who had since logged out or switched, which also saved the anonymous user's alias as `appUserId`.
+- Fixes a user identified while the config couldn't load keeping a random `user.seed` for good. The next launch asks the config again.
+- Fixes every user attribute being lost on the next launch after a `Date`, a URL or another value that can't be represented as JSON was set as an attribute. Attributes saved this way by an earlier version now load again, without that value. A `null` inside a list or map attribute is also kept when saved, instead of being dropped.
+- Fixes a `$`-prefixed attribute set from a paywall overwriting, or deleting, the attribute with the same name without the `$`. Keys beginning with `$` are dropped, as on iOS.
+- Fixes an extra `user_attributes` event with the in-between anonymous user when `identify` switches user, and another each time the seed was resolved without changing.
+- An `email` attribute that isn't a valid email address is now sent as `null`, as on iOS, because checkout rejects it.
+- User IDs are trimmed of the same whitespace characters as on iOS, so the same ID gives the same `appUserId` on both platforms.
+- `appInstallDate` and the `applicationInstalledAt` attribute are now ISO 8601 in UTC with milliseconds (for example `2023-11-14T22:13:20.123Z`), as on iOS. They were in the device's time zone with no offset. `utcDateTime` now ends in `Z`.
+- The `timezoneOffset` device variable now includes daylight saving time, and `preferredLocale`, `preferredLanguageCode` and `preferredRegionCode` are the user's preferred system locale, as on iOS.
+- `appVersionPadded` and `sdkVersionPadded` now skip empty version components and only read ASCII digits, as on iOS.
+
 ## 2.11.0
 
 ## Enhancements
