@@ -111,20 +111,21 @@ internal sealed class RestoreState {
                             ?.flatMap { dependencies.entitlementsById(it) }
                             ?.map { it.id }
                             ?.toSet()
+                    val statusEntitlements = (status as? SubscriptionStatus.Active)?.entitlements.orEmpty()
                     val activeEntitlementIds =
-                        ((status as? SubscriptionStatus.Active)?.entitlements.orEmpty() + webEntitlements)
+                        (statusEntitlements + webEntitlements)
                             .filter { it.isActive }
                             .map { it.id }
                             .toSet()
 
+                    val factory = dependencies.factory
+                    val showsWebRestoreAlert = factory.makeSuperwallOptions().paywalls.shouldShowWebRestorationAlert
                     val outcome =
                         RestoreOutcome.of(
                             restorationResult = restorationResult,
                             activeEntitlementIds = activeEntitlementIds,
                             paywallEntitlementIds = paywallEntitlementIds,
-                            offersWebRestore =
-                                dependencies.factory.makeSuperwallOptions().paywalls.shouldShowWebRestorationAlert &&
-                                    dependencies.factory.restoreUrl().isNotBlank(),
+                            offersWebRestore = showsWebRestoreAlert && factory.restoreUrl().isNotBlank(),
                         )
                     runInline(Settle(outcome, paywallView, presentsFailureAlert))
                     result.complete(restorationResult)

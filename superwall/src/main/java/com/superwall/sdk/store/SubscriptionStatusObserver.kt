@@ -81,11 +81,10 @@ internal class SubscriptionStatusObserver(
             old: SubscriptionStatus,
             new: SubscriptionStatus,
         ): Boolean =
-            when {
-                old === new -> true
-                old is SubscriptionStatus.Active && new is SubscriptionStatus.Active ->
-                    old.entitlements.identities() == new.entitlements.identities()
-                else -> old::class == new::class
+            if (old is SubscriptionStatus.Active && new is SubscriptionStatus.Active) {
+                old.entitlements.identities() == new.entitlements.identities()
+            } else {
+                old === new || old::class == new::class
             }
 
         private fun Set<Entitlement>.identities() = mapTo(HashSet()) { Triple(it.id, it.type, it.isActive) }

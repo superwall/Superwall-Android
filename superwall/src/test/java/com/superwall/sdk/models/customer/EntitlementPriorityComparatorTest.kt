@@ -891,7 +891,10 @@ class EntitlementPriorityComparatorTest {
         val withProduct = Entitlement(id = "pro", isActive = true, latestProductId = "p1")
         assertEquals(
             withProduct,
-            merged(withProduct, Entitlement(id = "pro", isActive = true, store = com.superwall.sdk.models.product.Store.SUPERWALL, startsAt = Date(1000))),
+            merged(
+                withProduct,
+                Entitlement(id = "pro", isActive = true, store = com.superwall.sdk.models.product.Store.SUPERWALL, startsAt = Date(1000)),
+            ),
         )
 
         val revokedWithHistory = Entitlement(id = "gold", isActive = false, latestProductId = "p3", state = LatestSubscriptionState.REVOKED)

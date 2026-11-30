@@ -40,13 +40,18 @@ class RestoreStateTest {
 
     @Test
     fun `restored but missing the paywall's entitlements asks about the web only when it's offered`() {
-        assertEquals(RestoreOutcome.MissingWebEntitlements(hasEntitlements = true), outcome(active = setOf("basic"), offersWebRestore = true))
+        assertEquals(
+            RestoreOutcome.MissingWebEntitlements(hasEntitlements = true),
+            outcome(active = setOf("basic"), offersWebRestore = true),
+        )
         assertEquals(RestoreOutcome.MissingWebEntitlements(hasEntitlements = false), outcome(offersWebRestore = true))
     }
 
     @Test
     fun `a failed restore fails even when the web restore is offered`() {
-        assertTrue(outcome(result = RestorationResult.Failed(null), active = setOf("pro"), offersWebRestore = true) is RestoreOutcome.Failed)
+        assertTrue(
+            outcome(result = RestorationResult.Failed(null), active = setOf("pro"), offersWebRestore = true) is RestoreOutcome.Failed,
+        )
         assertTrue(outcome(result = RestorationResult.Failed(null), active = setOf("pro")) is RestoreOutcome.Failed)
     }
 

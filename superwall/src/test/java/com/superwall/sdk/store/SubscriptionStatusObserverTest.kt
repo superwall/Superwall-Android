@@ -11,10 +11,10 @@ import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.models.customer.CustomerInfo
 import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
-import com.superwall.sdk.store.abstractions.product.receipt.LatestSubscriptionState
 import com.superwall.sdk.storage.LatestCustomerInfo
 import com.superwall.sdk.storage.Storage
 import com.superwall.sdk.storage.StoredSubscriptionStatus
+import com.superwall.sdk.store.abstractions.product.receipt.LatestSubscriptionState
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
@@ -139,7 +139,9 @@ class SubscriptionStatusObserverTest {
             }
             And("different kinds, ids, counts or user-facing fields do not") {
                 assertFalse(same(SubscriptionStatus.Unknown, SubscriptionStatus.Inactive))
-                assertFalse(same(SubscriptionStatus.Active(setOf(pro)), SubscriptionStatus.Active(setOf(Entitlement("other", isActive = true)))))
+                assertFalse(
+                    same(SubscriptionStatus.Active(setOf(pro)), SubscriptionStatus.Active(setOf(Entitlement("other", isActive = true)))),
+                )
                 assertFalse(same(SubscriptionStatus.Active(setOf(pro)), SubscriptionStatus.Active(setOf(pro, Entitlement("other")))))
                 assertFalse(same(SubscriptionStatus.Active(setOf(pro)), SubscriptionStatus.Active(setOf(pro.copy(isActive = false)))))
             }
