@@ -408,7 +408,8 @@ private suspend fun ConfigContext.fetchConfig() {
             // The background refresh tracks the fetch when the saved config was used
             // straight away, as on iOS.
             if (!usesCachedConfigStraightAway) {
-                track(
+                // Tracked in order, before the config is applied, as on iOS.
+                tracker(
                     InternalSuperwallEvent.ConfigRefresh(
                         isCached = isConfigFromCache,
                         buildId = config.buildId,
@@ -420,10 +421,8 @@ private suspend fun ConfigContext.fetchConfig() {
         }.then {
             // Only once a config has arrived: without it the attributes have no geo data.
             val attributes = attributesDeferred.await()
-            scope.launch {
-                @Suppress("UNCHECKED_CAST")
-                track(InternalSuperwallEvent.DeviceAttributes(attributes as HashMap<String, Any>))
-            }
+            @Suppress("UNCHECKED_CAST")
+            tracker(InternalSuperwallEvent.DeviceAttributes(attributes as HashMap<String, Any>))
         }.then { config -> immediate(ConfigState.Actions.ApplyConfig(config)) }
         .then { config ->
             if (!usesCachedConfigStraightAway) {
