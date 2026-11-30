@@ -2,6 +2,25 @@
 
 The changelog for `Superwall`. Also see the [releases](https://github.com/superwall/Superwall-Android/releases) on GitHub.
 
+## 2.11.1
+
+## Enhancements
+- Tracks `stripeCheckout_start`, `stripeCheckout_submit`, `stripeCheckout_complete` and `stripeCheckout_fail` for a Stripe checkout embedded in a paywall, and `teleport_open` when a paywall sends the user to a web flow, as on iOS. They're available as `SuperwallEvent.StripeCheckoutStart`, `StripeCheckoutSubmit`, `StripeCheckoutComplete`, `StripeCheckoutFail` and `TeleportOpen`.
+- A paywall's `paywall_open` now says how the paywall was presented, so the web checkouts and teleports it starts are attributed to that presentation, as on iOS.
+
+## Fixes
+- Fixes a deep link opened from a paywall leaving the paywall on top of the screen the link opened. The paywall now closes, as on iOS, with a declined result. A web checkout redemption link still leaves it open.
+- Fixes a paywall never being told it closed, so it couldn't end a checkout or web flow it had started.
+- Fixes a paywall that reloads its page while it's open forgetting that it's open, and so not counting its page views.
+- Fixes a paywall that asked for a permission Android doesn't have, such as App Tracking Transparency, waiting forever. The SDK now answers `unsupported` right away, so the paywall runs what it does when the permission isn't granted.
+- Fixes links from a paywall that contain spaces, quotes or other characters a URL can't hold being ignored. They're now encoded and opened, as on iOS.
+- Fixes whole numbers a paywall sends, in user attributes, custom callback variables and custom placement params, reaching the app as decimals (`30.0` instead of `30`).
+- Fixes a user attribute a paywall clears being saved as an empty string instead of removed, and one malformed attribute dropping every other attribute in the same update.
+- Fixes `null`s inside lists and maps in user attributes or placement params being left out of what a paywall receives, which shifted the positions of the remaining items in a list.
+- Fixes paywall messages with a missing or malformed value, such as a `null` link or an unknown notification type, being acted on with a placeholder value. They're now ignored, as on iOS. A notification with a fractional delay is now scheduled instead of being skipped.
+- An external store review a paywall asks for now counts toward the review request count and tracks `review_requested`, as on iOS.
+- Opening web checkout from a paywall no longer calls `SuperwallDelegate.paywallWillOpenURL`, as on iOS.
+
 ## 2.11.0
 
 ## Enhancements
