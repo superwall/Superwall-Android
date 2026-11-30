@@ -5,6 +5,7 @@ import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.misc.Either
 import com.superwall.sdk.network.NetworkRequestData.HttpMethod
+import com.superwall.sdk.network.signing.SignatureEnvelope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -33,8 +34,10 @@ class RequestExecutor(
                 } catch (e: Throwable) {
                     return Either.Failure(NetworkError.Unknown(e))
                 }
+            // From the headers that were set rather than read back from the connection: the JDK's
+            // HttpURLConnection hides Authorization from getRequestProperty.
             val auth =
-                request?.getRequestProperty("Authorization")
+                request?.let { headers["Authorization"] ?: it.getRequestProperty("Authorization") }
                     ?: return Either.Failure(NetworkError.NotAuthenticated())
 
             Logger.debug(
@@ -62,10 +65,15 @@ class RequestExecutor(
                 }
 
             var responseMessage: String? = null
+            var responseBody: ByteArray? = null
+            var signatureHeader: String? = null
 
             when (responseCode) {
                 in 200..299 -> {
-                    responseMessage = request.inputStream.bufferedReader().use { it.readText() }
+                    // The raw bytes are what a response signature covers.
+                    responseBody = request.inputStream.use { it.readBytes() }
+                    responseMessage = String(responseBody, Charsets.UTF_8)
+                    signatureHeader = request.signatureHeader()
                     request.disconnect()
                 }
                 HttpURLConnection.HTTP_MOVED_PERM, HttpURLConnection.HTTP_MOVED_TEMP, HttpURLConnection.HTTP_SEE_OTHER -> {
@@ -124,6 +132,8 @@ class RequestExecutor(
                     responseMessage,
                     requestDuration,
                     headers,
+                    signatureHeader = signatureHeader,
+                    body = responseBody,
                 ),
             )
         } catch (e: Throwable) {
@@ -149,6 +159,11 @@ class RequestExecutor(
         headers.forEach { header ->
             connection.setRequestProperty(header.key, header.value)
         }
+        if (nonce.isNotEmpty()) {
+            connection.setRequestProperty(SignatureEnvelope.NONCE_HEADER, nonce)
+            // A cached response would carry an earlier request's nonce.
+            connection.useCaches = false
+        }
 
         connection.doOutput = method.method == HttpMethod.POST.method
         if (components?.bodyData != null) {
@@ -157,16 +172,30 @@ class RequestExecutor(
         connection.connectTimeout = timeout?.inWholeMilliseconds?.toInt()?:0
         connection.readTimeout = timeout?.inWholeMilliseconds?.toInt()?:0
 
+        // Before the body: writing it opens the connection, and the method can't change after.
+        connection.requestMethod = method.method
+
         if (components?.bodyData != null) {
             val outputStream = connection.outputStream
             outputStream.write(components.bodyData)
             outputStream.close()
         }
 
-        connection.requestMethod = method.method
-
         return connection
     }
+
+    /**
+     * Every `X-Superwall-Signature` line, joined with ", ": several lines mean the same as one
+     * joined value (RFC 9110), and that's all iOS can see, so both read it that way. Two complete
+     * signatures repeat every member and fail to parse.
+     */
+    private fun HttpURLConnection.signatureHeader(): String? =
+        headerFields
+            .filterKeys { it != null && it.equals(SignatureEnvelope.SIGNATURE_HEADER, ignoreCase = true) }
+            .values
+            .flatten()
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(", ")
 
     @Throws(NetworkError::class)
     private fun HttpURLConnection.getRequestId(
