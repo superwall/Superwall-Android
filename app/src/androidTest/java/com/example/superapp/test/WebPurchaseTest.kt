@@ -1,6 +1,7 @@
 package com.example.superapp.test
 
 import android.app.Application
+import android.util.Log
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -53,6 +54,10 @@ class WebPurchaseTest {
     private val device get() = UiDevice.getInstance(getInstrumentation())
     private val timeline = EventTimeline()
 
+    private companion object {
+        const val TAG = "WebPurchaseTest"
+    }
+
     @Before
     fun setup() {
         assumeTrue(
@@ -78,15 +83,19 @@ class WebPurchaseTest {
             ActivityScenario.launch(MainActivity::class.java)
 
             // Before the purchase the gated paywall shows.
+            step("registering test_web before the purchase")
             Superwall.instance.register(placement = "test_web")
             awaitPaywallView()
             dismissPaywall()
 
             // Buy from the paywall with the Stripe product.
+            step("registering test_internal")
             Superwall.instance.register(placement = "test_internal")
             awaitPaywallView()
             (device.wait(Until.findObject(By.text("Purchase!!!")), 15_000) ?: fail("no purchase button on the paywall")).click()
+            step("paying in the checkout")
             StripeCheckout.payWithTestCard()
+            step("paid, waiting for the entitlement")
 
             // The checkout redirects back with a code, which the SDK redeems. The entitlement is
             // set a moment before the status and the events around it, so wait for the state
@@ -108,10 +117,13 @@ class WebPurchaseTest {
 
             // With the entitlement, the gated paywall no longer shows. First get back to the
             // app: the checkout tab is still in front, on its "Redirecting…" page.
+            step("entitled, closing the checkout tab")
             StripeCheckout.closeTab()
             val appPackage = getInstrumentation().targetContext.packageName
             if (!device.wait(Until.hasObject(By.pkg(appPackage).depth(0)), 10_000)) fail("the app isn't in front after closing the checkout")
+            step("back in the app")
             if (Superwall.instance.isPaywallPresented) dismissPaywall()
+            step("registering test_web after the purchase")
             val opensBefore = timeline.eventsOf<SuperwallEvent.PaywallOpen>().size
             val requestsBefore = timeline.eventsOf<SuperwallEvent.PaywallPresentationRequest>().size
             Superwall.instance.register(placement = "test_web")
@@ -136,9 +148,16 @@ class WebPurchaseTest {
 
     private fun hasPro() = Superwall.instance.entitlements.active.any { it.id == "pro" }
 
+    /** Marks progress in logcat, which is what is left to read when a run times out. */
+    private fun step(what: String) {
+        Log.i(TAG, "$what | in front: ${device.currentPackageName}, paywall presented: ${Superwall.instance.isPaywallPresented}")
+    }
+
     private suspend fun dismissPaywall() {
         val closesBefore = timeline.eventsOf<SuperwallEvent.PaywallClose>().size
-        Superwall.instance.dismiss()
+        // dismiss() returns when the paywall has gone. Bound it, so a paywall that won't go
+        // fails the test with what was on screen and doesn't hang it.
+        withTimeoutOrNull(15.seconds) { Superwall.instance.dismiss() } ?: fail("dismiss() didn't return within 15s")
         timeline.awaitEvent(10.seconds) { timeline.eventsOf<SuperwallEvent.PaywallClose>().size > closesBefore }
             ?: fail("the paywall didn't close")
     }
