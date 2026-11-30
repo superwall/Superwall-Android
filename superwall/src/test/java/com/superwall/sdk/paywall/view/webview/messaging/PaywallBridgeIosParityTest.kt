@@ -151,6 +151,35 @@ class PaywallBridgeIosParityTest {
     }
 
     @Test
+    fun internationalizedHostsKeepTheirDomainAsOnIos() {
+        Given("links whose host holds characters IDNA 2003 would map to another domain") {
+            // Expected values are what Foundation's URL(string:) gives (UTS #46, non-transitional).
+            val cases =
+                listOf(
+                    "https://faß.de/x" to "https://xn--fa-hia.de/x",
+                    "https://Faß.DE/" to "https://xn--fa-hia.de/",
+                    "https://straße.de/" to "https://xn--strae-oqa.de/",
+                    "https://βόλος.gr/" to "https://xn--nxasmm1c.gr/",
+                    "https://ΒΌΛΟΣ.gr/" to "https://xn--nxasmq6b.gr/",
+                    "https://ς.gr/" to "https://xn--3xa.gr/",
+                    "https://xς.Gr/" to "https://xn--x-ymb.gr/",
+                    "https://\u0646\u0627\u0645\u0647\u200C\u0627\u06CC.com/" to "https://xn--mgba3gch31f060k.com/",
+                    "https://Bücher.de/" to "https://xn--bcher-kva.de/",
+                    "https://例え。jp/" to "https://xn--r8jz45g.jp/",
+                    "https://faß.de:8080/p?q=ß#ß" to "https://xn--fa-hia.de:8080/p?q=%C3%9F#%C3%9F",
+                )
+
+            When("they are parsed") {
+                val messages = parse(*cases.map { """{"event_name":"open_url","url":"${it.first}"}""" }.toTypedArray())
+
+                Then("the host is converted without changing which domain it names") {
+                    assertEquals(cases.map { it.second }, messages.map { (it as PaywallMessage.OpenUrl).url.toString() })
+                }
+            }
+        }
+    }
+
+    @Test
     fun malformedFieldsAreRejectedAsOnIos() {
         Given("messages with nulls, numbers or unknown values where a string or known value belongs") {
             When("they are parsed") {

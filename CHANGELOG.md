@@ -9,11 +9,11 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - A paywall's `paywall_open` now says how the paywall was presented, so the web checkouts and teleports it starts are attributed to that presentation, as on iOS.
 
 ## Fixes
-- Fixes a deep link opened from a paywall leaving the paywall on top of the screen the link opened. The paywall now closes, as on iOS, with a declined result. A web checkout redemption link still leaves it open.
+- Fixes a deep link opened from a paywall leaving the paywall on top of the screen the link opened. The paywall now closes, as on iOS, with a declined result. A web checkout redemption link still leaves it open, and so does a link no installed app can open.
 - Fixes a paywall never being told it closed, so it couldn't end a checkout or web flow it had started.
 - Fixes a paywall that reloads its page while it's open forgetting that it's open, and so not counting its page views.
 - Fixes a paywall that asked for a permission Android doesn't have, such as App Tracking Transparency, waiting forever. The SDK now answers `unsupported` right away, so the paywall runs what it does when the permission isn't granted.
-- Fixes links from a paywall that contain spaces, quotes or other characters a URL can't hold being ignored. They're now encoded and opened, as on iOS.
+- Fixes links from a paywall that contain spaces, quotes or other characters a URL can't hold being ignored. They're now encoded and opened, as on iOS. An internationalized host keeps the domain it names: `faß.de` opens `xn--fa-hia.de`, not `fass.de`.
 - Fixes whole numbers a paywall sends, in user attributes, custom callback variables and custom placement params, reaching the app as decimals (`30.0` instead of `30`).
 - Fixes a user attribute a paywall clears being saved as an empty string instead of removed, and one malformed attribute dropping every other attribute in the same update.
 - Fixes `null`s inside lists and maps in user attributes or placement params being left out of what a paywall receives, which shifted the positions of the remaining items in a list.

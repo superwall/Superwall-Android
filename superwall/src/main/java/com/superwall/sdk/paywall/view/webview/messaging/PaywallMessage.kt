@@ -387,10 +387,111 @@ private fun withAsciiHost(raw: String): String {
     val portStart = authority.indexOf(':', hostStart).takeIf { it >= 0 } ?: authority.length
     val host = authority.substring(hostStart, portStart)
     if (host.all { it.code < 128 }) return raw
-    val asciiHost = runCatching { IDN.toASCII(host) }.getOrNull() ?: return raw
+    val asciiHost = asciiHostName(host) ?: return raw
     return raw.substring(0, authorityStart) +
         authority.substring(0, hostStart) + asciiHost + authority.substring(portStart) +
         raw.substring(authorityEnd)
+}
+
+/**
+ * [host] in ASCII the way iOS (UTS #46, non-transitional) converts it.
+ *
+ * `IDN.toASCII` implements IDNA 2003, which maps the four "deviation" characters away:
+ * `faß.de` becomes `fass.de`, a different domain. A label holding one of them is
+ * lowercased, normalized and punycode-encoded as it is, so `faß.de` becomes
+ * `xn--fa-hia.de` and `βόλος.gr` becomes `xn--nxasmm1c.gr`, as on iOS. Other labels go
+ * through `IDN.toASCII`, which agrees with UTS #46 for them.
+ */
+internal fun asciiHostName(host: String): String? {
+    val labels = host.split('.', '\u3002', '\uFF0E', '\uFF61')
+    return runCatching {
+        labels.joinToString(".") { label ->
+            when {
+                label.all { it.code < 128 } -> label.lowercase(java.util.Locale.ROOT)
+                label.any { it in IDNA_DEVIATIONS } -> "xn--" + punycode(nonTransitionalLabel(label))
+                else -> IDN.toASCII(label)
+            }
+        }
+    }.getOrNull()
+}
+
+private val IDNA_DEVIATIONS = setOf('\u00DF', '\u03C2', '\u200C', '\u200D')
+
+/**
+ * Lowercases [label] code point by code point (so a final capital sigma becomes σ, as UTS #46
+ * maps it, not the contextual ς `String.lowercase` gives) and composes it (NFC).
+ */
+private fun nonTransitionalLabel(label: String): String {
+    val lowered = StringBuilder()
+    var index = 0
+    while (index < label.length) {
+        val codePoint = label.codePointAt(index)
+        lowered.appendCodePoint(Character.toLowerCase(codePoint))
+        index += Character.charCount(codePoint)
+    }
+    return java.text.Normalizer.normalize(lowered, java.text.Normalizer.Form.NFC)
+}
+
+/** The RFC 3492 punycode encoding of [input], without the `xn--` prefix. */
+private fun punycode(input: String): String {
+    val base = 36
+    val tMin = 1
+    val tMax = 26
+    val skew = 38
+    val damp = 700
+    val codePoints = input.codePoints().toArray()
+    val output = StringBuilder()
+    codePoints.filter { it < 0x80 }.forEach { output.append(it.toChar()) }
+    val basicCount = output.length
+    var handled = basicCount
+    if (basicCount > 0) output.append('-')
+
+    fun digit(d: Int): Char = if (d < 26) 'a' + d else '0' + (d - 26)
+
+    fun adapt(
+        deltaIn: Int,
+        numPoints: Int,
+        firstTime: Boolean,
+    ): Int {
+        var delta = if (firstTime) deltaIn / damp else deltaIn / 2
+        delta += delta / numPoints
+        var k = 0
+        while (delta > ((base - tMin) * tMax) / 2) {
+            delta /= base - tMin
+            k += base
+        }
+        return k + (base - tMin + 1) * delta / (delta + skew)
+    }
+
+    var n = 0x80
+    var delta = 0L
+    var bias = 72
+    while (handled < codePoints.size) {
+        val m = codePoints.filter { it >= n }.min()
+        delta += (m - n).toLong() * (handled + 1)
+        n = m
+        for (c in codePoints) {
+            if (c < n) delta++
+            if (c == n) {
+                var q = delta
+                var k = base
+                while (true) {
+                    val t = if (k <= bias) tMin else if (k >= bias + tMax) tMax else k - bias
+                    if (q < t) break
+                    output.append(digit((t + (q - t) % (base - t)).toInt()))
+                    q = (q - t) / (base - t)
+                    k += base
+                }
+                output.append(digit(q.toInt()))
+                bias = adapt(delta.toInt(), handled + 1, handled == basicCount)
+                delta = 0
+                handled++
+            }
+        }
+        delta++
+        n++
+    }
+    return output.toString()
 }
 
 private fun parsePaywallMessage(json: JsonObject): PaywallMessage? {
