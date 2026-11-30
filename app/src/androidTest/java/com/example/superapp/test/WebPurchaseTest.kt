@@ -103,7 +103,15 @@ class WebPurchaseTest {
             step("registering test_internal")
             Superwall.instance.register(placement = "test_internal")
             awaitPaywallView()
-            (device.wait(Until.findObject(By.text("Purchase!!!")), 15_000) ?: fail("no purchase button on the paywall")).click()
+            // The button can be drawn before the page is ready to act on it, and a tap then does
+            // nothing: tap until the checkout tab is in front.
+            var checkoutOpened = false
+            for (attempt in 1..5) {
+                (device.wait(Until.findObject(By.text("Purchase!!!")), 15_000) ?: fail("no purchase button on the paywall")).click()
+                checkoutOpened = device.wait(Until.hasObject(By.pkg("com.android.chrome")), 4_000)
+                if (checkoutOpened) break
+            }
+            if (!checkoutOpened) fail("tapping the purchase button didn't open the checkout")
             step("paying in the checkout")
             StripeCheckout.payWithTestCard()
             step("paid, waiting for the entitlement")

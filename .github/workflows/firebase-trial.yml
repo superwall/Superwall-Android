@@ -4,7 +4,7 @@ name: Firebase trial
 # uses, to check it before that workflow runs it on a pull request into main.
 #
 # Runs only on pushes to this branch that touch this file. Delete it before merging.
-# Run 7 (waits for Play billing first); run 6: paywall dismissed under an open checkout tab finishes its activity.
+# Run 8 (retaps the purchase button); run 7 (waits for Play billing first); run 6: paywall dismissed under an open checkout tab finishes its activity.
 
 on:
   push:
