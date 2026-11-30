@@ -1,5 +1,5 @@
 # TEMPORARY: diagnoses the flaky PaywallActivityInsetsTest. Delete before merging.
-# Run 1.
+# Run 2: the whole shard, as CI runs it.
 name: Insets test diagnosis
 
 on:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sample: [0, 1, 2]
+        sample: [0, 1, 2, 3]
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Enable KVM

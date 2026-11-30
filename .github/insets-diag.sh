@@ -1,15 +1,8 @@
 #!/usr/bin/env bash
-# TEMPORARY: runs the flaky insets test a few times and keeps what it saw.
+# TEMPORARY: runs the shard the flaky insets test fails in, as CI does, and keeps its log.
 set -uo pipefail
-./gradlew :superwall:assembleDebugAndroidTest -x lint -q
-apk=$(find superwall/build/outputs/apk/androidTest -name '*.apk' | head -n 1)
-adb install -r -t "$apk"
+./gradlew :superwall:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=5 -Pandroid.testInstrumentationRunnerArguments.shardIndex=3 -x lint -x lintDebug -x lintVitalRelease
 mkdir -p diag
-for i in 1 2 3 4; do
-  adb logcat -c
-  adb shell am instrument -w -e class com.superwall.sdk.paywall.view.PaywallActivityInsetsTest#navigationBarStripFollowsInterfaceStyleOverride com.superwall.sdk.test/androidx.test.runner.AndroidJUnitRunner | tee "diag/run-$i.txt"
-  adb logcat -d -s InsetsDiag:I | tee "diag/samples-$i.txt"
-  adb logcat -d > "diag/logcat-$i.txt"
-done
-adb pull /sdcard/Android/data/com.superwall.sdk.test/files diag/files || true
+find superwall/build/outputs/androidTest-results -name 'logcat-*PaywallActivityInsetsTest-navigationBarStrip*' -exec cp {} diag/ \;
+find superwall/build/outputs/androidTest-results -name 'TEST-*.xml' -exec cp {} diag/ \;
 exit 0
