@@ -25,7 +25,9 @@ import com.superwall.sdk.paywall.presentation.register
 import com.superwall.superapp.Keys
 import com.superwall.superapp.MainActivity
 import com.superwall.superapp.test.EventTimeline
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -86,14 +88,23 @@ class WebPurchaseTest {
             (device.wait(Until.findObject(By.text("Purchase!!!")), 15_000) ?: fail("no purchase button on the paywall")).click()
             StripeCheckout.payWithTestCard()
 
-            // The checkout redirects back with a code, which the SDK redeems.
-            timeline.awaitEvent(90.seconds) { it.rawName == "redemption_complete" && hasPro() }
-                ?: fail("the pro entitlement didn't arrive within 90s of paying")
+            // The checkout redirects back with a code, which the SDK redeems. The entitlement is
+            // set a moment before the status and the events around it, so wait for the state
+            // itself and not for an event.
+            val entitled =
+                withTimeoutOrNull(90.seconds) {
+                    while (!(hasPro() && Superwall.instance.subscriptionStatus.value is SubscriptionStatus.Active)) delay(250)
+                    true
+                }
+            if (entitled == null) {
+                fail(
+                    "the pro entitlement didn't arrive within 90s of paying: status is " +
+                        "${Superwall.instance.subscriptionStatus.value::class.simpleName}, " +
+                        "entitlements ${Superwall.instance.entitlements.active.map { it.id }}",
+                )
+            }
             timeline.assertContains<SuperwallEvent.DeepLink>()
-            assertTrue(
-                "status is ${Superwall.instance.subscriptionStatus.value}",
-                Superwall.instance.subscriptionStatus.value is SubscriptionStatus.Active,
-            )
+            assertTrue("no redemption_complete event. Recorded: ${timeline.eventNames()}", "redemption_complete" in timeline.eventNames())
 
             // With the entitlement, the gated paywall no longer shows.
             StripeCheckout.closeTab()
