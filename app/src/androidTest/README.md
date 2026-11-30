@@ -109,7 +109,9 @@ out. Both the events and the screenshot are checked, and a failure reports both.
 reaches the app. It covers entitlements that come from Superwall's backend and not from Google
 Play: the paywall's Stripe product opens Stripe's checkout in a Chrome custom tab, the checkout
 redirects back with a code, and the SDK redeems it. The test then checks that a paywall gated on
-that entitlement no longer shows. It asserts on events, not screenshots.
+that entitlement no longer shows. It also checks that the SDK closes the paywall by itself once
+the purchase is redeemed, while the checkout tab is still open over it. It asserts on events, not
+screenshots.
 
 Every run creates a subscription in Stripe's sandbox for a new throwaway customer, so the test is
 skipped unless it is asked for:
