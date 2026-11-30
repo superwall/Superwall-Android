@@ -1,6 +1,7 @@
 package com.superwall.sdk.models.customer
 
 import com.superwall.sdk.models.entitlements.Entitlement
+import com.superwall.sdk.models.product.Store
 import com.superwall.sdk.store.abstractions.product.receipt.LatestSubscriptionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -62,7 +63,7 @@ class CustomerInfoMergingTest {
     }
 
     @Test
-    fun `merge prioritizes active subscriptions over inactive`() {
+    fun `merge keeps the device copy of a transaction the web also has, even if inactive`() {
         val inactiveTransaction =
             SubscriptionTransaction(
                 transactionId = "tx1",
@@ -109,12 +110,13 @@ class CustomerInfoMergingTest {
 
         val merged = deviceInfo.merge(webInfo)
 
+        // As on iOS: a web transaction is only added when the device doesn't have its id.
         assertEquals(1, merged.subscriptions.size)
-        assertTrue(merged.subscriptions.first().isActive)
+        assertEquals(false, merged.subscriptions.first().isActive)
     }
 
     @Test
-    fun `merge prioritizes will-renew over won't-renew`() {
+    fun `merge keeps the device copy of a transaction whatever its renewal`() {
         val wontRenewTransaction =
             SubscriptionTransaction(
                 transactionId = "tx1",
@@ -162,7 +164,7 @@ class CustomerInfoMergingTest {
         val merged = deviceInfo.merge(webInfo)
 
         assertEquals(1, merged.subscriptions.size)
-        assertTrue(merged.subscriptions.first().willRenew)
+        assertEquals(false, merged.subscriptions.first().willRenew)
     }
 
     @Test
@@ -344,7 +346,7 @@ class CustomerInfoMergingTest {
     }
 
     @Test
-    fun `merge prioritizes non-revoked subscriptions over revoked`() {
+    fun `merge keeps the device copy of a transaction whether or not it is revoked`() {
         val revokedTransaction =
             SubscriptionTransaction(
                 transactionId = "tx1",
@@ -392,11 +394,11 @@ class CustomerInfoMergingTest {
         val merged = deviceInfo.merge(webInfo)
 
         assertEquals(1, merged.subscriptions.size)
-        assertEquals(false, merged.subscriptions.first().isRevoked)
+        assertEquals(true, merged.subscriptions.first().isRevoked)
     }
 
     @Test
-    fun `merge prioritizes subscriptions in grace period`() {
+    fun `merge keeps the device copy of a transaction whether or not it is in grace period`() {
         val normalTransaction =
             SubscriptionTransaction(
                 transactionId = "tx1",
@@ -444,7 +446,7 @@ class CustomerInfoMergingTest {
         val merged = deviceInfo.merge(webInfo)
 
         assertEquals(1, merged.subscriptions.size)
-        assertEquals(true, merged.subscriptions.first().isInGracePeriod)
+        assertEquals(false, merged.subscriptions.first().isInGracePeriod)
     }
 
     @Test
@@ -542,10 +544,12 @@ class CustomerInfoMergingTest {
 
     @Test
     fun `merge prioritizes entitlements with transaction history`() {
+        // As on iOS, a latest product id is what counts as transaction history.
         val entitlementWithHistory =
             Entitlement(
                 id = "ent1",
                 isActive = true,
+                latestProductId = "monthly",
                 startsAt = Date(1000),
             )
 
@@ -723,7 +727,37 @@ class CustomerInfoMergingTest {
         val merged = deviceInfo.merge(webInfo)
 
         assertEquals(1, merged.entitlements.size)
-        // Without expiration (lifetime) is kept when comparing
-        assertEquals(null, merged.entitlements.first().expiresAt)
+        // As on iOS, when only one has an expiry that one is kept.
+        assertEquals(Date(5000), merged.entitlements.first().expiresAt)
+    }
+
+    @Test
+    fun `merge sorts entitlements by id and keeps duplicate device transactions`() {
+        fun transaction(store: Store) =
+            SubscriptionTransaction(
+                transactionId = "t2",
+                productId = "product1",
+                purchaseDate = Date(1000),
+                isActive = false,
+                expirationDate = null,
+                willRenew = false,
+                isInGracePeriod = false,
+                isRevoked = false,
+                isInBillingRetryPeriod = false,
+                store = store,
+            )
+        val deviceInfo =
+            CustomerInfo(
+                subscriptions = listOf(transaction(Store.STRIPE), transaction(Store.APP_STORE)),
+                nonSubscriptions = emptyList(),
+                entitlements = listOf(Entitlement("zeta"), Entitlement("alpha")),
+                isPlaceholder = false,
+            )
+        val webInfo = deviceInfo.copy(subscriptions = listOf(transaction(Store.PLAY_STORE)), entitlements = listOf(Entitlement("mid")))
+
+        val merged = deviceInfo.merge(webInfo)
+
+        assertEquals(listOf("alpha", "mid", "zeta"), merged.entitlements.map { it.id })
+        assertEquals(listOf(Store.STRIPE, Store.APP_STORE), merged.subscriptions.map { it.store })
     }
 }

@@ -138,12 +138,9 @@ data class Entitlement(
      * entitlement was revoked.
      *
      * This is `null` if there aren't any transactions that unlock this entitlement.
-     *
-     * Note: In Android, revocation is tracked at the transaction level rather than
-     * as a subscription state, so this property returns `null` for now.
      */
     val isRevoked: Boolean?
-        get() = null // Android doesn't have a direct revoked state in LatestSubscriptionState
+        get() = state?.let { it == LatestSubscriptionState.REVOKED }
 
     /**
      * The `Date` at which the subscription renews, if at all.
