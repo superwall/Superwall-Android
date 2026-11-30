@@ -3,7 +3,7 @@ name: Firebase trial
 # TEMPORARY. Runs the Play purchase probe on the physical Pixel 7.
 #
 # Runs only on pushes to this branch that touch this file. Delete it before merging.
-# Run 1: look at the Play purchase sheet, without buying.
+# Run 2 (right buttons, failure reasons); run 1: look at the Play purchase sheet, without buying.
 
 on:
   push:
@@ -79,7 +79,7 @@ jobs:
           gsutil -m -q cp "$base/$device/**/screenshots/**/diff/*.png" "results/$device/diff/" || true
           # What the test logged, and the SDK events around it, for a run that timed out.
           gsutil -q cp "$base/$device/logcat" "results/$device/logcat.txt" || true
-          grep -E "PlayProbe" "results/$device/logcat.txt" | grep -v "@" | cut -c1-900 | tail -n 600 || true
+          grep -E "PlayProbe|!!Superwall.*(ransaction|illing|urchas)|BillingClient|Finsky.*(urchas|cquire|rror)" "results/$device/logcat.txt" | grep -v "@" | cut -c1-900 | tail -n 600 || true
           rm -f "results/$device/logcat.txt"
         done
         python3 - <<'PY'

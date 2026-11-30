@@ -57,12 +57,19 @@ class PlayPurchaseProbe {
             Superwall.configure(
                 getInstrumentation().targetContext.applicationContext as Application,
                 Keys.CONSTANT_API_KEY,
-                options = SuperwallOptions().apply { paywalls.shouldPreload = false },
+                options =
+                    SuperwallOptions().apply {
+                        paywalls.shouldPreload = false
+                        logging.level = com.superwall.sdk.logger.LogLevel.debug
+                    },
             )
             Superwall.instance.delegate =
                 object : SuperwallDelegate {
                     override fun handleSuperwallEvent(eventInfo: SuperwallEventInfo) {
                         synchronized(events) { events += eventInfo.event.rawName }
+                        if (eventInfo.event.rawName.startsWith("transaction")) {
+                            log("event ${eventInfo.event.rawName}: ${eventInfo.params.filterKeys { k -> listOf("message", "error", "product_id", "primary_product_id").any { it in k } }}")
+                        }
                     }
                 }
             ActivityScenario.launch(MainActivity::class.java)
@@ -84,12 +91,9 @@ class PlayPurchaseProbe {
                     dump("paywall", appPackage)
 
                     val button =
-                        device
-                            .findObjects(By.pkg(appPackage).clickable(true))
-                            .firstOrNull { node ->
-                                val label = runCatching { (node.text ?: "") + " " + (node.contentDescription ?: "") }.getOrDefault("")
-                                Regex("purchase|subscribe|continue|buy|start|trial|unlock", RegexOption.IGNORE_CASE).containsMatchIn(label)
-                            }
+                        listOf("Purchase Primary", "Continue").firstNotNullOfOrNull { label ->
+                            device.findObject(By.pkg(appPackage).text(label)) ?: device.findObject(By.pkg(appPackage).desc(label))
+                        }
                     log("button=${button?.let { runCatching { it.text ?: it.contentDescription }.getOrNull() }}")
                     if (button != null) {
                         var opened = false
