@@ -13,6 +13,7 @@ import com.superwall.sdk.config.options.toMap
 import com.superwall.sdk.models.config.ComputedPropertyRequest
 import com.superwall.sdk.models.config.FeatureFlags
 import com.superwall.sdk.models.enrichment.Enrichment
+import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.models.events.EventData
 import com.superwall.sdk.models.paywall.PaywallPresentationInfo
@@ -668,6 +669,19 @@ class InternalSuperwallEventTest {
                     }
                 }
             }
+        }
+
+    @Test
+    fun subscriptionStatusDidChange_sendsTheIosStatusKeyAndValues() =
+        runTest {
+            suspend fun status(of: SubscriptionStatus) =
+                InternalSuperwallEvent.SubscriptionStatusDidChange(subscriptionStatus = of).getSuperwallParameters()["status"]
+
+            assertEquals("ACTIVE", status(SubscriptionStatus.Active(setOf(Entitlement("pro")))))
+            assertEquals("INACTIVE", status(SubscriptionStatus.Active(setOf(Entitlement(id = "gold", isActive = false)))))
+            assertEquals("INACTIVE", status(SubscriptionStatus.Active(emptySet())))
+            assertEquals("INACTIVE", status(SubscriptionStatus.Inactive))
+            assertEquals("UNKNOWN", status(SubscriptionStatus.Unknown))
         }
 
     @Test
