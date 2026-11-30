@@ -103,6 +103,31 @@ one that already fired, and `awaitPaywallLoaded`, which fails at once with the r
 decides not to present, where waiting for the load event alone would hang until the test times
 out. Both the events and the screenshot are checked, and a failure reports both.
 
+### The web purchase test
+
+`WebPurchaseTest` buys a subscription on the web from a paywall and checks that the entitlement
+reaches the app. It covers entitlements that come from Superwall's backend and not from Google
+Play: the paywall's Stripe product opens Stripe's checkout in a Chrome custom tab, the checkout
+redirects back with a code, and the SDK redeems it. The test then checks that a paywall gated on
+that entitlement no longer shows. It asserts on events, not screenshots.
+
+Every run creates a subscription in Stripe's sandbox for a new throwaway customer, so the test is
+skipped unless it is asked for:
+
+```bash
+./gradlew :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.example.superapp.test.WebPurchaseTest \
+  -Pandroid.testInstrumentationRunnerArguments.webPurchase=true
+```
+
+In CI it runs as its own Firebase Test Lab step after the main suite
+(`android-pixel-7-web-purchase` in `.github/firebase-tests.yml`). It needs a device with a Google
+account like the rest of the suite: the paywall doesn't present without Play billing, even though
+its only product is Stripe's.
+
+`StripeCheckout` drives the checkout page. The page is Stripe's and can change without notice; a
+failure there reports what was on screen.
+
 ### Things that have gone wrong before
 
 Each of these failed tests on the Firebase device until it was handled:

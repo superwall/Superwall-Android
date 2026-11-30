@@ -1,0 +1,133 @@
+package com.example.superapp.test
+
+import android.app.Application
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.platform.app.InstrumentationRegistry.getInstrumentation
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import com.example.superapp.utils.StripeCheckout
+import com.example.superapp.utils.assertContains
+import com.example.superapp.utils.awaitEvent
+import com.example.superapp.utils.awaitPaywallView
+import com.example.superapp.utils.eventNames
+import com.superwall.sdk.Superwall
+import com.superwall.sdk.analytics.superwall.SuperwallEvent
+import com.superwall.sdk.analytics.superwall.SuperwallEventInfo
+import com.superwall.sdk.config.options.SuperwallOptions
+import com.superwall.sdk.delegate.SuperwallDelegate
+import com.superwall.sdk.models.entitlements.SubscriptionStatus
+import com.superwall.sdk.paywall.presentation.dismiss
+import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationRequestStatus
+import com.superwall.sdk.paywall.presentation.register
+import com.superwall.superapp.Keys
+import com.superwall.superapp.MainActivity
+import com.superwall.superapp.test.EventTimeline
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Buys a subscription on the web from a paywall and checks that the entitlement reaches the app.
+ *
+ * This is the path where the entitlement comes from Superwall's backend and not from Google
+ * Play: the paywall's Stripe product opens Stripe's checkout, the checkout redirects back with a
+ * redemption code, and the SDK redeems it.
+ *
+ * Every run creates a subscription in Stripe's sandbox for a new throwaway customer, so the test
+ * only runs when asked to, with the instrumentation argument `webPurchase=true`. It needs a
+ * device with a Google account, as the paywall doesn't present without Play billing even though
+ * its only product is Stripe's, and Chrome.
+ */
+@RunWith(AndroidJUnit4::class)
+class WebPurchaseTest {
+    private val device get() = UiDevice.getInstance(getInstrumentation())
+    private val timeline = EventTimeline()
+
+    @Before
+    fun setup() {
+        assumeTrue(
+            "Web purchase tests buy a sandbox subscription; pass webPurchase=true to run them",
+            InstrumentationRegistry.getArguments().getString("webPurchase") == "true",
+        )
+        // The web-to-app project: `test_internal` is the paywall with the Stripe product, and
+        // `test_web` a paywall for users without the `pro` entitlement.
+        Superwall.configure(
+            getInstrumentation().targetContext.applicationContext as Application,
+            Keys.WEB_2_APP_API_KEY,
+            options = SuperwallOptions().apply { paywalls.shouldPreload = false },
+        )
+        Superwall.instance.delegate =
+            object : SuperwallDelegate {
+                override fun handleSuperwallEvent(eventInfo: SuperwallEventInfo) = timeline.record(eventInfo)
+            }
+    }
+
+    @Test
+    fun web_purchase_grants_entitlement_and_stops_the_paywall() =
+        runBlocking {
+            ActivityScenario.launch(MainActivity::class.java)
+
+            // Before the purchase the gated paywall shows.
+            Superwall.instance.register(placement = "test_web")
+            awaitPaywallView()
+            dismissPaywall()
+
+            // Buy from the paywall with the Stripe product.
+            Superwall.instance.register(placement = "test_internal")
+            awaitPaywallView()
+            (device.wait(Until.findObject(By.text("Purchase!!!")), 15_000) ?: fail("no purchase button on the paywall")).click()
+            StripeCheckout.payWithTestCard()
+
+            // The checkout redirects back with a code, which the SDK redeems.
+            timeline.awaitEvent(90.seconds) { it.rawName == "redemption_complete" && hasPro() }
+                ?: fail("the pro entitlement didn't arrive within 90s of paying")
+            timeline.assertContains<SuperwallEvent.DeepLink>()
+            assertTrue(
+                "status is ${Superwall.instance.subscriptionStatus.value}",
+                Superwall.instance.subscriptionStatus.value is SubscriptionStatus.Active,
+            )
+
+            // With the entitlement, the gated paywall no longer shows.
+            StripeCheckout.closeTab()
+            if (Superwall.instance.paywallView?.isShown == true) dismissPaywall()
+            val opensBefore = timeline.eventsOf<SuperwallEvent.PaywallOpen>().size
+            val requestsBefore = timeline.eventsOf<SuperwallEvent.PaywallPresentationRequest>().size
+            Superwall.instance.register(placement = "test_web")
+            timeline.awaitEvent(20.seconds) {
+                timeline.eventsOf<SuperwallEvent.PaywallPresentationRequest>().size > requestsBefore ||
+                    timeline.eventsOf<SuperwallEvent.PaywallOpen>().size > opensBefore
+            }
+            assertEquals(
+                "a paywall opened for a user with the pro entitlement. Recorded: ${timeline.eventNames()}",
+                opensBefore,
+                timeline.eventsOf<SuperwallEvent.PaywallOpen>().size,
+            )
+            val request =
+                timeline.eventsOf<SuperwallEvent.PaywallPresentationRequest>().lastOrNull()?.event
+                    as? SuperwallEvent.PaywallPresentationRequest
+            assertTrue(
+                "expected the request to be turned down, got ${request?.status?.status}. Recorded: ${timeline.eventNames()}",
+                timeline.eventsOf<SuperwallEvent.PaywallPresentationRequest>().size > requestsBefore &&
+                    request?.status == PaywallPresentationRequestStatus.NoPresentation,
+            )
+        }
+
+    private fun hasPro() = Superwall.instance.entitlements.active.any { it.id == "pro" }
+
+    private suspend fun dismissPaywall() {
+        val closesBefore = timeline.eventsOf<SuperwallEvent.PaywallClose>().size
+        Superwall.instance.dismiss()
+        timeline.awaitEvent(10.seconds) { timeline.eventsOf<SuperwallEvent.PaywallClose>().size > closesBefore }
+            ?: fail("the paywall didn't close")
+    }
+
+    private fun fail(what: String): Nothing = throw AssertionError("$what. Recorded: ${timeline.eventNames()}")
+}
