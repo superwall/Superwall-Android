@@ -86,6 +86,13 @@ class WebPurchaseTest {
         runBlocking {
             ActivityScenario.launch(MainActivity::class.java)
 
+            // Play billing can take a while to connect on a fresh device, and until the status is
+            // known the SDK presents nothing.
+            step("waiting for the subscription status")
+            withTimeoutOrNull(120.seconds) {
+                while (Superwall.instance.subscriptionStatus.value is SubscriptionStatus.Unknown) delay(250)
+            } ?: fail("The subscription status stayed unknown for two minutes: Play billing didn't connect")
+
             // Before the purchase the gated paywall shows.
             step("registering test_web before the purchase")
             Superwall.instance.register(placement = "test_web")
