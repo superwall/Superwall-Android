@@ -4,7 +4,7 @@ name: Firebase trial
 # uses, to check it before that workflow runs it on a pull request into main.
 #
 # Runs only on pushes to this branch that touch this file. Delete it before merging.
-# Run 4: step logging, bounded dismiss.
+# Run 5: SDK debug log messages (not their info).
 
 on:
   push:
@@ -80,7 +80,7 @@ jobs:
           gsutil -m -q cp "$base/$device/**/screenshots/**/diff/*.png" "results/$device/diff/" || true
           # What the test logged, and the SDK events around it, for a run that timed out.
           gsutil -q cp "$base/$device/logcat" "results/$device/logcat.txt" || true
-          grep -E "WebPurchaseTest|SuperwallDelegate|Event name" "results/$device/logcat.txt" | cut -c1-400 | tail -n 120 || true
+          grep -E "WebPurchaseTest|!!Superwall" "results/$device/logcat.txt" | grep -v "info:" | cut -c1-300 | tail -n 400 || true
           rm -f "results/$device/logcat.txt"
         done
         python3 - <<'PY'

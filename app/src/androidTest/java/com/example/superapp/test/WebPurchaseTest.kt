@@ -69,7 +69,11 @@ class WebPurchaseTest {
         Superwall.configure(
             getInstrumentation().targetContext.applicationContext as Application,
             Keys.WEB_2_APP_API_KEY,
-            options = SuperwallOptions().apply { paywalls.shouldPreload = false },
+            options =
+                SuperwallOptions().apply {
+                    paywalls.shouldPreload = false
+                    logging.level = com.superwall.sdk.logger.LogLevel.debug
+                },
         )
         Superwall.instance.delegate =
             object : SuperwallDelegate {
