@@ -127,19 +127,24 @@ class PaywallActivityInsetsTest {
         }
         assertTrue("The device must have a bottom navigation bar", bottomInset > 0)
 
-        // DIAGNOSTIC (temporary): a screenshot and the window list every 500 ms for 6 s.
-        val stamp = System.currentTimeMillis()
+        // DIAGNOSTIC (temporary): the strip, a grid of the screen and the window list, for 6 s.
         repeat(12) { i ->
             val shot = instrumentation.uiAutomation.takeScreenshot()!!
             val px = shot.getPixel(4, shot.height - bottomInset / 2)
-            android.util.Log.i("InsetsDiag", "sample $i strip=#${Integer.toHexString(px)} mid=#${Integer.toHexString(shot.getPixel(shot.width / 2, shot.height / 2))}")
+            android.util.Log.i("InsetsDiag", "sample $i strip=#${Integer.toHexString(px)} size=${shot.width}x${shot.height} inset=$bottomInset")
             if (i == 0 || i == 11) {
-                File(context.getExternalFilesDir(null), "diag-$stamp-$i.png").outputStream().use {
-                    shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                for (row in 0 until 16) {
+                    val y = (shot.height - 1) * row / 15
+                    val line = (0 until 6).joinToString(" ") { col -> Integer.toHexString(shot.getPixel((shot.width - 1) * col / 5, y)) }
+                    android.util.Log.i("InsetsDiag", "grid $i y=$y: $line")
                 }
                 val fd = instrumentation.uiAutomation.executeShellCommand("dumpsys window windows")
-                val text = android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
-                File(context.getExternalFilesDir(null), "diag-$stamp-$i-windows.txt").writeText(text)
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().useLines { lines ->
+                    lines
+                        .filter { l ->
+                            listOf("Window #", "mAttrs=", "im", "mCurrentFocus", "mFocusedApp", "isOnScreen", "mHasSurface", "alpha").any { it in l }
+                        }.forEach { android.util.Log.i("InsetsDiag", "win $i: ${it.trim().take(900)}") }
+                }
             }
             shot.recycle()
             SystemClock.sleep(500)
