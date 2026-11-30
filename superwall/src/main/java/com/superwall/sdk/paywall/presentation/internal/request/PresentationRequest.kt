@@ -39,8 +39,9 @@ sealed class PresentationRequestType {
                 is Presentation -> "presentation"
                 is GetPaywall -> "getPaywallViewController"
                 is GetPresentationResult -> "getPresentationResult"
+                // Both implicit checks report the same type as on iOS.
                 is GetImplicitPresentationResult -> "getImplicitPresentationResult"
-                is HandleImplicitTrigger -> "handleImplicitTrigger"
+                is HandleImplicitTrigger -> "getImplicitPresentationResult"
                 is ConfirmAllAssignments -> "confirmAllAssignments"
                 else -> "Unknown"
             }
