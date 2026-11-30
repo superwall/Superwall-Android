@@ -10,7 +10,6 @@ import com.superwall.sdk.network.signing.ResponseSignatureFailure
 import com.superwall.sdk.network.signing.ResponseVerifier
 import com.superwall.sdk.network.signing.SignedResponse
 import com.superwall.sdk.network.signing.TestResponseSigner
-import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -21,7 +20,12 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.net.InetSocketAddress
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import kotlin.concurrent.thread
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -46,34 +50,77 @@ class SignedRequestTest {
         val signatureLines: List<String> = emptyList(),
     )
 
-    private lateinit var server: HttpServer
+    private lateinit var server: ServerSocket
     private val received = CopyOnWriteArrayList<Received>()
     private var reply: (Received) -> Reply = { Reply("""{"ok":"yes"}""") }
     private val signer = TestResponseSigner()
     private val reported = CopyOnWriteArrayList<ResponseSignatureFailure>()
 
+    /**
+     * A minimal HTTP/1.1 server on a plain socket (Android unit tests don't have the JDK's
+     * `com.sun.net.httpserver`): one request per connection, `Content-Length` bodies, and any
+     * number of `X-Superwall-Signature` lines in the reply.
+     */
     @Before
     fun startServer() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { exchange ->
-            val request =
-                Received(
-                    nonce = exchange.requestHeaders.getFirst("X-Superwall-Nonce"),
-                    apiKey = exchange.requestHeaders.getFirst("Authorization")?.removePrefix("Bearer "),
-                    body = exchange.requestBody.readBytes(),
-                )
-            received += request
-            val answer = reply(request)
-            val body = answer.body.toByteArray()
-            answer.signatureLines.forEach { exchange.responseHeaders.add("X-Superwall-Signature", it) }
-            exchange.sendResponseHeaders(200, body.size.toLong())
-            exchange.responseBody.use { it.write(body) }
+        server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                runCatching { socket.use { answer(it) } }
+            }
         }
-        server.start()
+    }
+
+    private fun answer(socket: Socket) {
+        val input = BufferedInputStream(socket.getInputStream())
+        val headers = mutableMapOf<String, String>()
+        readLine(input) // request line
+        while (true) {
+            val line = readLine(input)
+            if (line.isEmpty()) break
+            val colon = line.indexOf(':')
+            if (colon > 0) headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+        }
+        val length = headers["content-length"]?.toInt() ?: 0
+        val body = ByteArray(length)
+        var read = 0
+        while (read < length) {
+            val count = input.read(body, read, length - read)
+            if (count < 0) break
+            read += count
+        }
+        val request =
+            Received(
+                nonce = headers["x-superwall-nonce"],
+                apiKey = headers["authorization"]?.removePrefix("Bearer "),
+                body = body,
+            )
+        received += request
+        val answer = reply(request)
+        val bytes = answer.body.toByteArray()
+        val head = StringBuilder("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n")
+        answer.signatureLines.forEach { head.append("X-Superwall-Signature: ").append(it).append("\r\n") }
+        head.append("Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
+        socket.getOutputStream().run {
+            write(head.toString().toByteArray())
+            write(bytes)
+            flush()
+        }
+    }
+
+    private fun readLine(input: BufferedInputStream): String {
+        val line = ByteArrayOutputStream()
+        while (true) {
+            val byte = input.read()
+            if (byte == -1 || byte == '\n'.code) break
+            if (byte != '\r'.code) line.write(byte)
+        }
+        return line.toString(Charsets.UTF_8.name())
     }
 
     @After
-    fun stopServer() = server.stop(0)
+    fun stopServer() = server.close()
 
     private class LocalService(
         override val host: String,
@@ -92,7 +139,7 @@ class SignedRequestTest {
         enforce: Boolean,
         interceptors: List<(RequestResult) -> RequestResult> = emptyList(),
     ) = LocalService(
-        host = "127.0.0.1:${server.address.port}",
+        host = "127.0.0.1:${server.localPort}",
         customHttpUrlConnection =
             CustomHttpUrlConnection(
                 json = Json { ignoreUnknownKeys = true },
