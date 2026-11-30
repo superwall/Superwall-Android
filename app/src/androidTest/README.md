@@ -113,19 +113,10 @@ that entitlement no longer shows. It also checks that the SDK closes the paywall
 the purchase is redeemed, while the checkout tab is still open over it. It asserts on events, not
 screenshots.
 
-Every run creates a subscription in Stripe's sandbox for a new throwaway customer, so the test is
-skipped unless it is asked for:
-
-```bash
-./gradlew :app:connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=com.example.superapp.test.WebPurchaseTest \
-  -Pandroid.testInstrumentationRunnerArguments.webPurchase=true
-```
-
-In CI it runs as its own Firebase Test Lab step after the main suite
-(`android-pixel-7-web-purchase` in `.github/firebase-tests.yml`). It needs a device with a Google
-account like the rest of the suite: the paywall doesn't present without Play billing, even though
-its only product is Stripe's.
+It runs with the rest of the suite, locally and on Firebase Test Lab. Every run creates a
+subscription in Stripe's sandbox for a new throwaway customer. It needs a device with a Google
+account like the other tests: the paywall doesn't present without Play billing, even though its
+only product is Stripe's.
 
 `StripeCheckout` drives the checkout page. The page is Stripe's and can change without notice; a
 failure there reports what was on screen.
