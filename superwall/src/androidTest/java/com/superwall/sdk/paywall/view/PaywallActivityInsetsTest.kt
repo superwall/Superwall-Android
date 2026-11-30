@@ -6,7 +6,9 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -127,28 +129,8 @@ class PaywallActivityInsetsTest {
         }
         assertTrue("The device must have a bottom navigation bar", bottomInset > 0)
 
-        // DIAGNOSTIC (temporary): the strip, a grid of the screen and the window list, for 6 s.
-        repeat(12) { i ->
-            val shot = instrumentation.uiAutomation.takeScreenshot()!!
-            val px = shot.getPixel(4, shot.height - bottomInset / 2)
-            android.util.Log.i("InsetsDiag", "sample $i strip=#${Integer.toHexString(px)} size=${shot.width}x${shot.height} inset=$bottomInset")
-            if (i == 0 || i == 11) {
-                for (row in 0 until 16) {
-                    val y = (shot.height - 1) * row / 15
-                    val line = (0 until 6).joinToString(" ") { col -> Integer.toHexString(shot.getPixel((shot.width - 1) * col / 5, y)) }
-                    android.util.Log.i("InsetsDiag", "grid $i y=$y: $line")
-                }
-                val fd = instrumentation.uiAutomation.executeShellCommand("dumpsys window windows")
-                android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().useLines { lines ->
-                    lines
-                        .filter { l ->
-                            listOf("Window #", "mAttrs=", "im", "mCurrentFocus", "mFocusedApp", "isOnScreen", "mHasSurface", "alpha").any { it in l }
-                        }.forEach { android.util.Log.i("InsetsDiag", "win $i: ${it.trim().take(900)}") }
-                }
-            }
-            shot.recycle()
-            SystemClock.sleep(500)
-        }
+        closeSystemErrorDialogs()
+
         val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
         File(context.getExternalFilesDir(null), "interface-style-${override.rawValue}.png").outputStream().use {
             bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
@@ -162,6 +144,35 @@ class PaywallActivityInsetsTest {
             pixel,
         )
     }
+
+    /**
+     * Closes a system "isn't responding" or "has stopped" dialog, if one is up. On a loaded CI
+     * emulator the launcher sometimes gets one while the tests run. It is not this app's, but it
+     * sits over the paywall and dims the whole screen to 40%, so a pixel read from a screenshot
+     * is the right colour darkened (#060606 for #0e0e0e).
+     */
+    private fun closeSystemErrorDialogs() {
+        if (!systemErrorDialogShowing()) return
+        Log.w("PaywallActivityInsetsTest", "A system error dialog is over the paywall, closing it")
+        shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (systemErrorDialogShowing()) {
+            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("A system error dialog is covering the paywall and didn't close")
+            SystemClock.sleep(250)
+        }
+        // The dim fades out with the dialog.
+        SystemClock.sleep(500)
+    }
+
+    private fun systemErrorDialogShowing() =
+        shell("dumpsys window windows").lineSequence().any { line ->
+            "Window{" in line && ("Application Not Responding" in line || "Application Error" in line)
+        }
+
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use {
+            it.readText()
+        }
 
     private fun finishActivity() {
         instrumentation.runOnMainSync { activity?.finish() }
