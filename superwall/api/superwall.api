@@ -4155,7 +4155,7 @@ public final class com/superwall/sdk/dependencies/DependencyContainer : com/supe
 	public fun setStorage (Lcom/superwall/sdk/storage/LocalStorage;)V
 	public final fun setStoreManager (Lcom/superwall/sdk/store/StoreManager;)V
 	public fun setWebEntitlements (Ljava/util/Set;)V
-	public fun storePresentationObject (Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun storePresentationObject (Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;Lcom/superwall/sdk/models/config/FeatureGatingBehavior;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun storefrontCountryCode ()Ljava/lang/String;
 	public fun track (Lcom/superwall/sdk/analytics/internal/trackable/Trackable;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun track-gIAlu-s (Lcom/superwall/sdk/analytics/internal/trackable/TrackableSuperwallEvent;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -4214,7 +4214,7 @@ public abstract interface class com/superwall/sdk/dependencies/OptionsFactory {
 
 public abstract interface class com/superwall/sdk/dependencies/PresentationFactory {
 	public abstract fun internallyGetPresentationResult (Lcom/superwall/sdk/analytics/internal/trackable/Trackable;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun storePresentationObject (Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun storePresentationObject (Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;Lcom/superwall/sdk/models/config/FeatureGatingBehavior;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun updatePaywallInfo (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)V
 }
 
@@ -10054,12 +10054,15 @@ public final class com/superwall/sdk/paywall/presentation/CustomCallbackResultSt
 }
 
 public final class com/superwall/sdk/paywall/presentation/LastPresentationItems {
-	public fun <init> (Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;)V
+	public fun <init> (Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;Lcom/superwall/sdk/models/config/FeatureGatingBehavior;)V
+	public synthetic fun <init> (Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;Lcom/superwall/sdk/models/config/FeatureGatingBehavior;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;
 	public final fun component2 ()Lkotlinx/coroutines/flow/MutableSharedFlow;
-	public final fun copy (Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;)Lcom/superwall/sdk/paywall/presentation/LastPresentationItems;
-	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/presentation/LastPresentationItems;Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/presentation/LastPresentationItems;
+	public final fun component3 ()Lcom/superwall/sdk/models/config/FeatureGatingBehavior;
+	public final fun copy (Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;Lcom/superwall/sdk/models/config/FeatureGatingBehavior;)Lcom/superwall/sdk/paywall/presentation/LastPresentationItems;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/presentation/LastPresentationItems;Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;Lkotlinx/coroutines/flow/MutableSharedFlow;Lcom/superwall/sdk/models/config/FeatureGatingBehavior;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/presentation/LastPresentationItems;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFeatureGatingBehavior ()Lcom/superwall/sdk/models/config/FeatureGatingBehavior;
 	public final fun getRequest ()Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequest;
 	public final fun getStatePublisher ()Lkotlinx/coroutines/flow/MutableSharedFlow;
 	public fun hashCode ()I
@@ -10221,6 +10224,7 @@ public final class com/superwall/sdk/paywall/presentation/PaywallPresentationHan
 	public final fun onError (Lkotlin/jvm/functions/Function1;)V
 	public final fun onPresent (Lkotlin/jvm/functions/Function1;)V
 	public final fun onSkip (Lkotlin/jvm/functions/Function1;)V
+	public final fun onWillDismiss (Lkotlin/jvm/functions/Function2;)V
 }
 
 public final class com/superwall/sdk/paywall/presentation/PublicPresentationKt {
@@ -10301,7 +10305,27 @@ public final class com/superwall/sdk/paywall/presentation/internal/GetPaywallCom
 
 public final class com/superwall/sdk/paywall/presentation/internal/InternalPresentationLogic {
 	public static final field INSTANCE Lcom/superwall/sdk/paywall/presentation/internal/InternalPresentationLogic;
-	public final fun presentationError (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)Ljava/lang/Throwable;
+	public final fun presentationError (ILjava/lang/String;Ljava/lang/String;)Lcom/superwall/sdk/paywall/presentation/internal/PaywallPresentationError;
+	public final fun presentationError (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)Lcom/superwall/sdk/paywall/presentation/internal/PaywallPresentationError;
+}
+
+public final class com/superwall/sdk/paywall/presentation/internal/PaywallPresentationError : java/lang/RuntimeException {
+	public static final field Companion Lcom/superwall/sdk/paywall/presentation/internal/PaywallPresentationError$Companion;
+	public static final field DEBUGGER_PRESENTED I
+	public static final field DOMAIN Ljava/lang/String;
+	public static final field NO_CONFIG I
+	public static final field NO_PRESENTER I
+	public static final field PAYWALL_ALREADY_PRESENTED I
+	public static final field SUBSCRIPTION_STATUS_TIMEOUT I
+	public static final field WEBVIEW_FAILED_TO_LOAD I
+	public fun <init> (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)V
+	public final fun getCode ()I
+	public final fun getDomain ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getValue ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/presentation/internal/PaywallPresentationError$Companion {
 }
 
 public abstract class com/superwall/sdk/paywall/presentation/internal/PaywallPresentationRequestStatus {
@@ -10448,6 +10472,10 @@ public final class com/superwall/sdk/paywall/presentation/internal/PresentationR
 
 public final class com/superwall/sdk/paywall/presentation/internal/PresentationRequestType$GetPresentationResult : com/superwall/sdk/paywall/presentation/internal/PresentationRequestType {
 	public static final field INSTANCE Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequestType$GetPresentationResult;
+}
+
+public final class com/superwall/sdk/paywall/presentation/internal/PresentationRequestType$HandleImplicitTrigger : com/superwall/sdk/paywall/presentation/internal/PresentationRequestType {
+	public static final field INSTANCE Lcom/superwall/sdk/paywall/presentation/internal/PresentationRequestType$HandleImplicitTrigger;
 }
 
 public final class com/superwall/sdk/paywall/presentation/internal/PresentationRequestType$Presentation : com/superwall/sdk/paywall/presentation/internal/PresentationRequestType {
@@ -10682,6 +10710,19 @@ public final class com/superwall/sdk/paywall/presentation/internal/state/Paywall
 	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallState$Skipped;Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallSkippedReason;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallState$Skipped;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getPaywallSkippedReason ()Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallSkippedReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/presentation/internal/state/PaywallState$WillDismiss : com/superwall/sdk/paywall/presentation/internal/state/PaywallState {
+	public fun <init> (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallResult;)V
+	public final fun component1 ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public final fun component2 ()Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallResult;
+	public final fun copy (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallResult;)Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallState$WillDismiss;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallState$WillDismiss;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallResult;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallState$WillDismiss;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPaywallInfo ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public final fun getPaywallResult ()Lcom/superwall/sdk/paywall/presentation/internal/state/PaywallResult;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -11378,12 +11419,15 @@ public final class com/superwall/sdk/paywall/request/PaywallRequest {
 }
 
 public final class com/superwall/sdk/paywall/request/PaywallRequest$Overrides {
-	public fun <init> (Ljava/util/Map;Ljava/lang/Boolean;)V
+	public fun <init> (Ljava/util/Map;Ljava/lang/Boolean;Lcom/superwall/sdk/models/config/FeatureGatingBehavior;)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/lang/Boolean;Lcom/superwall/sdk/models/config/FeatureGatingBehavior;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Map;
 	public final fun component2 ()Ljava/lang/Boolean;
-	public final fun copy (Ljava/util/Map;Ljava/lang/Boolean;)Lcom/superwall/sdk/paywall/request/PaywallRequest$Overrides;
-	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/request/PaywallRequest$Overrides;Ljava/util/Map;Ljava/lang/Boolean;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/request/PaywallRequest$Overrides;
+	public final fun component3 ()Lcom/superwall/sdk/models/config/FeatureGatingBehavior;
+	public final fun copy (Ljava/util/Map;Ljava/lang/Boolean;Lcom/superwall/sdk/models/config/FeatureGatingBehavior;)Lcom/superwall/sdk/paywall/request/PaywallRequest$Overrides;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/request/PaywallRequest$Overrides;Ljava/util/Map;Ljava/lang/Boolean;Lcom/superwall/sdk/models/config/FeatureGatingBehavior;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/request/PaywallRequest$Overrides;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFeatureGatingBehavior ()Lcom/superwall/sdk/models/config/FeatureGatingBehavior;
 	public final fun getProducts ()Ljava/util/Map;
 	public fun hashCode ()I
 	public final fun isFreeTrial ()Ljava/lang/Boolean;
