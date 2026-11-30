@@ -369,7 +369,7 @@ class InternalSuperwallEventTest {
         }
 
     @Test
-    fun shimmerLoad_completeOmitsNullDuration() =
+    fun shimmerLoad_completeSendsZeroForUnknownDuration() =
         runTest {
             Given("a completed shimmer load without duration") {
                 val event =
@@ -384,8 +384,11 @@ class InternalSuperwallEventTest {
                 When("parameters are requested") {
                     val params = event.getSuperwallParameters()
 
-                    Then("only non-null metadata is included") {
-                        assertEquals(mapOf("paywall_id" to "pw123", "preloading_enabled" to true, "unit" to "ms"), params)
+                    Then("visible_duration is 0, as on iOS") {
+                        assertEquals(
+                            mapOf("paywall_id" to "pw123", "preloading_enabled" to true, "visible_duration" to 0.0, "unit" to "ms"),
+                            params,
+                        )
                     }
                 }
             }
@@ -440,6 +443,10 @@ class InternalSuperwallEventTest {
                     Then("the result indicates no match") {
                         assertEquals("no_rule_match", params["result"])
                     }
+
+                    And("each unmatched audience is reported by experiment, as on iOS") {
+                        assertEquals("EXPRESSION", params["unmatched_audience_exp123"])
+                    }
                 }
             }
         }
@@ -466,6 +473,49 @@ class InternalSuperwallEventTest {
                         assertEquals("presentation", params["pipeline_type"])
                         assertEquals("no_presentation", params["status"])
                         assertEquals("no_config", params["status_reason"])
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun presentationRequest_includesExpressionParamsWhenFlagIsOn() =
+        runTest {
+            Given("expression parameters are enabled") {
+                val factory =
+                    object : InternalSuperwallEvent.PresentationRequest.Factory by NoopPresentationFactory {
+                        override suspend fun makeRuleAttributes(
+                            event: EventData?,
+                            computedPropertyRequests: List<ComputedPropertyRequest>,
+                        ): Map<String, Any> = mapOf("user" to mapOf("plan" to "pro"))
+
+                        override fun makeFeatureFlags(): FeatureFlags =
+                            FeatureFlags(
+                                enableConfigRefresh = false,
+                                enableSessionEvents = false,
+                                enablePostback = false,
+                                enableUserIdSeed = false,
+                                disableVerboseEvents = false,
+                                enableMultiplePaywallUrls = false,
+                                enableCELLogging = false,
+                                web2App = false,
+                                enableExpressionParameters = true,
+                            )
+                    }
+                val event =
+                    InternalSuperwallEvent.PresentationRequest(
+                        eventData = EventData.stub(),
+                        type = PresentationRequestType.Presentation,
+                        status = PaywallPresentationRequestStatus.NoPresentation,
+                        statusReason = PaywallPresentationRequestStatusReason.NoConfig(),
+                        factory = factory,
+                    )
+
+                When("parameters are requested") {
+                    val params = event.getSuperwallParameters()
+
+                    Then("the audience filter attributes are sent as JSON") {
+                        assertEquals("{\"user\":{\"plan\":\"pro\"}}", params["expression_params"])
                     }
                 }
             }
@@ -592,6 +642,10 @@ class InternalSuperwallEventTest {
                     Then("the error message is included") {
                         assertEquals("boom", params["message"])
                     }
+
+                    And("the source is included, as on iOS") {
+                        assertEquals("SUPERWALL", params["source"])
+                    }
                 }
             }
         }
@@ -621,6 +675,10 @@ class InternalSuperwallEventTest {
                     Then("restore via purchase is marked") {
                         assertEquals(true, params["restore_via_purchase_attempt"])
                     }
+
+                    And("the source is included, as on iOS") {
+                        assertEquals("SUPERWALL", params["source"])
+                    }
                 }
             }
         }
@@ -648,6 +706,11 @@ class InternalSuperwallEventTest {
 
                     Then("the abandoned product full identifier is included") {
                         assertEquals("prod_1:option:offer", filters["abandoned_product_id"])
+                    }
+
+                    And("every product attribute is included, as on iOS") {
+                        assertEquals("5.99", filters["abandoned_product_price"])
+                        assertEquals("month", filters["abandoned_product_period"])
                     }
                 }
             }
