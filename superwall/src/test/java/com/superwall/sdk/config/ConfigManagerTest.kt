@@ -1003,6 +1003,33 @@ class ConfigManagerTest {
         }
 
     @Test
+    fun `a refresh asked for while one is in flight does not start a second request`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val answer = CompletableDeferred<Either<Config, NetworkError>>()
+            val s =
+                setup(
+                    backgroundScope,
+                    networkConfigAnswer = {
+                        calls.incrementAndGet()
+                        answer.await()
+                    },
+                )
+            s.manager.applyRetrievedConfigForTesting(config(buildId = "old", enableRefresh = true))
+
+            s.manager.refreshConfiguration()
+            s.manager.refreshConfiguration(force = true)
+            assertEquals("A second request could answer first and be overwritten by the older one", 1, calls.get())
+
+            answer.complete(Either.Success(config(buildId = "new", enableRefresh = true)))
+            advanceUntilIdle()
+            assertEquals("new", s.manager.config?.buildId)
+
+            s.manager.refreshConfiguration()
+            assertEquals("Once it answered, the next refresh fetches again", 2, calls.get())
+        }
+
+    @Test
     fun `refreshConfiguration with unchanged paywalls leaves request cache untouched`() =
         runTest(timeout = 30.seconds) {
             val paywalls = listOf(

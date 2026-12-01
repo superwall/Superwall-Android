@@ -260,15 +260,23 @@ sealed class ConfigState {
 
             scope.launch { deviceHelper.getEnrichment(0, 1.seconds) }
 
+            // One refresh at a time: it fetches the latest config, and a second one finishing
+            // first would have its newer config replaced by this one's.
+            if (!refreshInFlight.compareAndSet(false, true)) return@exec
+
             // The request runs outside the actor: with retries it can take minutes, and the
             // actions queued after it (test mode, assignments, preloads) must not wait for it.
             sideEffect {
                 val retryCount = AtomicInteger(0)
                 val startTime = System.currentTimeMillis()
                 val result =
-                    network.getConfig {
-                        retryCount.incrementAndGet()
-                        awaitUtilNetwork()
+                    try {
+                        network.getConfig {
+                            retryCount.incrementAndGet()
+                            awaitUtilNetwork()
+                        }
+                    } finally {
+                        refreshInFlight.set(false)
                     }
                 result.fold(
                     onSuccess = { newConfig ->
