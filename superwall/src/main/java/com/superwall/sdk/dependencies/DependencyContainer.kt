@@ -472,7 +472,12 @@ class DependencyContainer internal constructor(
     internal val sdkResetter: SdkResetter by lazy {
         SdkResetter(
             scope = ioScope,
-            clearStorage = { storage.reset() },
+            clearStorage = {
+                // First, so that a confirmation answering while storage is cleared can't write
+                // the previous user's assignment back into it.
+                assignments.reset()
+                storage.reset()
+            },
             clearPaywallCache = { paywallManager.resetCache() },
             clearPresentationItems = { presentationCoordinator.presentationItems.reset() },
             resetConfig = { configManager.reset() },

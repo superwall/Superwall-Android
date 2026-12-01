@@ -91,7 +91,12 @@ class Assignments(
                         val unconfirmed = unconfirmedAssignments[assignment.experimentId]
                         // Only the variant the user still holds: a config fetch may have replaced it.
                         if (unconfirmed?.id == assignment.variant.id) {
-                            ConfigLogic.move(assignment, unconfirmedAssignments, confirmedAssignments)
+                            // As the user holds it now: a config fetch may have changed its paywall.
+                            ConfigLogic.move(
+                                ConfirmableAssignment(assignment.experimentId, unconfirmed),
+                                unconfirmedAssignments,
+                                confirmedAssignments,
+                            )
                         } else {
                             ConfigLogic.AssignmentOutcome(confirmedAssignments, unconfirmedAssignments)
                         }

@@ -202,6 +202,27 @@ class AssignmentsTest {
         }
 
     @Test
+    fun `a confirmation keeps the paywall a config fetch gave the variant meanwhile`() =
+        runTest {
+            Given("a postback for A in flight when a new config points A at another paywall") {
+                val assignments = assignments()
+                assignments.choosePaywallVariants(triggers("A"))
+                assignments.present()
+                runCurrent()
+                assignments.choosePaywallVariants(triggers("A", paywallOfA = "paywall-A2"))
+
+                When("the postback succeeds") {
+                    postbacks.removeAt(0).complete(Either.Success(Unit))
+                    runCurrent()
+
+                    Then("A is confirmed with the new paywall") {
+                        assertEquals("paywall-A2", confirmedOnDisk["exp"]?.paywallId)
+                    }
+                }
+            }
+        }
+
+    @Test
     fun `a kept variant takes its paywall from the current config`() =
         runTest {
             Given("a user given variant A") {
