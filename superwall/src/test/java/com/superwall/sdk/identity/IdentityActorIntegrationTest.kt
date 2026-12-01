@@ -224,7 +224,6 @@ class IdentityActorIntegrationTest {
 
             When("reset is called") {
                 manager.reset()
-                assertFalse(manager.actor.state.value.isReady)
                 manager.awaitLatestIdentity()
             }
 
@@ -382,14 +381,12 @@ class IdentityActorIntegrationTest {
 
             When("reset/identify/reset/identify is called in sequence") {
                 managerWithCounter.reset()
-                managerWithCounter.actor.state.first { !it.isReady }
                 managerWithCounter.awaitLatestIdentity()
 
                 managerWithCounter.identify("user-2")
                 managerWithCounter.awaitLatestIdentity()
 
                 managerWithCounter.reset()
-                managerWithCounter.actor.state.first { !it.isReady }
                 managerWithCounter.awaitLatestIdentity()
 
                 managerWithCounter.identify("user-3")
@@ -774,6 +771,41 @@ class IdentityActorIntegrationTest {
                 }
                 And("nothing waits for a config any more") {
                     verify { storage.write(SeedAwaitsConfig, false) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `identify, setUserAttributes and reset have taken effect and are saved when they return`() = runTest {
+        Given("a manager whose actor has not had a chance to run") {
+            val manager = createSequentialManager(scope = backgroundScope)
+
+            When("identify returns") {
+                manager.identify("user-1")
+
+                Then("a read straight after sees the new user, and it is saved") {
+                    assertEquals("user-1", manager.appUserId)
+                    verify { storage.write(AppUserId, "user-1") }
+                }
+            }
+
+            When("setUserAttributes returns") {
+                manager.mergeUserAttributes(mapOf("plan" to "pro"))
+
+                Then("a read straight after sees the attribute, and it is saved") {
+                    assertEquals("pro", manager.userAttributes["plan"])
+                    verify { storage.write(UserAttributes, match { it["plan"] == "pro" }) }
+                }
+            }
+
+            When("reset returns") {
+                manager.reset()
+
+                Then("a read straight after sees an anonymous user, and it is saved") {
+                    assertNull(manager.appUserId)
+                    assertTrue(resetCalled)
+                    verify { storage.delete(AppUserId) }
                 }
             }
         }

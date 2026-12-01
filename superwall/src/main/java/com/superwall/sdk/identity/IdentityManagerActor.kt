@@ -40,8 +40,6 @@ data class IdentityState(
     sealed class Pending {
         object Configuration : Pending()
         data class Identification(val id: String) : Pending()
-        object Attributes : Pending()
-        object Reset : Pending()
         object Seed : Pending()
         object Assignments : Pending()
     }
@@ -81,8 +79,6 @@ data class IdentityState(
         get() =
             pending.any { pending ->
                 pending is Pending.Identification ||
-                        pending is Pending.Attributes ||
-                        pending is Pending.Reset ||
                         pending is Pending.Seed ||
                         pending is Pending.Assignments
             }
@@ -216,24 +212,6 @@ data class IdentityState(
             state.resolve(Pending.Identification(id))
         })
 
-        object BeginAttributes : Updates({ state ->
-            val existing = (state.phase as? Phase.Pending)?.items ?: emptySet()
-            state.copy(phase = Phase.Pending(existing + Pending.Attributes))
-        })
-
-        object EndAttributes : Updates({ state ->
-            state.resolve(Pending.Attributes)
-        })
-
-        object BeginReset : Updates({ state ->
-            val existing = (state.phase as? Phase.Pending)?.items ?: emptySet()
-            state.copy(phase = Phase.Pending(existing + Pending.Reset))
-        })
-
-        object EndReset : Updates({ state ->
-            state.resolve(Pending.Reset)
-        })
-
         data class Configure(
             val needsAssignments: Boolean,
         ) : Updates({ state ->
@@ -302,49 +280,11 @@ data class IdentityState(
             }
         })
 
-        data class Identify(
-            val userId: String,
-            val options: IdentityOptions?,
-        ) : Actions({
-            val sanitized = IdentityLogic.sanitize(userId)
-            if (sanitized.isNullOrEmpty()) {
-                Logger.debug(
-                    logLevel = LogLevel.error,
-                    scope = LogScope.identityManager,
-                    message = "The provided userId was null or empty.",
-                )
-            } else if (sanitized != state.value.appUserId) {
-                val wasLoggedIn = state.value.appUserId != null
-
-                // Reset other managers BEFORE updating state so storage.reset() doesn't wipe the new IDs
-                if (wasLoggedIn) {
-                    completeReset()
-                    immediate(Reset)
-                }
-
-                // Update state (pure) — persistence handled by interceptor
-                update(Updates.Identify(sanitized, options?.restorePaywallAssignments == true))
-
-                immediate(IdentityChanged(sanitized, state.value.aliasId))
-            }
-        })
-
+        /** The side effects of an identify that changed the user, which [applyIdentify] has applied. */
         data class IdentityChanged(
             val id: String,
             val alias: String,
         ) : Actions({
-            track(InternalSuperwallEvent.IdentityAlias())
-
-            // Track user_attributes after identity change.
-            // Old code did this via saveIds() → _mergeUserAttributes(shouldTrackMerge=true).
-            val current = state.value
-            track(
-                InternalSuperwallEvent.Attributes(
-                    appInstalledAtString = current.appInstalledAtString,
-                    audienceFilterParams = HashMap(current.userAttributes),
-                ),
-            )
-
             effect(ResolveSeed(id))
             effect(CheckWebEntitlements)
             sdkContext.reevaluateTestMode(id, alias)
@@ -420,64 +360,83 @@ data class IdentityState(
             webPaywallRedeemer().redeem(WebPaywallRedeemer.RedeemType.Existing)
         })
 
-        data class MergeAttributes(
-            val attrs: Map<String, Any?>,
-            val shouldTrackMerge: Boolean = true,
-            val shouldNotify: Boolean = false,
-        ) : Actions({
-            update(Updates.AttributesMerged(attrs))
-            if (shouldTrackMerge) {
-                val current = state.value
-                track(
-                    InternalSuperwallEvent.Attributes(
-                        appInstalledAtString = current.appInstalledAtString,
-                        audienceFilterParams = HashMap(current.userAttributes),
-                    ),
-                )
-            }
-            if (shouldNotify) {
-                effect(NotifyUserChange(state.value.userAttributes))
-            }
-        })
-
         data class NotifyUserChange(
             val attributes: Map<String, Any>,
         ) : Actions({
             notifyUserChange?.invoke(attributes)
         })
 
-        object Reset : Actions({
-            update(Updates.Reset)
-            installScopedAttributes().takeIf { it.isNotEmpty() }?.let { update(Updates.AttributesMerged(it)) }
-            // Track user_attributes with the intermediate reset state during re-identify.
-            // Old code did this via _reset() → saveIds() → _mergeUserAttributes(shouldTrackMerge=true).
-            val current = state.value
-            track(
-                InternalSuperwallEvent.Attributes(
-                    appInstalledAtString = current.appInstalledAtString,
-                    audienceFilterParams = HashMap(current.userAttributes),
-                ),
-            )
-        })
-
-        /** Matches iOS behavior where identitySubject is set to false during the reset window. */
-        object FullReset : Actions({
-            // Clean up storage, config and paywall cache BEFORE minting the new identity,
-            // otherwise the user-scope wipe in storage.reset() would erase the fresh IDs.
-            completeReset()
-            update(Updates.Reset)
-            installScopedAttributes().takeIf { it.isNotEmpty() }?.let { update(Updates.AttributesMerged(it)) }
-            // Track user_attributes with the new (reset) identity.
-            // Old code did this via _reset() → saveIds() → _mergeUserAttributes(shouldTrackMerge=true).
-            val current = state.value
-            track(
-                InternalSuperwallEvent.Attributes(
-                    appInstalledAtString = current.appInstalledAtString,
-                    audienceFilterParams = HashMap(current.userAttributes),
-                ),
-            )
-        })
     }
+}
+
+/*
+ * identify(), reset() and setUserAttributes() change the identity before they return, as on iOS:
+ * a read straight after sees the change, and it is saved even if the process dies straight after.
+ * Only their side effects (the seed, assignments, test mode, web entitlements) go through the
+ * actor. IdentityManager calls these one at a time.
+ */
+
+internal fun IdentityContext.applyIdentify(
+    userId: String,
+    options: IdentityOptions?,
+) {
+    val sanitized = IdentityLogic.sanitize(userId)
+    if (sanitized.isNullOrEmpty()) {
+        Logger.debug(
+            logLevel = LogLevel.error,
+            scope = LogScope.identityManager,
+            message = "The provided userId was null or empty.",
+        )
+        return
+    }
+    if (sanitized == state.value.appUserId) return
+
+    if (state.value.appUserId != null) {
+        // Reset other managers BEFORE updating state so storage.reset() doesn't wipe the new IDs
+        completeReset()
+        applyNewAnonymousIdentity()
+    }
+
+    // Update state (pure) — persistence handled by interceptor
+    update(IdentityState.Updates.Identify(sanitized, options?.restorePaywallAssignments == true))
+    track(InternalSuperwallEvent.IdentityAlias())
+    trackUserAttributes()
+    effect(IdentityState.Actions.IdentityChanged(sanitized, state.value.aliasId))
+}
+
+/** Matches iOS behavior where identitySubject is set to false during the reset window. */
+internal fun IdentityContext.applyReset() {
+    // Clean up storage, config and paywall cache BEFORE minting the new identity,
+    // otherwise the user-scope wipe in storage.reset() would erase the fresh IDs.
+    completeReset()
+    applyNewAnonymousIdentity()
+}
+
+internal fun IdentityContext.applyAttributes(
+    attrs: Map<String, Any?>,
+    shouldTrackMerge: Boolean,
+    shouldNotify: Boolean,
+) {
+    update(IdentityState.Updates.AttributesMerged(attrs))
+    if (shouldTrackMerge) trackUserAttributes()
+    if (shouldNotify) effect(IdentityState.Actions.NotifyUserChange(state.value.userAttributes))
+}
+
+private fun IdentityContext.applyNewAnonymousIdentity() {
+    update(IdentityState.Updates.Reset)
+    installScopedAttributes().takeIf { it.isNotEmpty() }?.let { update(IdentityState.Updates.AttributesMerged(it)) }
+    // Track user_attributes with the new (reset) identity.
+    trackUserAttributes()
+}
+
+private fun IdentityContext.trackUserAttributes() {
+    val current = state.value
+    track(
+        InternalSuperwallEvent.Attributes(
+            appInstalledAtString = current.appInstalledAtString,
+            audienceFilterParams = HashMap(current.userAttributes),
+        ),
+    )
 }
 
 /**

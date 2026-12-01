@@ -69,37 +69,29 @@ class IdentityManager internal constructor(
         userId: String,
         options: IdentityOptions? = null,
     ) {
-        effect(IdentityState.Actions.Identify(userId, options))
+        synchronized(this) { applyIdentify(userId, options) }
     }
 
     fun reset() {
-        effect(IdentityState.Actions.FullReset)
+        synchronized(this) { applyReset() }
     }
 
     fun mergeUserAttributes(
         newUserAttributes: Map<String, Any?>,
         shouldTrackMerge: Boolean = true,
     ) {
-        effect(
-            IdentityState.Actions.MergeAttributes(
-                attrs = newUserAttributes,
-                shouldTrackMerge = shouldTrackMerge,
-                shouldNotify = false,
-            ),
-        )
+        synchronized(this) {
+            applyAttributes(newUserAttributes, shouldTrackMerge = shouldTrackMerge, shouldNotify = false)
+        }
     }
 
     internal fun mergeAndNotify(
         newUserAttributes: Map<String, Any?>,
         shouldTrackMerge: Boolean = true,
     ) {
-        effect(
-            IdentityState.Actions.MergeAttributes(
-                attrs = newUserAttributes,
-                shouldTrackMerge = shouldTrackMerge,
-                shouldNotify = true,
-            ),
-        )
+        synchronized(this) {
+            applyAttributes(newUserAttributes, shouldTrackMerge = shouldTrackMerge, shouldNotify = true)
+        }
     }
 
     suspend fun awaitLatestIdentity(): IdentityState {
