@@ -261,6 +261,8 @@ data class IdentityState(
     ) : TypedAction<IdentityContext> {
         data class Configure(
             val neverCalledStaticConfig: Boolean,
+            /** The user whose seed an earlier launch left waiting for a config, if any. */
+            val resumeSeedOf: String? = null,
         ) : Actions({
             val isFirstAppOpen = !(storage.read(DidTrackFirstSeen) ?: false)
             val needsAssignments =
@@ -273,11 +275,9 @@ data class IdentityState(
             if (needsAssignments) {
                 effect(FetchAssignments)
             }
-            // A seed an earlier launch left waiting for a config is asked for again.
-            val current = state.value
-            if (current.seedAwaitsConfig && current.appUserId != null && Pending.Seed in current.pending) {
-                effect(ResolveSeed(current.appUserId))
-            }
+            // A seed an earlier launch left waiting for a config is asked for again, even if the
+            // user has been reset or replaced since: only that resolves its Pending.Seed.
+            resumeSeedOf?.let { effect(ResolveSeed(it)) }
         })
 
         /** The side effects of an identify that changed the user, which [applyIdentify] has applied. */

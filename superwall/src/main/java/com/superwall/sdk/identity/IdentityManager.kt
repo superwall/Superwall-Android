@@ -39,6 +39,9 @@ class IdentityManager internal constructor(
 
     private val identity get() = actor.state.value
 
+    /** Read before any call can change the identity read from storage at launch. */
+    private val seedToResume: String? = identity.takeIf { it.seedAwaitsConfig }?.appUserId
+
     val appUserId: String? get() = identity.appUserId
     val aliasId: String get() = identity.aliasId
     val seed: Int get() = identity.seed
@@ -61,6 +64,7 @@ class IdentityManager internal constructor(
         effect(
             IdentityState.Actions.Configure(
                 neverCalledStaticConfig = neverCalledStaticConfig,
+                resumeSeedOf = seedToResume,
             ),
         )
     }

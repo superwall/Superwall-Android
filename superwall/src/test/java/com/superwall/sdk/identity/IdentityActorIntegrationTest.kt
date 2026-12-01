@@ -777,6 +777,30 @@ class IdentityActorIntegrationTest {
     }
 
     @Test
+    fun `a reset before configure does not leave the resumed seed waiting forever`() = runTest {
+        Given("a launch whose user's seed still waits for a config") {
+            val config = CompletableDeferred<Config?>()
+            coEvery { sdkContext.awaitConfig() } coAnswers { config.await() }
+            every { storage.read(SeedAwaitsConfig) } returns true
+            every { storage.read(DidTrackFirstSeen) } returns true
+            val manager = createSequentialManager(scope = backgroundScope, existingAppUserId = "user-1")
+
+            When("the app resets before configure has run, and the config then arrives") {
+                manager.reset()
+                manager.configure(neverCalledStaticConfig = false)
+                runCurrent()
+                config.complete(Config.stub())
+                runCurrent()
+
+                Then("the identity is ready") {
+                    assertNull(manager.appUserId)
+                    assertTrue(manager.actor.state.value.isReady)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `identify, setUserAttributes and reset have taken effect and are saved when they return`() = runTest {
         Given("a manager whose actor has not had a chance to run") {
             val manager = createSequentialManager(scope = backgroundScope)
