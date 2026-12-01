@@ -267,37 +267,40 @@ sealed class ConfigState {
             // The request runs outside the actor: with retries it can take minutes, and the
             // actions queued after it (test mode, assignments, preloads) must not wait for it.
             sideEffect {
-                val retryCount = AtomicInteger(0)
-                val startTime = System.currentTimeMillis()
-                val result =
-                    try {
-                        network.getConfig {
+                // Until the new config is applied, not just fetched: a refresh queued meanwhile
+                // would otherwise fetch again from the config this one is about to replace.
+                var handedOver = false
+                try {
+                    val retryCount = AtomicInteger(0)
+                    val startTime = System.currentTimeMillis()
+                    network
+                        .getConfig {
                             retryCount.incrementAndGet()
                             awaitUtilNetwork()
-                        }
-                    } finally {
-                        refreshInFlight.set(false)
-                    }
-                result.fold(
-                    onSuccess = { newConfig ->
-                        effect(
-                            ApplyRefreshedConfig(
-                                newConfig,
-                                fetchDuration = System.currentTimeMillis() - startTime,
-                                retryCount = retryCount.get(),
-                            ),
+                        }.fold(
+                            onSuccess = { newConfig ->
+                                effect(
+                                    ApplyRefreshedConfig(
+                                        newConfig,
+                                        fetchDuration = System.currentTimeMillis() - startTime,
+                                        retryCount = retryCount.get(),
+                                    ),
+                                )
+                                handedOver = true
+                            },
+                            onFailure = { e ->
+                                Logger.debug(
+                                    logLevel = LogLevel.warn,
+                                    scope = LogScope.superwallCore,
+                                    message = "Failed to refresh configuration.",
+                                    info = null,
+                                    error = e,
+                                )
+                            },
                         )
-                    },
-                    onFailure = { e ->
-                        Logger.debug(
-                            logLevel = LogLevel.warn,
-                            scope = LogScope.superwallCore,
-                            message = "Failed to refresh configuration.",
-                            info = null,
-                            error = e,
-                        )
-                    },
-                )
+                } finally {
+                    if (!handedOver) refreshInFlight.set(false)
+                }
             }
         })
 
@@ -306,43 +309,47 @@ sealed class ConfigState {
             val fetchDuration: Long,
             val retryCount: Int,
         ) : Actions({
-            Either
-                .Success<Config, Throwable>(newConfig)
-                .then { newConfig ->
-                    val previous = state.value.getConfig()
-                    if (previous != null) {
-                        val changedPaywalls = PaywallPreload.changedPaywallIds(previous, newConfig)
-                        if (changedPaywalls.isNotEmpty()) {
-                            paywallManager.resetPaywallRequestCache(changedPaywalls)
-                            paywallPreload.invalidatePreloadFingerprint()
+            try {
+                Either
+                    .Success<Config, Throwable>(newConfig)
+                    .then { newConfig ->
+                        val previous = state.value.getConfig()
+                        if (previous != null) {
+                            val changedPaywalls = PaywallPreload.changedPaywallIds(previous, newConfig)
+                            if (changedPaywalls.isNotEmpty()) {
+                                paywallManager.resetPaywallRequestCache(changedPaywalls)
+                                paywallPreload.invalidatePreloadFingerprint()
+                            }
+                            paywallPreload.removeUnusedPaywallVCsFromCache(previous, newConfig)
                         }
-                        paywallPreload.removeUnusedPaywallVCsFromCache(previous, newConfig)
-                    }
-                    newConfig
-                }.then { newConfig ->
-                    immediate(ApplyConfig(newConfig))
-                    update(Updates.SetRetrieved(newConfig))
-                    track(
-                        InternalSuperwallEvent.ConfigRefresh(
-                            isCached = false,
-                            buildId = newConfig.buildId,
-                            fetchDuration = fetchDuration,
-                            retryCount = retryCount,
-                        ),
-                    )
-                    newConfig
-                }.fold(
-                    onSuccess = { effect(PreloadIfEnabled) },
-                    onFailure = { e ->
-                        Logger.debug(
-                            logLevel = LogLevel.warn,
-                            scope = LogScope.superwallCore,
-                            message = "Failed to apply the refreshed configuration.",
-                            info = null,
-                            error = e,
+                        newConfig
+                    }.then { newConfig ->
+                        immediate(ApplyConfig(newConfig))
+                        update(Updates.SetRetrieved(newConfig))
+                        track(
+                            InternalSuperwallEvent.ConfigRefresh(
+                                isCached = false,
+                                buildId = newConfig.buildId,
+                                fetchDuration = fetchDuration,
+                                retryCount = retryCount,
+                            ),
                         )
-                    },
-                )
+                        newConfig
+                    }.fold(
+                        onSuccess = { effect(PreloadIfEnabled) },
+                        onFailure = { e ->
+                            Logger.debug(
+                                logLevel = LogLevel.warn,
+                                scope = LogScope.superwallCore,
+                                message = "Failed to apply the refreshed configuration.",
+                                info = null,
+                                error = e,
+                            )
+                        },
+                    )
+            } finally {
+                refreshInFlight.set(false)
+            }
         })
 
         data class ApplyConfig(val config: Config) : Actions({
