@@ -173,6 +173,11 @@ open class ConfigManager(
     }
 
     internal suspend fun refreshConfiguration(force: Boolean = false) {
+        // A fetch that failed is tried again here (a new session), not straight after failing.
+        if (actor.state.value is ConfigState.Failed) {
+            immediate(ConfigState.Actions.FetchConfig)
+            return
+        }
         if (actor.state.value.getConfig() == null) return
         immediate(ConfigState.Actions.RefreshConfig(force = force))
     }

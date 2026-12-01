@@ -2,6 +2,14 @@
 
 The changelog for `Superwall`. Also see the [releases](https://github.com/superwall/Superwall-Android/releases) on GitHub.
 
+## 2.11.1
+
+## Fixes
+- Subscribed users with a config saved by an earlier launch now start from it straight away, whatever its `enableConfigRefresh` flag, and the SDK refreshes it in the background, as on iOS. They waited for the network, and offline had no config at all, so `register` couldn't show paywalls.
+- Fixes a config fetched with `enableConfigRefresh` off not being saved, so a later slow or offline launch used an older config the dashboard had since replaced.
+- Fixes the saved config not being used after its 1 second deadline (500 ms for subscribers) when the server didn't answer at all. The SDK waited for the request instead. Requests that set no timeout now also time out after 60 seconds, as on iOS; they waited indefinitely.
+- When the config fails to load, the SDK no longer fetches it again straight away, which sent `config_fail` twice, and no longer sends `device_attributes` without a config. It fetches it again at the start of the next session.
+
 ## 2.11.0
 
 ## Enhancements
