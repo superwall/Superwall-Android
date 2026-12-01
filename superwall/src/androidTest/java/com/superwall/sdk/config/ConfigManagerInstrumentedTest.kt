@@ -142,7 +142,9 @@ class ConfigManagerTests {
                     DependencyContainer(context, null, null, activityProvider = null, apiKey = "")
                 val network = NetworkMock()
                 val storage = StorageMock(context = context, coroutineScope = backgroundScope)
-                val assignments = Assignments(storage, network, backgroundScope)
+                // The user holds the variant unconfirmed, as RuleLogic requires before confirming it.
+                val assignments =
+                    Assignments(storage, network, backgroundScope, unconfirmedAssignments = mapOf(experimentId to variant))
                 val preload =
                     mockk<PaywallPreload> {
                         coEvery { preloadAllPaywalls(any(), any(), any()) } just Runs
