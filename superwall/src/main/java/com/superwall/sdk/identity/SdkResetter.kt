@@ -7,7 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
- * Clears what the SDK keeps for the current user. The identity actor calls [completeReset]
+ * Clears what the SDK keeps for the current user. The identity manager calls [completeReset]
  * on `reset()` and when `identify` switches users; identity itself is left to the actor.
  */
 internal class SdkResetter(

@@ -199,10 +199,10 @@ class IdentityStateReducerTest {
     @Test
     fun `SeedSkipped - resolves Pending Seed without changing seed value`() =
         Given("a state with Seed pending") {
-            val state = pendingState(Pending.Seed, seed = 42)
+            val state = pendingState(Pending.Seed, appUserId = "user-1", seed = 42)
 
             val result = When("SeedSkipped is applied") {
-                Updates.SeedSkipped.reduce(state)
+                Updates.SeedSkipped(userId = "user-1").reduce(state)
             }
 
             Then("seed is unchanged") {
@@ -216,14 +216,28 @@ class IdentityStateReducerTest {
     @Test
     fun `SeedSkipped - preserves other pending items`() =
         Given("a state with Seed and Assignments pending") {
-            val state = pendingState(Pending.Seed, Pending.Assignments)
+            val state = pendingState(Pending.Seed, Pending.Assignments, appUserId = "user-1")
 
             val result = When("SeedSkipped is applied") {
-                Updates.SeedSkipped.reduce(state)
+                Updates.SeedSkipped(userId = "user-1").reduce(state)
             }
 
             Then("only Assignments remains pending") {
                 assertEquals(Phase.Pending(setOf(Pending.Assignments)), result.phase)
+            }
+        }
+
+    @Test
+    fun `SeedSkipped for a replaced user leaves the logged-in user's seed pending`() =
+        Given("user-2 logged in, with their seed pending") {
+            val state = pendingState(Pending.Seed, appUserId = "user-2")
+
+            val result = When("user-1's seed wait times out") {
+                Updates.SeedSkipped(userId = "user-1").reduce(state)
+            }
+
+            Then("user-2's seed is still pending") {
+                assertEquals(Phase.Pending(setOf(Pending.Seed)), result.phase)
             }
         }
 

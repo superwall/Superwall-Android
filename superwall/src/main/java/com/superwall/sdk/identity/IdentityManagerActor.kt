@@ -182,9 +182,15 @@ data class IdentityState(
             }
         })
 
-        /** No config to decide the seed with: stop waiting, but leave [seedAwaitsConfig] for the next launch. */
-        object SeedSkipped : Updates({ state ->
-            state.resolve(Pending.Seed)
+        /**
+         * No config to decide [userId]'s seed with: stop waiting, but leave [seedAwaitsConfig] for
+         * the next launch. Like [SeedResolved], it concerns that user only: another user's seed
+         * may still be on its way.
+         */
+        data class SeedSkipped(
+            val userId: String,
+        ) : Updates({ state ->
+            if (state.appUserId != userId) state.resolveSeedOfReplacedUser() else state.resolve(Pending.Seed)
         })
 
         data class AttributesMerged(
@@ -334,14 +340,14 @@ data class IdentityState(
                                 ),
                             )
                         }
-                    } ?: update(Updates.SeedSkipped)
+                    } ?: update(Updates.SeedSkipped(userId))
                 } else if (config != null) {
                     update(Updates.SeedNotDerived(userId))
                 } else {
-                    update(Updates.SeedSkipped)
+                    update(Updates.SeedSkipped(userId))
                 }
             } catch (_: Exception) {
-                update(Updates.SeedSkipped)
+                update(Updates.SeedSkipped(userId))
             }
         })
 
@@ -371,7 +377,7 @@ data class IdentityState(
 
 /*
  * identify(), reset() and setUserAttributes() change the identity before they return, as on iOS:
- * a read straight after sees the change, and it is saved even if the process dies straight after.
+ * a read straight after sees the change, and it is handed to storage before they return.
  * Only their side effects (the seed, assignments, test mode, web entitlements) go through the
  * actor. IdentityManager calls these one at a time.
  */
@@ -404,7 +410,6 @@ internal fun IdentityContext.applyIdentify(
     effect(IdentityState.Actions.IdentityChanged(sanitized, state.value.aliasId))
 }
 
-/** Matches iOS behavior where identitySubject is set to false during the reset window. */
 internal fun IdentityContext.applyReset() {
     // Clean up storage, config and paywall cache BEFORE minting the new identity,
     // otherwise the user-scope wipe in storage.reset() would erase the fresh IDs.
