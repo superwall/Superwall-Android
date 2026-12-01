@@ -2,6 +2,11 @@
 
 The changelog for `Superwall`. Also see the [releases](https://github.com/superwall/Superwall-Android/releases) on GitHub.
 
+## 2.11.1
+
+## Fixes
+- Fixes `identify`, `reset` and `setUserAttributes` calls not taking effect while the SDK's config hadn't loaded. After an `identify`, the SDK waited for the config to work out the user's seed and assignments before handling any later identity call, so a second `identify`, a `reset` or new user attributes waited until the config arrived, and were never applied if it didn't. The SDK now waits for the config in the background and applies later calls straight away.
+
 ## 2.11.0
 
 ## Enhancements

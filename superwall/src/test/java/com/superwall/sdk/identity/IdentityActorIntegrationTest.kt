@@ -28,6 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
@@ -650,6 +651,40 @@ class IdentityActorIntegrationTest {
                 }
                 And("identity is Ready") {
                     assertTrue(manager.actor.state.value.isReady)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `identity changes made while the config is missing apply without waiting for it`() = runTest {
+        Given("a configured manager whose config never arrives") {
+            coEvery { sdkContext.fetchAssignments() } coAnswers { awaitCancellation() }
+            coEvery { sdkContext.awaitConfig() } coAnswers { awaitCancellation() }
+
+            val manager = createSequentialManager(scope = backgroundScope)
+            every { storage.read(DidTrackFirstSeen) } returns true
+            manager.configure(neverCalledStaticConfig = false)
+            runCurrent()
+
+            When("the app identifies, switches user with restored assignments, sets an attribute and resets") {
+                manager.identify("user-1")
+                runCurrent()
+                manager.identify("user-2", IdentityOptions(restorePaywallAssignments = true))
+                runCurrent()
+                manager.mergeUserAttributes(mapOf("plan" to "pro"))
+                runCurrent()
+
+                Then("the second identify and the attribute have taken effect") {
+                    assertEquals("user-2", manager.appUserId)
+                    assertEquals("pro", manager.userAttributes["plan"])
+                }
+
+                manager.reset()
+                runCurrent()
+
+                And("the reset has taken effect") {
+                    assertNull(manager.appUserId)
                 }
             }
         }

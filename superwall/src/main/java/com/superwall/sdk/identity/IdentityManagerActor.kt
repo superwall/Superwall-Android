@@ -15,6 +15,7 @@ import com.superwall.sdk.storage.Seed
 import com.superwall.sdk.storage.Storage
 import com.superwall.sdk.storage.UserAttributes
 import com.superwall.sdk.web.WebPaywallRedeemer
+import kotlinx.coroutines.CancellationException
 
 internal object Keys {
     const val APP_USER_ID = "appUserId"
@@ -284,21 +285,13 @@ data class IdentityState(
                 // Update state (pure) — persistence handled by interceptor
                 update(Updates.Identify(sanitized, options?.restorePaywallAssignments == true))
 
-                val newState = state.value
-                immediate(
-                    IdentityChanged(
-                        sanitized,
-                        newState.aliasId,
-                        options?.restorePaywallAssignments,
-                    ),
-                )
+                immediate(IdentityChanged(sanitized, state.value.aliasId))
             }
         })
 
         data class IdentityChanged(
             val id: String,
             val alias: String,
-            val restoreAssignments: Boolean?,
         ) : Actions({
             track(InternalSuperwallEvent.IdentityAlias())
 
@@ -315,20 +308,37 @@ data class IdentityState(
             effect(ResolveSeed(id))
             effect(CheckWebEntitlements)
             sdkContext.reevaluateTestMode(id, alias)
-
-            // Fetch assignments — inline if restoring, fire-and-forget otherwise
-            if (restoreAssignments == true) {
-                immediate(FetchAssignments)
-            } else {
-                effect(FetchAssignments)
-            }
+            // With restorePaywallAssignments, Updates.Identify has added Pending.Assignments,
+            // so the identity is not ready until they are fetched.
+            effect(FetchAssignments)
         })
 
+        /**
+         * Waits for the config outside the actor, then hands it back to [ApplyConfigToSeed].
+         * Waiting inside an action would hold up every identity change queued after it
+         * until the config arrived.
+         */
         data class ResolveSeed(
             val userId: String,
         ) : Actions({
+            sideEffect {
+                val config =
+                    try {
+                        sdkContext.awaitConfig()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                effect(ApplyConfigToSeed(userId, config))
+            }
+        })
+
+        data class ApplyConfigToSeed(
+            val userId: String,
+            val config: Config?,
+        ) : Actions({
             try {
-                val config = sdkContext.awaitConfig()
                 if (config != null && config.featureFlags.enableUserIdSeed) {
                     userId.sha256MappedToRange()?.let { mapped ->
                         update(Updates.SeedResolved(mapped))
@@ -350,11 +360,14 @@ data class IdentityState(
             }
         })
 
+        /** Fetches assignments outside the actor, for the same reason as [ResolveSeed]. */
         object FetchAssignments : Actions({
-            try {
-                sdkContext.fetchAssignments()
-            } finally {
-                update(Updates.AssignmentsCompleted)
+            sideEffect {
+                try {
+                    sdkContext.fetchAssignments()
+                } finally {
+                    update(Updates.AssignmentsCompleted)
+                }
             }
         })
 
