@@ -5,7 +5,7 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 ## 2.11.1
 
 ## Fixes
-- Fixes a paywall assignment counting as confirmed before the server had it. When the confirmation request failed, for example offline, the user was never counted in the experiment on the server, and the request was never sent again. An assignment is now confirmed only once the request succeeds, and is sent again the next time the paywall is shown.
+- Fixes a paywall assignment counting as confirmed before the server had it. When the confirmation request failed, for example offline, the user was never counted in the experiment on the server, and the request was never sent again. An assignment is now confirmed only once the request succeeds, and is sent again the next time the paywall is shown. So `Superwall.getAssignments()` read straight after `confirmAllAssignments()` lists an assignment only once its confirmation has reached the server.
 - Fixes users being given a different variant of an experiment each time the config was fetched or the app restarted, until their assignment was confirmed. The variant a user is first given is now kept, and saved across launches, as on iOS.
 
 ## 2.11.0

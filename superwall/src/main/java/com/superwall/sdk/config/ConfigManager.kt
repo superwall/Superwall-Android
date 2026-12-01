@@ -111,8 +111,10 @@ open class ConfigManager(
 
     // Sync on caller for the mutation; preload follow-up goes through the actor.
     fun reset() {
-        val config = actor.state.value.getConfig() ?: return
+        // Before looking for a config: the previous user's unconfirmed assignments are saved, and
+        // without this the next config would keep them for the new user.
         assignments.reset()
+        val config = actor.state.value.getConfig() ?: return
         assignments.choosePaywallVariants(config.triggers)
         effect(ConfigState.Actions.PreloadIfEnabled)
     }

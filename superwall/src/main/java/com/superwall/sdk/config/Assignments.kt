@@ -21,14 +21,22 @@ class Assignments(
     private val ioScope: CoroutineScope,
     unconfirmedAssignments: Map<ExperimentID, Experiment.Variant> = emptyMap(),
 ) {
+    // Every read-modify-write of the assignments, and reset(), runs under this lock: confirmations
+    // answer on an IO coroutine while config fetches and resets update them on other threads.
+    private val lock = Any()
+
     // Assignments that are yet to be confirmed, saved so that the next launch keeps them.
-    private var _unconfirmedAssignments = (storage.getUnconfirmedAssignments() + unconfirmedAssignments).toMutableMap()
+    @Volatile
+    private var _unconfirmedAssignments: Map<ExperimentID, Experiment.Variant> =
+        storage.getUnconfirmedAssignments() + unconfirmedAssignments
     val unconfirmedAssignments: Map<ExperimentID, Experiment.Variant>
         get() = _unconfirmedAssignments
 
     // Bumped by reset(): a confirmation answering after it belongs to the previous user.
-    @Volatile
     private var userGeneration = 0
+
+    // Experiments whose confirmation is in flight: another presentation meanwhile doesn't post again.
+    private val postbacksInFlight = mutableSetOf<ExperimentID>()
 
     fun choosePaywallVariants(triggers: Set<Trigger>) {
         updateAssignments { confirmedAssignments ->
@@ -60,40 +68,61 @@ class Assignments(
      */
     fun confirmAssignment(assignment: ConfirmableAssignment) {
         withErrorTracking {
+            val user =
+                synchronized(lock) {
+                    if (!postbacksInFlight.add(assignment.experimentId)) return@withErrorTracking
+                    userGeneration
+                }
             val postback: AssignmentPostback = AssignmentPostback.create(assignment)
-            val user = userGeneration
             ioScope.launch {
-                network.confirmAssignments(postback).then {
-                    // An answer that comes after reset() concerns the previous user only.
-                    if (userGeneration != user) return@then
-                    updateAssignments { confirmedAssignments ->
-                        ConfigLogic.move(
-                            assignment,
-                            unconfirmedAssignments,
-                            confirmedAssignments,
-                        )
+                val result =
+                    try {
+                        network.confirmAssignments(postback)
+                    } finally {
+                        synchronized(lock) {
+                            if (userGeneration == user) postbacksInFlight.remove(assignment.experimentId)
+                        }
+                    }
+                result.then {
+                    updateAssignments(onlyFor = user) { confirmedAssignments ->
+                        val unconfirmed = unconfirmedAssignments[assignment.experimentId]
+                        // Only the variant the user still holds: a config fetch may have replaced it.
+                        if (unconfirmed?.id == assignment.variant.id) {
+                            ConfigLogic.move(assignment, unconfirmedAssignments, confirmedAssignments)
+                        } else {
+                            ConfigLogic.AssignmentOutcome(confirmedAssignments, unconfirmedAssignments)
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun updateAssignments(operation: (Map<ExperimentID, Experiment.Variant>) -> ConfigLogic.AssignmentOutcome) {
+    /** [onlyFor]: the user generation the update is for; it is dropped if a reset came since. */
+    private fun updateAssignments(
+        onlyFor: Int? = null,
+        operation: (Map<ExperimentID, Experiment.Variant>) -> ConfigLogic.AssignmentOutcome,
+    ) {
         withErrorTracking {
-            var confirmedAssignments = storage.getConfirmedAssignments()
+            synchronized(lock) {
+                // An answer that comes after reset() concerns the previous user only.
+                if (onlyFor != null && onlyFor != userGeneration) return@withErrorTracking
 
-            val updatedAssignments = operation(confirmedAssignments)
-            _unconfirmedAssignments = updatedAssignments.unconfirmed.toMutableMap()
-            confirmedAssignments = updatedAssignments.confirmed.toMutableMap()
+                val updatedAssignments = operation(storage.getConfirmedAssignments())
+                _unconfirmedAssignments = updatedAssignments.unconfirmed.toMap()
 
-            storage.saveConfirmedAssignments(confirmedAssignments)
-            storage.saveUnconfirmedAssignments(_unconfirmedAssignments)
+                storage.saveConfirmedAssignments(updatedAssignments.confirmed.toMap())
+                storage.saveUnconfirmedAssignments(_unconfirmedAssignments)
+            }
         }
     }
 
     fun reset() {
-        userGeneration++
-        _unconfirmedAssignments.clear()
-        storage.saveUnconfirmedAssignments(emptyMap())
+        synchronized(lock) {
+            userGeneration++
+            postbacksInFlight.clear()
+            _unconfirmedAssignments = emptyMap()
+            storage.saveUnconfirmedAssignments(emptyMap())
+        }
     }
 }

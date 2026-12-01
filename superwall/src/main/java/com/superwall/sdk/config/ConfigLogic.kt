@@ -137,8 +137,11 @@ object ConfigLogic {
                         confirmedAssignments.remove(rule.experiment.id)
                     }
                 } else {
+                    // As the config has it now, in case its paywall changed.
                     val kept =
-                        previouslyUnconfirmed[rule.experiment.id]?.takeIf { availableVariantIds.contains(it.id) }
+                        previouslyUnconfirmed[rule.experiment.id]?.let { previous ->
+                            rule.experiment.variants.firstOrNull { it.id == previous.id }?.toVariant()
+                        }
                     val variant =
                         kept ?: try {
                             chooseVariant(rule.experiment.variants)

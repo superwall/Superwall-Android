@@ -55,8 +55,15 @@ class AssignmentsTest {
             }
         }
 
+    /** One experiment with only variant B. */
+    private fun triggersWithout(variantId: String): Set<Trigger> = triggers("B", variantIds = listOf("A", "B") - variantId)
+
     /** One experiment whose weight is all on [variantId], so the roll is known. */
-    private fun triggers(variantId: String): Set<Trigger> =
+    private fun triggers(
+        variantId: String,
+        paywallOfA: String = "paywall-A",
+        variantIds: List<String> = listOf("A", "B"),
+    ): Set<Trigger> =
         setOf(
             Trigger(
                 "placement",
@@ -65,12 +72,12 @@ class AssignmentsTest {
                         experimentId = "exp",
                         experimentGroupId = "group",
                         variants =
-                            listOf("A", "B").map { id ->
+                            variantIds.map { id ->
                                 VariantOption(
                                     Experiment.Variant.VariantType.TREATMENT,
                                     id,
                                     if (id == variantId) 100 else 0,
-                                    "paywall-$id",
+                                    if (id == "A") paywallOfA else "paywall-$id",
                                 )
                             },
                         expressionCEL = null,
@@ -144,6 +151,66 @@ class AssignmentsTest {
                     Then("the new user's assignment stays theirs, unconfirmed") {
                         assertNull(confirmedOnDisk["exp"])
                         assertEquals("B", assignments.unconfirmedAssignments["exp"]?.id)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a presentation while a confirmation is in flight does not post again`() =
+        runTest {
+            Given("a postback in flight") {
+                val assignments = assignments()
+                assignments.choosePaywallVariants(triggers("A"))
+                assignments.present()
+                runCurrent()
+
+                When("the paywall is shown twice more") {
+                    assignments.present()
+                    assignments.present()
+                    runCurrent()
+
+                    Then("only one confirmation was sent") {
+                        coVerify(exactly = 1) { network.confirmAssignments(any()) }
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a confirmation for a variant the user no longer holds confirms nothing`() =
+        runTest {
+            Given("a postback for A in flight when a new config drops A") {
+                val assignments = assignments()
+                assignments.choosePaywallVariants(triggers("A"))
+                assignments.present()
+                runCurrent()
+                assignments.choosePaywallVariants(triggersWithout("A"))
+
+                When("the postback for A succeeds") {
+                    postbacks.removeAt(0).complete(Either.Success(Unit))
+                    runCurrent()
+
+                    Then("the user keeps B, unconfirmed") {
+                        assertNull(confirmedOnDisk["exp"])
+                        assertEquals("B", assignments.unconfirmedAssignments["exp"]?.id)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a kept variant takes its paywall from the current config`() =
+        runTest {
+            Given("a user given variant A") {
+                val assignments = assignments()
+                assignments.choosePaywallVariants(triggers("A"))
+
+                When("the config now points A at another paywall") {
+                    assignments.choosePaywallVariants(triggers("A", paywallOfA = "paywall-A2"))
+
+                    Then("the user keeps A, with the new paywall") {
+                        assertEquals("paywall-A2", assignments.unconfirmedAssignments["exp"]?.paywallId)
                     }
                 }
             }
