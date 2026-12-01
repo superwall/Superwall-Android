@@ -14,6 +14,7 @@ import com.superwall.sdk.store.StoreManager
 import com.superwall.sdk.store.testmode.TestMode
 import com.superwall.sdk.web.WebPaywallRedeemer
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 interface ConfigContext : BaseContext<ConfigState, ConfigContext> {
     val context: Context
@@ -34,6 +35,9 @@ interface ConfigContext : BaseContext<ConfigState, ConfigContext> {
 
     /** A config refresh is in flight: another would race it and could apply the older answer last. */
     val refreshInFlight: AtomicBoolean
+
+    /** A refresh asked for while one was in flight, run once it ends: null if none, else its `force`. */
+    val queuedRefresh: AtomicReference<Boolean?>
 
     fun setTriggers(triggers: Map<String, Trigger>)
 }

@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.take
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 open class ConfigManager(
     override val context: Context,
@@ -71,6 +72,8 @@ open class ConfigManager(
     override val scope: CoroutineScope get() = ioScope
 
     override val refreshInFlight = AtomicBoolean(false)
+
+    override val queuedRefresh = AtomicReference<Boolean?>(null)
 
     internal val configState: StateFlow<ConfigState> get() = actor.state
 

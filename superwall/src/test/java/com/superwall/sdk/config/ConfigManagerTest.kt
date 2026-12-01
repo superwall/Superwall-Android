@@ -1003,7 +1003,7 @@ class ConfigManagerTest {
         }
 
     @Test
-    fun `a refresh asked for while one is in flight does not start a second request`() =
+    fun `a refresh asked for while one is in flight runs after it, not alongside it`() =
         runTest(timeout = 30.seconds) {
             val calls = AtomicInteger(0)
             val answer = CompletableDeferred<Either<Config, NetworkError>>()
@@ -1023,10 +1023,8 @@ class ConfigManagerTest {
 
             answer.complete(Either.Success(config(buildId = "new", enableRefresh = true)))
             advanceUntilIdle()
+            assertEquals("Once the first is applied, the one asked for meanwhile runs", 2, calls.get())
             assertEquals("new", s.manager.config?.buildId)
-
-            s.manager.refreshConfiguration()
-            assertEquals("Once it answered, the next refresh fetches again", 2, calls.get())
         }
 
     @Test

@@ -260,9 +260,12 @@ sealed class ConfigState {
 
             scope.launch { deviceHelper.getEnrichment(0, 1.seconds) }
 
-            // One refresh at a time: it fetches the latest config, and a second one finishing
-            // first would have its newer config replaced by this one's.
-            if (!refreshInFlight.compareAndSet(false, true)) return@exec
+            // One refresh at a time: a second one finishing first would have its newer config
+            // replaced by this one's. One asked for meanwhile runs once this one ends.
+            if (!refreshInFlight.compareAndSet(false, true)) {
+                queuedRefresh.getAndUpdate { queued -> (queued ?: false) || force }
+                return@exec
+            }
 
             // The request runs outside the actor: with retries it can take minutes, and the
             // actions queued after it (test mode, assignments, preloads) must not wait for it.
@@ -299,7 +302,7 @@ sealed class ConfigState {
                             },
                         )
                 } finally {
-                    if (!handedOver) refreshInFlight.set(false)
+                    if (!handedOver) endRefresh()
                 }
             }
         })
@@ -348,7 +351,7 @@ sealed class ConfigState {
                         },
                     )
             } finally {
-                refreshInFlight.set(false)
+                endRefresh()
             }
         })
 
@@ -484,3 +487,9 @@ internal fun ConfigState.getConfig(): Config? =
         is ConfigState.Retrieved -> config
         else -> null
     }
+
+/** Ends the refresh in flight, and starts the one asked for meanwhile, if any. */
+private fun ConfigContext.endRefresh() {
+    refreshInFlight.set(false)
+    queuedRefresh.getAndSet(null)?.let { force -> effect(ConfigState.Actions.RefreshConfig(force = force)) }
+}
