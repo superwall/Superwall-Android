@@ -21,16 +21,21 @@ class Assignments(
     private val ioScope: CoroutineScope,
     unconfirmedAssignments: Map<ExperimentID, Experiment.Variant> = emptyMap(),
 ) {
-    // A memory store of assignments that are yet to be confirmed.
-    private var _unconfirmedAssignments = unconfirmedAssignments.toMutableMap()
+    // Assignments that are yet to be confirmed, saved so that the next launch keeps them.
+    private var _unconfirmedAssignments = (storage.getUnconfirmedAssignments() + unconfirmedAssignments).toMutableMap()
     val unconfirmedAssignments: Map<ExperimentID, Experiment.Variant>
         get() = _unconfirmedAssignments
+
+    // Bumped by reset(): a confirmation answering after it belongs to the previous user.
+    @Volatile
+    private var userGeneration = 0
 
     fun choosePaywallVariants(triggers: Set<Trigger>) {
         updateAssignments { confirmedAssignments ->
             ConfigLogic.chooseAssignments(
                 fromTriggers = triggers,
                 confirmedAssignments = confirmedAssignments,
+                unconfirmedAssignments = unconfirmedAssignments,
             )
         }
     }
@@ -49,17 +54,26 @@ class Assignments(
                 }
             }
 
+    /**
+     * Posts the assignment to the server, and counts it confirmed only once the server has it.
+     * Until then it stays unconfirmed, so the next presentation posts it again.
+     */
     fun confirmAssignment(assignment: ConfirmableAssignment) {
         withErrorTracking {
             val postback: AssignmentPostback = AssignmentPostback.create(assignment)
-            ioScope.launch { network.confirmAssignments(postback) }
-
-            updateAssignments { confirmedAssignments ->
-                ConfigLogic.move(
-                    assignment,
-                    unconfirmedAssignments,
-                    confirmedAssignments,
-                )
+            val user = userGeneration
+            ioScope.launch {
+                network.confirmAssignments(postback).then {
+                    // An answer that comes after reset() concerns the previous user only.
+                    if (userGeneration != user) return@then
+                    updateAssignments { confirmedAssignments ->
+                        ConfigLogic.move(
+                            assignment,
+                            unconfirmedAssignments,
+                            confirmedAssignments,
+                        )
+                    }
+                }
             }
         }
     }
@@ -73,10 +87,13 @@ class Assignments(
             confirmedAssignments = updatedAssignments.confirmed.toMutableMap()
 
             storage.saveConfirmedAssignments(confirmedAssignments)
+            storage.saveUnconfirmedAssignments(_unconfirmedAssignments)
         }
     }
 
     fun reset() {
+        userGeneration++
         _unconfirmedAssignments.clear()
+        storage.saveUnconfirmedAssignments(emptyMap())
     }
 }

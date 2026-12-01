@@ -107,7 +107,10 @@ object ConfigLogic {
     fun chooseAssignments(
         fromTriggers: Set<Trigger>,
         confirmedAssignments: Map<ExperimentID, Experiment.Variant>,
+        // Kept while their variant still exists: a user keeps the variant they were first given.
+        unconfirmedAssignments: Map<ExperimentID, Experiment.Variant> = emptyMap(),
     ): AssignmentOutcome {
+        val previouslyUnconfirmed = unconfirmedAssignments
         var confirmedAssignments = confirmedAssignments.toMutableMap()
         var unconfirmedAssignments: MutableMap<ExperimentID, Experiment.Variant> = mutableMapOf()
 
@@ -134,8 +137,10 @@ object ConfigLogic {
                         confirmedAssignments.remove(rule.experiment.id)
                     }
                 } else {
+                    val kept =
+                        previouslyUnconfirmed[rule.experiment.id]?.takeIf { availableVariantIds.contains(it.id) }
                     val variant =
-                        try {
+                        kept ?: try {
                             chooseVariant(rule.experiment.variants)
                         } catch (e: TriggerRuleError) {
                             continue

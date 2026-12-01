@@ -308,6 +308,18 @@ object TotalPaywallViews : Storable<Int> {
         get() = Int.serializer()
 }
 
+/** Variants the user was given whose confirmation hasn't reached the server yet. */
+object UnconfirmedAssignments : Storable<Map<ExperimentID, Experiment.Variant>> {
+    override val key: String
+        get() = "store.unconfirmedAssignments"
+
+    override val directory: SearchPathDirectory
+        get() = SearchPathDirectory.USER_SPECIFIC_DOCUMENTS
+
+    override val serializer: KSerializer<Map<ExperimentID, Experiment.Variant>>
+        get() = MapSerializer(ExperimentID.serializer(), Experiment.Variant.serializer())
+}
+
 object ConfirmedAssignments : Storable<Map<ExperimentID, Experiment.Variant>> {
     override val key: String
         get() = "store.confirmedAssignments"

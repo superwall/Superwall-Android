@@ -1,0 +1,181 @@
+package com.superwall.sdk.config
+
+import com.superwall.sdk.And
+import com.superwall.sdk.Given
+import com.superwall.sdk.Then
+import com.superwall.sdk.When
+import com.superwall.sdk.misc.Either
+import com.superwall.sdk.models.assignment.AssignmentPostback
+import com.superwall.sdk.models.assignment.ConfirmableAssignment
+import com.superwall.sdk.models.triggers.Experiment
+import com.superwall.sdk.models.triggers.ExperimentID
+import com.superwall.sdk.models.triggers.Trigger
+import com.superwall.sdk.models.triggers.TriggerPreloadBehavior
+import com.superwall.sdk.models.triggers.TriggerRule
+import com.superwall.sdk.models.triggers.VariantOption
+import com.superwall.sdk.network.NetworkError
+import com.superwall.sdk.network.SuperwallAPI
+import com.superwall.sdk.storage.LocalStorage
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class AssignmentsTest {
+    // What LocalStorage keeps on disk, surviving a new Assignments (a restart).
+    private val confirmedOnDisk = mutableMapOf<ExperimentID, Experiment.Variant>()
+    private val unconfirmedOnDisk = mutableMapOf<ExperimentID, Experiment.Variant>()
+
+    private val storage =
+        mockk<LocalStorage>(relaxed = true) {
+            every { getConfirmedAssignments() } answers { confirmedOnDisk.toMap() }
+            every { saveConfirmedAssignments(any()) } answers {
+                confirmedOnDisk.clear()
+                confirmedOnDisk.putAll(firstArg())
+            }
+            every { getUnconfirmedAssignments() } answers { unconfirmedOnDisk.toMap() }
+            every { saveUnconfirmedAssignments(any()) } answers {
+                unconfirmedOnDisk.clear()
+                unconfirmedOnDisk.putAll(firstArg())
+            }
+        }
+
+    private val postbacks = mutableListOf<CompletableDeferred<Either<Unit, NetworkError>>>()
+    private val network =
+        mockk<SuperwallAPI> {
+            coEvery { confirmAssignments(any<AssignmentPostback>()) } coAnswers {
+                CompletableDeferred<Either<Unit, NetworkError>>().also { postbacks += it }.await()
+            }
+        }
+
+    /** One experiment whose weight is all on [variantId], so the roll is known. */
+    private fun triggers(variantId: String): Set<Trigger> =
+        setOf(
+            Trigger(
+                "placement",
+                listOf(
+                    TriggerRule(
+                        experimentId = "exp",
+                        experimentGroupId = "group",
+                        variants =
+                            listOf("A", "B").map { id ->
+                                VariantOption(
+                                    Experiment.Variant.VariantType.TREATMENT,
+                                    id,
+                                    if (id == variantId) 100 else 0,
+                                    "paywall-$id",
+                                )
+                            },
+                        expressionCEL = null,
+                        preload = TriggerRule.TriggerPreload(TriggerPreloadBehavior.ALWAYS),
+                    ),
+                ),
+            ),
+        )
+
+    private fun TestScope.assignments() = Assignments(storage, network, backgroundScope)
+
+    private fun Assignments.present() {
+        val variant = confirmedOnDisk["exp"] ?: unconfirmedAssignments.getValue("exp")
+        if (variant !in confirmedOnDisk.values) confirmAssignment(ConfirmableAssignment("exp", variant))
+    }
+
+    @Test
+    fun `an assignment is confirmed only once its postback succeeds, and a failed one is posted again`() =
+        runTest {
+            Given("an assignment the user is shown while the server can't be reached") {
+                val assignments = assignments()
+                assignments.choosePaywallVariants(triggers("A"))
+                assignments.present()
+                runCurrent()
+
+                Then("it is not confirmed while the postback waits") {
+                    assertNull(confirmedOnDisk["exp"])
+                }
+
+                When("the postback fails") {
+                    postbacks.removeAt(0).complete(Either.Failure(NetworkError.Unknown()))
+                    runCurrent()
+
+                    Then("the assignment is still unconfirmed") {
+                        assertNull(confirmedOnDisk["exp"])
+                        assertEquals("A", assignments.unconfirmedAssignments["exp"]?.id)
+                    }
+                }
+
+                When("the user is shown it again and the postback succeeds") {
+                    assignments.present()
+                    runCurrent()
+                    postbacks.removeAt(0).complete(Either.Success(Unit))
+                    runCurrent()
+
+                    Then("it was posted again, and is now confirmed") {
+                        coVerify(exactly = 2) { network.confirmAssignments(any()) }
+                        assertEquals("A", confirmedOnDisk["exp"]?.id)
+                        assertNull(assignments.unconfirmedAssignments["exp"])
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a confirmation that answers after reset is not given to the new user`() =
+        runTest {
+            Given("a postback in flight when the user is reset") {
+                val assignments = assignments()
+                assignments.choosePaywallVariants(triggers("A"))
+                assignments.present()
+                runCurrent()
+                confirmedOnDisk.clear() // LocalStorage.reset
+                assignments.reset()
+                assignments.choosePaywallVariants(triggers("B"))
+
+                When("the previous user's postback succeeds") {
+                    postbacks.removeAt(0).complete(Either.Success(Unit))
+                    runCurrent()
+
+                    Then("the new user's assignment stays theirs, unconfirmed") {
+                        assertNull(confirmedOnDisk["exp"])
+                        assertEquals("B", assignments.unconfirmedAssignments["exp"]?.id)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `an unconfirmed variant is kept across config fetches and restarts`() =
+        runTest {
+            Given("a user given variant A, not confirmed yet") {
+                assignments().choosePaywallVariants(triggers("A"))
+
+                When("the config is fetched again, with all the weight now on B") {
+                    val sameLaunch = assignments()
+                    sameLaunch.choosePaywallVariants(triggers("A"))
+                    sameLaunch.choosePaywallVariants(triggers("B"))
+
+                    Then("the user keeps A") {
+                        assertEquals("A", sameLaunch.unconfirmedAssignments["exp"]?.id)
+                    }
+                }
+
+                When("the app launches again") {
+                    val nextLaunch = assignments()
+
+                    Then("the user still has A before the config arrives") {
+                        assertEquals("A", nextLaunch.unconfirmedAssignments["exp"]?.id)
+                    }
+                    And("after it arrives") {
+                        nextLaunch.choosePaywallVariants(triggers("B"))
+                        assertEquals("A", nextLaunch.unconfirmedAssignments["exp"]?.id)
+                    }
+                }
+            }
+        }
+}
