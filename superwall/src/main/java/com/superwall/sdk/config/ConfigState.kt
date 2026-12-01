@@ -302,10 +302,14 @@ sealed class ConfigState {
                             },
                         )
                 } finally {
-                    if (!handedOver) endRefresh()
+                    // On the actor, like the success path: that keeps ending a refresh in order
+                    // with a refresh asked for meanwhile, which queues itself there.
+                    if (!handedOver) effect(EndRefresh)
                 }
             }
         })
+
+        object EndRefresh : Actions({ endRefresh() })
 
         data class ApplyRefreshedConfig(
             val newConfig: Config,

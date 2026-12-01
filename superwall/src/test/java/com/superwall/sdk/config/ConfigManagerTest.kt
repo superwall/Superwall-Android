@@ -1028,6 +1028,29 @@ class ConfigManagerTest {
         }
 
     @Test
+    fun `a refresh asked for while one is in flight still runs when that one fails`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val first = CompletableDeferred<Either<Config, NetworkError>>()
+            val s =
+                setup(
+                    backgroundScope,
+                    networkConfigAnswer = {
+                        if (calls.incrementAndGet() == 1) first.await() else Either.Success(config(buildId = "new"))
+                    },
+                )
+            s.manager.applyRetrievedConfigForTesting(config(buildId = "old", enableRefresh = true))
+
+            s.manager.refreshConfiguration()
+            s.manager.refreshConfiguration()
+            first.complete(Either.Failure(NetworkError.Unknown()))
+            advanceUntilIdle()
+
+            assertEquals(2, calls.get())
+            assertEquals("new", s.manager.config?.buildId)
+        }
+
+    @Test
     fun `refreshConfiguration with unchanged paywalls leaves request cache untouched`() =
         runTest(timeout = 30.seconds) {
             val paywalls = listOf(
