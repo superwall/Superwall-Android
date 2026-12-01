@@ -301,11 +301,25 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Assignments)
 
             val result = When("AssignmentsCompleted is applied") {
-                Updates.AssignmentsCompleted.reduce(state)
+                Updates.AssignmentsCompleted(userId = null).reduce(state)
             }
 
             Then("state is Ready") {
                 assertTrue(result.isReady)
+            }
+        }
+
+    @Test
+    fun `AssignmentsCompleted for a replaced user leaves the logged-in user's wait`() =
+        Given("user-2 logged in, waiting for their assignments") {
+            val state = pendingState(Pending.Assignments, appUserId = "user-2")
+
+            val result = When("user-1's assignments come in") {
+                Updates.AssignmentsCompleted(userId = "user-1").reduce(state)
+            }
+
+            Then("user-2 still waits for theirs") {
+                assertEquals(Phase.Pending(setOf(Pending.Assignments)), result.phase)
             }
         }
 
@@ -315,7 +329,7 @@ class IdentityStateReducerTest {
             val state = readyState()
 
             val result = When("AssignmentsCompleted is applied") {
-                Updates.AssignmentsCompleted.reduce(state)
+                Updates.AssignmentsCompleted(userId = null).reduce(state)
             }
 
             Then("state is unchanged") {
@@ -329,7 +343,7 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Seed, Pending.Assignments)
 
             val result = When("AssignmentsCompleted is applied") {
-                Updates.AssignmentsCompleted.reduce(state)
+                Updates.AssignmentsCompleted(userId = null).reduce(state)
             }
 
             Then("only Seed remains pending") {
@@ -653,7 +667,7 @@ class IdentityStateReducerTest {
             }
 
             val afterAssignments = When("AssignmentsCompleted is applied") {
-                Updates.AssignmentsCompleted.reduce(afterSeed)
+                Updates.AssignmentsCompleted(userId = "user-1").reduce(afterSeed)
             }
 
             Then("now Ready") {

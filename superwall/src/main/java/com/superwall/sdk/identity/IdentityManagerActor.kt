@@ -205,8 +205,18 @@ data class IdentityState(
             state.copy(userAttributes = merged)
         })
 
-        object AssignmentsCompleted : Updates({ state ->
-            state.resolve(Pending.Assignments)
+        /**
+         * The assignments fetched for [userId] (null: anonymous) are in. A fetch for a user since
+         * replaced by another logged-in user doesn't end that user's wait: their own fetch does.
+         */
+        data class AssignmentsCompleted(
+            val userId: String?,
+        ) : Updates({ state ->
+            if (state.appUserId == userId || state.appUserId == null) {
+                state.resolve(Pending.Assignments)
+            } else {
+                state
+            }
         })
 
         data class BeginIdentify(val id: String) : Updates({ state ->
@@ -353,11 +363,12 @@ data class IdentityState(
 
         /** Fetches assignments outside the actor, for the same reason as [ResolveSeed]. */
         object FetchAssignments : Actions({
+            val userId = state.value.appUserId
             sideEffect {
                 try {
                     sdkContext.fetchAssignments()
                 } finally {
-                    update(Updates.AssignmentsCompleted)
+                    update(Updates.AssignmentsCompleted(userId))
                 }
             }
         })
