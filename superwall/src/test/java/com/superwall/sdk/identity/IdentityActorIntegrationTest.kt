@@ -8,20 +8,24 @@ import com.superwall.sdk.SdkContext
 import com.superwall.sdk.analytics.internal.trackable.TrackableSuperwallEvent
 import com.superwall.sdk.config.options.SuperwallOptions
 import com.superwall.sdk.misc.IOScope
+import com.superwall.sdk.misc.sha256MappedToRange
 import com.superwall.sdk.misc.primitives.SequentialActor
 import com.superwall.sdk.misc.primitives.StateActor
 import com.superwall.sdk.models.config.Config
+import com.superwall.sdk.models.config.RawFeatureFlag
 import com.superwall.sdk.network.device.DeviceHelper
 import com.superwall.sdk.storage.AliasId
 import com.superwall.sdk.storage.AppUserId
 import com.superwall.sdk.storage.DidTrackFirstSeen
 import com.superwall.sdk.storage.Seed
+import com.superwall.sdk.storage.SeedAwaitsConfig
 import com.superwall.sdk.storage.Storage
 import com.superwall.sdk.storage.UserAttributes
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -685,6 +689,91 @@ class IdentityActorIntegrationTest {
 
                 And("the reset has taken effect") {
                     assertNull(manager.appUserId)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a seed derived for a user who was reset before the config arrived is not given to the new anonymous user`() = runTest {
+        Given("a configured manager whose config arrives later, with user id seeds on") {
+            val config = CompletableDeferred<Config?>()
+            coEvery { sdkContext.awaitConfig() } coAnswers { config.await() }
+
+            val manager = createSequentialManager(scope = backgroundScope)
+            every { storage.read(DidTrackFirstSeen) } returns true
+            manager.configure(neverCalledStaticConfig = false)
+            runCurrent()
+
+            When("the app identifies, resets, and then the config arrives") {
+                manager.identify("user-1")
+                runCurrent()
+                manager.reset()
+                runCurrent()
+                val anonymousSeed = manager.seed
+                trackedEvents.clear()
+                config.complete(
+                    Config.stub().copy(rawFeatureFlags = listOf(RawFeatureFlag("enable_userid_seed", true))),
+                )
+                runCurrent()
+
+                Then("the anonymous user keeps their own seed") {
+                    assertEquals(anonymousSeed, manager.seed)
+                    assertEquals(anonymousSeed, manager.userAttributes[Keys.SEED])
+                }
+                And("no appUserId attribute is written or tracked for them") {
+                    assertFalse(manager.userAttributes.containsKey(Keys.APP_USER_ID))
+                    assertTrue(trackedEvents.isEmpty())
+                }
+                And("the identity is ready") {
+                    assertTrue(manager.actor.state.value.isReady)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a seed left waiting by a failed config is derived on the next launch`() = runTest {
+        Given("a user identified in a launch whose config failed, with user id seeds on") {
+            coEvery { sdkContext.awaitConfig() } returns null
+            val firstLaunch = createSequentialManager(scope = backgroundScope)
+            every { storage.read(DidTrackFirstSeen) } returns true
+            firstLaunch.configure(neverCalledStaticConfig = false)
+            firstLaunch.identify("user-1")
+            runCurrent()
+            assertTrue("first launch ready once the config failed", firstLaunch.actor.state.value.isReady)
+            verify { storage.write(SeedAwaitsConfig, true) }
+            verify(exactly = 0) { storage.write(SeedAwaitsConfig, false) }
+
+            When("the app launches again and this time the config arrives") {
+                val config = CompletableDeferred<Config?>()
+                coEvery { sdkContext.awaitConfig() } coAnswers { config.await() }
+                every { storage.read(SeedAwaitsConfig) } returns true
+                val nextLaunch =
+                    createSequentialManager(
+                        scope = backgroundScope,
+                        existingAppUserId = "user-1",
+                        existingAliasId = firstLaunch.aliasId,
+                        existingSeed = firstLaunch.seed,
+                    )
+                nextLaunch.configure(neverCalledStaticConfig = false)
+                runCurrent()
+
+                Then("the identity waits for the config") {
+                    assertFalse(nextLaunch.actor.state.value.isReady)
+                }
+
+                config.complete(
+                    Config.stub().copy(rawFeatureFlags = listOf(RawFeatureFlag("enable_userid_seed", true))),
+                )
+                runCurrent()
+
+                And("the seed is derived from the user id") {
+                    assertEquals("user-1".sha256MappedToRange(), nextLaunch.seed)
+                    assertTrue(nextLaunch.actor.state.value.isReady)
+                }
+                And("nothing waits for a config any more") {
+                    verify { storage.write(SeedAwaitsConfig, false) }
                 }
             }
         }

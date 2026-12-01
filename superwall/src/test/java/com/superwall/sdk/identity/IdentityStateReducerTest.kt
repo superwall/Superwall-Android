@@ -161,7 +161,7 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Seed, appUserId = "user-1", seed = 42)
 
             val result = When("SeedResolved is applied") {
-                Updates.SeedResolved(seed = 77).reduce(state)
+                Updates.SeedResolved(userId = "user-1", seed = 77).reduce(state)
             }
 
             Then("seed is updated") {
@@ -181,7 +181,7 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Seed, Pending.Assignments, appUserId = "user-1")
 
             val result = When("SeedResolved is applied") {
-                Updates.SeedResolved(seed = 55).reduce(state)
+                Updates.SeedResolved(userId = "user-1", seed = 55).reduce(state)
             }
 
             Then("Seed is resolved but Assignments remains") {
@@ -602,7 +602,7 @@ class IdentityStateReducerTest {
             }
 
             val afterSeed = When("SeedResolved is applied") {
-                Updates.SeedResolved(seed = 77).reduce(afterIdentify)
+                Updates.SeedResolved(userId = "user-1", seed = 77).reduce(afterIdentify)
             }
 
             Then("state is Ready") {
@@ -630,7 +630,7 @@ class IdentityStateReducerTest {
             }
 
             val afterSeed = When("SeedResolved is applied") {
-                Updates.SeedResolved(seed = 50).reduce(afterIdentify)
+                Updates.SeedResolved(userId = "user-1", seed = 50).reduce(afterIdentify)
             }
 
             Then("still not ready — Assignments pending") {
