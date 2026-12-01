@@ -288,6 +288,23 @@ class InternalSuperwallEventTest {
             }
         }
 
+    @Test
+    fun deepLink_keepsAWholeNumberThatIsTooLongAsAString() {
+        val event =
+            InternalSuperwallEvent.DeepLink(
+                url =
+                    "myapp://h/p?max=9223372036854775807&over=9223372036854775808" +
+                        "&id=12345678901234567890&neg=-99999999999999999999&dec=12345678901234567890.5",
+            )
+        val params = event.audienceFilterParams
+
+        assertEquals(Long.MAX_VALUE, params["max"])
+        assertEquals("9223372036854775808", params["over"])
+        assertEquals("12345678901234567890", params["id"])
+        assertEquals("-99999999999999999999", params["neg"])
+        assertEquals(12345678901234567890.5, params["dec"])
+    }
+
     /** Foundation encodes brackets outside the host, and a non-ASCII letter makes it encode `%` too. */
     @Test
     fun deepLink_encodesEachPartLikeFoundation() =

@@ -140,14 +140,15 @@ internal class DeepLinkUrl private constructor(
         /**
          * Types a query value the same way on iOS and Android: `true`/`false` in any case, then
          * a whole number, then a plain decimal number (no hex, `inf`, `NaN` or `1f`), else the string.
+         * A whole number with too many digits for a `Long`, such as a long id, stays a string: as a
+         * `Double` it would lose digits.
          */
         fun typedQueryValue(value: String): Any {
             if (value.equals("true", ignoreCase = true)) return true
             if (value.equals("false", ignoreCase = true)) return false
             if (integer.matches(value)) {
-                value.toLongOrNull()?.let { long ->
-                    return if (long in Int.MIN_VALUE..Int.MAX_VALUE) long.toInt() else long
-                }
+                val long = value.toLongOrNull() ?: return value
+                return if (long in Int.MIN_VALUE..Int.MAX_VALUE) long.toInt() else long
             }
             if (decimal.matches(value)) {
                 value.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { return it }
