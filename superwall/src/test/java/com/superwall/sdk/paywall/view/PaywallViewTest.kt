@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.timeout
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -851,6 +852,19 @@ class PaywallViewTest {
                 Dispatchers.resetMain()
             }
         }
+
+    @Test
+    fun destroyed_tellsThePageThePaywallClosed() {
+        Given("a paywall on screen") {
+            When("it is torn down after a dismissal") {
+                runBlocking { paywallView.destroyed(forceCleanup = true) }
+
+                Then("the page is told paywall_close, as it is told paywall_open") {
+                    verify(timeout = 5_000) { messageHandler.handle(PaywallMessage.PaywallClose) }
+                }
+            }
+        }
+    }
 
     private fun makePaywallView(
         cache: com.superwall.sdk.paywall.manager.PaywallViewCache?,

@@ -163,7 +163,13 @@ class PaywallMessageHandler(
     private fun sendLifecycleWhenReady(pending: PendingLifecycle) {
         synchronized(lifecycleLock) {
             if (messageHandler?.state?.paywall?.paywalljsVersion == null) {
-                queue.offer(pending)
+                if (pending.message is PaywallMessage.PaywallClose) {
+                    // The page isn't ready, so it was never told the paywall is open:
+                    // take back an open still waiting for it, and tell it nothing.
+                    queue.removeAll { it.message is PaywallMessage.PaywallOpen }
+                } else {
+                    queue.offer(pending)
+                }
                 return
             }
         }
@@ -191,19 +197,25 @@ class PaywallMessageHandler(
             inFlightTemplateSends.toList().forEach { it.cancel() }
             inFlightTemplateSends.clear()
             queue.clear()
-            val state = messageHandler?.state
             messageHandler?.updateState(PaywallViewState.Updates.SetPaywallJsVersion(null))
-            if (state?.isPresented == true && !state.closedForBackground) {
-                val lastOpen = state.lastOpen
-                queue.offer(
-                    PendingLifecycle(PaywallMessage.PaywallOpen) {
-                        val current = messageHandler?.state
-                        current?.isPresented == true &&
-                            !current.closedForBackground &&
-                            current.lastOpen === lastOpen
-                    },
-                )
-            }
+            queueOpenIfPresentedLocked()
+        }
+    }
+
+    // Caller holds lifecycleLock. Queues paywall_open for the next ready page while
+    // the presentation is up, to be sent only if that presentation still is.
+    private fun queueOpenIfPresentedLocked() {
+        val state = messageHandler?.state
+        if (state?.isPresented == true && !state.closedForBackground) {
+            val lastOpen = state.lastOpen
+            queue.offer(
+                PendingLifecycle(PaywallMessage.PaywallOpen) {
+                    val current = messageHandler?.state
+                    current?.isPresented == true &&
+                        !current.closedForBackground &&
+                        current.lastOpen === lastOpen
+                },
+            )
         }
     }
 
@@ -261,6 +273,10 @@ class PaywallMessageHandler(
                     messageHandler?.updateState(
                         PaywallViewState.Updates.SetPaywallJsVersion(message.paywallJsVersion),
                     )
+                    // A page that reloaded itself pings again: tell it the paywall is open.
+                    if (queue.none { it.message is PaywallMessage.PaywallOpen }) {
+                        queueOpenIfPresentedLocked()
+                    }
                     launchTemplateSendLocked {
                         didLoadWebView(paywall, loadedAt)
                     }
