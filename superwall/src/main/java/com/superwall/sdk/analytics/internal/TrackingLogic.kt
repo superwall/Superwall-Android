@@ -179,7 +179,8 @@ sealed class TrackingLogic {
 
         /**
          * JSON has no NaN or infinity, so a non-finite number would make the whole
-         * `/events` batch fail to encode. Drops them, in nested maps and lists too.
+         * `/events` batch fail to encode. A nested map loses the key. A nested list gets a
+         * null in the number's place, so the values after it keep their positions.
          */
         private fun withoutNonFiniteNumbers(value: Any): Any? =
             when (value) {
@@ -194,7 +195,7 @@ sealed class TrackingLogic {
                                 withoutNonFiniteNumbers(nested)?.let { key to it }
                             }
                         }.toMap()
-                is List<*> -> value.mapNotNull { nested -> nested?.let { withoutNonFiniteNumbers(it) } }
+                is List<*> -> value.map { nested -> nested?.let { withoutNonFiniteNumbers(it) } }
                 else -> value
             }
 
