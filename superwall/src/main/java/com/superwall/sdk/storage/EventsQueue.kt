@@ -46,8 +46,9 @@ class EventsQueue(
 
     init {
         mainScope.launch {
-            setupTimer()
+            // Before setupTimer, which collects the timer for as long as the queue lives.
             addObserver()
+            setupTimer()
         }
     }
 

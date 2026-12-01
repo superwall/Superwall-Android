@@ -2,6 +2,12 @@
 
 The changelog for `Superwall`. Also see the [releases](https://github.com/superwall/Superwall-Android/releases) on GitHub.
 
+## 2.11.1
+
+## Fixes
+- Fixes events being lost when the app went to the background. The SDK sent its queued events only every 20 seconds or after a purchase, so events tracked shortly before the app was closed, `app_close` among them, could be lost when the process was frozen or killed. The queue is now sent when the app leaves the foreground, as on iOS. The screen-off trigger the queue was meant to have also never registered; it now does.
+- Fixes a whole batch of up to 50 events being lost when one of them had a `NaN` or infinite number among its parameters, for example from a deep link like `myapp://open?x=NaN`. JSON can't hold such a number, so the batch couldn't be encoded and was dropped without a log. The number is now removed from the event's parameters, and if an event still can't be encoded, only that event is left out.
+
 ## 2.11.0
 
 ## Enhancements
