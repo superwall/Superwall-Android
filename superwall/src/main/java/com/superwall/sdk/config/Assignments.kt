@@ -48,11 +48,13 @@ class Assignments(
         }
     }
 
-    suspend fun getAssignments(triggers: Set<Trigger>): Either<List<Assignment>, NetworkError> =
-        network
+    suspend fun getAssignments(triggers: Set<Trigger>): Either<List<Assignment>, NetworkError> {
+        val user = synchronized(lock) { userGeneration }
+        return network
             .getAssignments()
             .then {
-                updateAssignments { confirmedAssignments ->
+                // The server's assignments for a user reset since are not the current user's.
+                updateAssignments(onlyFor = user) { confirmedAssignments ->
                     ConfigLogic.transferAssignmentsFromServerToDisk(
                         assignments = it,
                         triggers = triggers,
@@ -61,6 +63,7 @@ class Assignments(
                     )
                 }
             }
+    }
 
     /**
      * Posts the assignment to the server, and counts it confirmed only once the server has it.

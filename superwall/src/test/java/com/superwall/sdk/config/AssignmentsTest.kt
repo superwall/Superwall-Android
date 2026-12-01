@@ -5,6 +5,7 @@ import com.superwall.sdk.Given
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
 import com.superwall.sdk.misc.Either
+import com.superwall.sdk.models.assignment.Assignment
 import com.superwall.sdk.models.assignment.AssignmentPostback
 import com.superwall.sdk.models.assignment.ConfirmableAssignment
 import com.superwall.sdk.models.triggers.Experiment
@@ -21,6 +22,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -211,6 +213,31 @@ class AssignmentsTest {
 
                     Then("the user keeps A, with the new paywall") {
                         assertEquals("paywall-A2", assignments.unconfirmedAssignments["exp"]?.paywallId)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `assignments the server returns after a reset are not saved for the new user`() =
+        runTest {
+            Given("an assignments request in flight when the user is reset") {
+                val reply = CompletableDeferred<Either<List<Assignment>, NetworkError>>()
+                coEvery { network.getAssignments() } coAnswers { reply.await() }
+                val assignments = assignments()
+                assignments.choosePaywallVariants(triggers("B"))
+                val request = backgroundScope.async { assignments.getAssignments(triggers("B")) }
+                runCurrent()
+                assignments.reset()
+                assignments.choosePaywallVariants(triggers("B"))
+
+                When("the previous user's assignments come back") {
+                    reply.complete(Either.Success(listOf(Assignment("exp", "A"))))
+                    request.await()
+
+                    Then("the new user keeps their own variant, unconfirmed") {
+                        assertNull(confirmedOnDisk["exp"])
+                        assertEquals("B", assignments.unconfirmedAssignments["exp"]?.id)
                     }
                 }
             }
