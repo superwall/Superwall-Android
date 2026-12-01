@@ -573,6 +573,34 @@ class PaywallMessageOrderingTest {
         }
 
     @Test
+    fun aPageThatPingsBeforeTheOpenIsSentIsToldOnce() =
+        runTest {
+            Given("a paywall marked presented whose open has not been sent yet") {
+                val delegate =
+                    RecordingDelegate(
+                        PaywallViewState(
+                            paywall = Paywall.stub().copy(paywalljsVersion = null),
+                            locale = "en-US",
+                            isPresented = true,
+                        ),
+                    )
+                val handler = createHandler()
+                handler.messageHandler = delegate
+
+                When("the page pings first and the open follows") {
+                    handler.handle(PaywallMessage.OnReady(paywallJsVersion = PAYWALL_JS_VERSION))
+                    advanceUntilIdle()
+                    handler.handle(PaywallMessage.PaywallOpen)
+                    advanceUntilIdle()
+
+                    Then("the page is told paywall_open once") {
+                        assertEquals(1, delegate.evaluations.count { it.contains(PAYWALL_OPEN) })
+                    }
+                }
+            }
+        }
+
+    @Test
     fun aPaywallOpenedAndClosedBeforeThePageIsReadyTellsItNothing() =
         runTest {
             Given("a page that is still loading") {

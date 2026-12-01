@@ -120,6 +120,10 @@ class PaywallMessageHandler(
     private val inFlightTemplateSends = mutableSetOf<Job>()
     private val queue: Queue<PendingLifecycle> = ConcurrentLinkedQueue()
 
+    // Whether the paywall was last opened and not closed since (guarded by lifecycleLock):
+    // a page that pings meanwhile, e.g. after reloading itself, is told it is open.
+    private var isPaywallOpen = false
+
     private fun launchTemplateSend(block: suspend () -> Unit) {
         synchronized(lifecycleLock) {
             launchTemplateSendLocked(block)
@@ -274,7 +278,7 @@ class PaywallMessageHandler(
                         PaywallViewState.Updates.SetPaywallJsVersion(message.paywallJsVersion),
                     )
                     // A page that reloaded itself pings again: tell it the paywall is open.
-                    if (queue.none { it.message is PaywallMessage.PaywallOpen }) {
+                    if (isPaywallOpen && queue.none { it.message is PaywallMessage.PaywallOpen }) {
                         queueOpenIfPresentedLocked()
                     }
                     launchTemplateSendLocked {
@@ -321,7 +325,10 @@ class PaywallMessageHandler(
 
             is PaywallMessage.PaywallOpen,
             is PaywallMessage.PaywallClose,
-            -> sendLifecycleWhenReady(PendingLifecycle(message))
+            -> {
+                synchronized(lifecycleLock) { isPaywallOpen = message is PaywallMessage.PaywallOpen }
+                sendLifecycleWhenReady(PendingLifecycle(message))
+            }
 
             is PaywallMessage.BackButtonPressed ->
                 ioScope.launch {
