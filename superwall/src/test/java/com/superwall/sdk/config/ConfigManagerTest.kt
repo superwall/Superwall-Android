@@ -286,15 +286,16 @@ class ConfigManagerTest {
                     backgroundScope,
                     cachedConfig = config(buildId = "cached", enableRefresh = true),
                     cachedEnrichment = Enrichment.stub(),
-                    // A blocking request can't be cancelled: it ignores the deadline.
-                    networkConfigAnswer = {
-                        withContext(NonCancellable) { delay(60_000) }
+                    // A blocking request can't be cancelled: it ignores the deadline, then retries.
+                    networkConfigAnswer = { retry ->
+                        withContext(NonCancellable) { delay(2_000) }
+                        retry()
                         Either.Failure(NetworkError.Unknown())
                     },
                 )
 
             backgroundScope.launch { s.manager.fetchConfiguration() }
-            // The manager runs on real time here: the 1 s deadline, against a 60 s server.
+            // The manager runs on real time here: the 1 s deadline, against a 2 s server.
             val retrieved =
                 withContext(Dispatchers.Default) {
                     withTimeoutOrNull(5.seconds) {
@@ -303,6 +304,10 @@ class ConfigManagerTest {
                 }
 
             assertEquals("cached", retrieved?.config?.buildId)
+
+            // The abandoned request answers late and retries: the saved config stays in use.
+            withContext(Dispatchers.Default) { delay(1_500) }
+            assertEquals("cached", (s.manager.configState.value as? ConfigState.Retrieved)?.config?.buildId)
         }
 
     @Test
@@ -1363,6 +1368,21 @@ class ConfigManagerTest {
         }
 
     @Test
+    fun `a config the SDK fails to apply is not saved for the next launch`() =
+        runTest(timeout = 30.seconds) {
+            val assignments =
+                mockk<Assignments>(relaxed = true) {
+                    every { choosePaywallVariants(any()) } throws IllegalStateException("bad triggers")
+                }
+            val s = setup(backgroundScope, networkConfig = Either.Success(Config.stub()), assignments = assignments)
+
+            s.manager.fetchConfiguration()
+            advanceUntilIdle()
+
+            verify(exactly = 0) { s.storage.write(LatestConfig, any()) }
+        }
+
+    @Test
     fun `applyConfig with null testMode loads purchased products`() =
         runTest(timeout = 30.seconds) {
             val storeManager = mockk<StoreManager>(relaxed = true) {
@@ -1582,21 +1602,26 @@ class ConfigManagerTest {
         }
 
     @Test
-    fun `config getter on Failed returns null and dispatches a refetch`() =
+    fun `config getter on Failed returns null and fetches nothing, a presentation fetches again`() =
         runTest(timeout = 30.seconds) {
             val calls = AtomicInteger(0)
             val s = setup(
                 backgroundScope,
                 networkConfigAnswer = {
-                    val n = calls.incrementAndGet()
-                    if (n == 1) Either.Failure(NetworkError.Unknown())
-                    else Either.Success(Config.stub())
+                    calls.incrementAndGet()
+                    Either.Success(Config.stub())
                 },
             )
             s.manager.setConfigStateForTesting(ConfigState.Failed(Exception("boom")))
-            assertEquals(null, s.manager.config)
+            // Events and request headers read the config; that must not start fetches.
+            repeat(5) { assertEquals(null, s.manager.config) }
             advanceUntilIdle()
-            assertTrue("Expected getter to trigger a refetch, calls=${calls.get()}", calls.get() >= 1)
+            assertEquals(0, calls.get())
+
+            s.manager.retryIfFailed()
+            advanceUntilIdle()
+            assertEquals(1, calls.get())
+            assertTrue(s.manager.configState.value is ConfigState.Retrieved)
         }
 
     @Test

@@ -35,18 +35,13 @@ class ConfigStateReducerTest {
     }
 
     @Test
-    fun `SetRetrying replaces any prior state with Retrying`() {
-        val inputs: List<ConfigState> =
-            listOf(
-                ConfigState.None,
-                ConfigState.Retrieving,
-                ConfigState.Retrying,
-                ConfigState.Retrieved(stubConfig),
-                ConfigState.Failed(stubError),
-            )
-        inputs.forEach { input ->
-            val out = ConfigState.Updates.SetRetrying.reduce(input)
-            assertSame("SetRetrying from $input", ConfigState.Retrying, out)
+    fun `SetRetrying moves a fetch in progress to Retrying and leaves any other state`() {
+        listOf(ConfigState.Retrieving, ConfigState.Retrying).forEach { input ->
+            assertSame("SetRetrying from $input", ConfigState.Retrying, ConfigState.Updates.SetRetrying.reduce(input))
+        }
+        // A late retry of a request that lost the cached path's deadline, after the saved config is in use.
+        listOf(ConfigState.None, ConfigState.Retrieved(stubConfig), ConfigState.Failed(stubError)).forEach { input ->
+            assertSame("SetRetrying from $input", input, ConfigState.Updates.SetRetrying.reduce(input))
         }
     }
 

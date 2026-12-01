@@ -75,14 +75,10 @@ open class ConfigManager(
     internal val configurationStatus: Flow<ConfigurationStatus>
         get() = configState.map { it.toConfigurationStatus() }
 
+    // Reading it has no side effect: events and request headers read it, and a read while the
+    // config is failed used to start another fetch, over and over. See [retryIfFailed].
     val config: Config?
-        get() {
-            val current = actor.state.value
-            if (current is ConfigState.Failed) {
-                effect(ConfigState.Actions.FetchConfig)
-            }
-            return current.getConfig()
-        }
+        get() = actor.state.value.getConfig()
 
     val hasConfig: Flow<Config> =
         actor.state
@@ -170,6 +166,13 @@ open class ConfigManager(
     suspend fun preloadPaywallsByNames(eventNames: Set<String>) {
         actor.state.awaitFirstValidConfig()
         immediate(ConfigState.Actions.PreloadByNames(eventNames))
+    }
+
+    /** A presentation while the config is failed fetches it again, in the background. */
+    internal fun retryIfFailed() {
+        if (actor.state.value is ConfigState.Failed) {
+            effect(ConfigState.Actions.FetchConfig)
+        }
     }
 
     internal suspend fun refreshConfiguration(force: Boolean = false) {

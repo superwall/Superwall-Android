@@ -47,7 +47,9 @@ sealed class ConfigState {
     ) : Reducer<ConfigState> {
         object SetRetrieving : Updates({ Retrieving })
 
-        object SetRetrying : Updates({ Retrying })
+        // Only while fetching: a request that lost the cached path's deadline can still retry
+        // after the saved config is in use, and must not take it away.
+        object SetRetrying : Updates({ if (it is Retrieving || it is Retrying) Retrying else it })
 
         data class SetRetrieved(val config: Config) : Updates({ Retrieved(config) })
 
@@ -112,8 +114,9 @@ sealed class ConfigState {
                                 } catch (e: Throwable) {
                                     e.printStackTrace()
                                     null
+                                } finally {
+                                    if (!call.isCompleted) call.cancel()
                                 }
-                            if (result == null) call.cancel()
                             if (result is Either.Success) {
                                 result
                             } else {
@@ -135,7 +138,7 @@ sealed class ConfigState {
             val enrichmentDeferred =
                 scope.async {
                     val cached = storage.read(LatestEnrichment)
-                    if (oldConfig?.featureFlags?.enableConfigRefresh == true) {
+                    if (startsFromSavedConfig || oldConfig?.featureFlags?.enableConfigRefresh == true) {
                         val res =
                             deviceHelper
                                 .getEnrichment(0, cacheLimit)
@@ -234,7 +237,7 @@ sealed class ConfigState {
 
         /**
          * A failed fetch stays failed until something asks for the config again: a new session
-         * ([ConfigManager.refreshConfiguration]) or a read of [ConfigManager.config].
+         * ([ConfigManager.refreshConfiguration]) or a presentation ([ConfigManager.retryIfFailed]).
          */
         data class HandleFetchFailure(
             val error: Throwable,
@@ -257,15 +260,46 @@ sealed class ConfigState {
 
             scope.launch { deviceHelper.getEnrichment(0, 1.seconds) }
 
-            val retryCount = AtomicInteger(0)
-            val startTime = System.currentTimeMillis()
-            val result =
-                network.getConfig {
-                    retryCount.incrementAndGet()
-                    awaitUtilNetwork()
-                }
+            // The request runs outside the actor: with retries it can take minutes, and the
+            // actions queued after it (test mode, assignments, preloads) must not wait for it.
+            sideEffect {
+                val retryCount = AtomicInteger(0)
+                val startTime = System.currentTimeMillis()
+                val result =
+                    network.getConfig {
+                        retryCount.incrementAndGet()
+                        awaitUtilNetwork()
+                    }
+                result.fold(
+                    onSuccess = { newConfig ->
+                        effect(
+                            ApplyRefreshedConfig(
+                                newConfig,
+                                fetchDuration = System.currentTimeMillis() - startTime,
+                                retryCount = retryCount.get(),
+                            ),
+                        )
+                    },
+                    onFailure = { e ->
+                        Logger.debug(
+                            logLevel = LogLevel.warn,
+                            scope = LogScope.superwallCore,
+                            message = "Failed to refresh configuration.",
+                            info = null,
+                            error = e,
+                        )
+                    },
+                )
+            }
+        })
 
-            result
+        data class ApplyRefreshedConfig(
+            val newConfig: Config,
+            val fetchDuration: Long,
+            val retryCount: Int,
+        ) : Actions({
+            Either
+                .Success<Config, Throwable>(newConfig)
                 .then { newConfig ->
                     val previous = state.value.getConfig()
                     if (previous != null) {
@@ -284,8 +318,8 @@ sealed class ConfigState {
                         InternalSuperwallEvent.ConfigRefresh(
                             isCached = false,
                             buildId = newConfig.buildId,
-                            fetchDuration = System.currentTimeMillis() - startTime,
-                            retryCount = retryCount.get(),
+                            fetchDuration = fetchDuration,
+                            retryCount = retryCount,
                         ),
                     )
                     newConfig
@@ -295,7 +329,7 @@ sealed class ConfigState {
                         Logger.debug(
                             logLevel = LogLevel.warn,
                             scope = LogScope.superwallCore,
-                            message = "Failed to refresh configuration.",
+                            message = "Failed to apply the refreshed configuration.",
                             info = null,
                             error = e,
                         )
@@ -305,9 +339,6 @@ sealed class ConfigState {
 
         data class ApplyConfig(val config: Config) : Actions({
             storage.write(DisableVerboseEvents, config.featureFlags.disableVerboseEvents)
-            // Every config is saved: the next launch may start from it, and must not start from
-            // an older one.
-            storage.write(LatestConfig, config)
             setTriggers(ConfigLogic.getTriggersByEventName(config.triggers))
             deviceHelper.startIpCollectionIfEnabled(config)
             assignments.choosePaywallVariants(config.triggers)
@@ -348,6 +379,9 @@ sealed class ConfigState {
                     storeManager.loadPurchasedProducts(entitlements.entitlementsByProductId)
                 }
             }
+            // Every config is saved, last, so that one this SDK failed to apply isn't: the next
+            // launch may start from it, and must not start from an older one.
+            storage.write(LatestConfig, config)
         })
 
         data class ReevaluateTestMode(
