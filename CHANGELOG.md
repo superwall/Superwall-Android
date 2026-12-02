@@ -5,6 +5,8 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 ## 2.11.1
 
 ## Fixes
+- Fixes a paywall assignment counting as confirmed before the server had it. When the confirmation request failed, for example offline, the user was never counted in the experiment on the server, and the request was never sent again. An assignment is now confirmed only once the request succeeds, and is sent again the next time the paywall is shown. So `Superwall.getAssignments()` read straight after `confirmAllAssignments()` lists an assignment only once its confirmation has reached the server.
+- Fixes users being given a different variant of an experiment each time the config was fetched or the app restarted, until their assignment was confirmed. The variant a user is first given is now kept, and saved across launches, as on iOS.
 - Subscribed users with a config saved by an earlier launch now start from it straight away, whatever its `enableConfigRefresh` flag, and the SDK refreshes it in the background, as on iOS. They waited for the network, and offline had no config at all, so `register` couldn't show paywalls.
 - Fixes a config fetched with `enableConfigRefresh` off not being saved, so a later slow or offline launch used an older config the dashboard had since replaced.
 - Fixes the saved config not being used after its 1 second deadline (500 ms for subscribers) when the server didn't answer at all. The SDK waited for the request instead. Requests that set no timeout now also time out after 60 seconds, as on iOS; they waited indefinitely.

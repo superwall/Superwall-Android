@@ -1151,6 +1151,17 @@ class ConfigManagerTest {
         }
 
     @Test
+    fun `reset without config still drops the previous user's assignments`() =
+        runTest(timeout = 30.seconds) {
+            val assignments = mockk<Assignments>(relaxed = true)
+            val s = setup(backgroundScope, assignments = assignments)
+
+            s.manager.reset()
+            verify(exactly = 1) { assignments.reset() }
+            verify(exactly = 0) { assignments.choosePaywallVariants(any()) }
+        }
+
+    @Test
     fun `reset with config rebuilds assignments synchronously`() =
         runTest(timeout = 30.seconds) {
             val assignments = mockk<Assignments>(relaxed = true)
