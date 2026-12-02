@@ -45,6 +45,8 @@ internal suspend fun waitForEntitlementsAndConfig(
     paywallStatePublisher: MutableSharedFlow<PaywallState>? = null,
     dependencyContainer: DependencyContainer,
 ) {
+    // A failed config is tried again for the next presentation; this one still fails at once.
+    dependencyContainer.configManager.retryIfFailed()
     val configState = dependencyContainer.configManager.configState
 
     try {

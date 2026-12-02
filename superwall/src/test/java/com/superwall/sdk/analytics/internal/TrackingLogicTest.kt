@@ -12,6 +12,8 @@ import com.superwall.sdk.config.models.Survey
 import com.superwall.sdk.config.models.SurveyOption
 import com.superwall.sdk.config.models.SurveyShowCondition
 import com.superwall.sdk.models.events.EventData
+import com.superwall.sdk.models.events.EventsRequest
+import com.superwall.sdk.network.JsonFactory
 import com.superwall.sdk.paywall.presentation.PaywallInfo
 import com.superwall.sdk.paywall.presentation.PaywallInfo.Companion.empty
 import com.superwall.sdk.paywall.view.PaywallView
@@ -20,6 +22,7 @@ import com.superwall.sdk.store.transactions.TransactionError
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -32,6 +35,45 @@ import org.threeten.bp.Month
 import java.net.URI
 
 class TrackingLogicTest {
+    @Test
+    fun processParameters_dropsNonFiniteNumbersAtAnyDepth() {
+        runBlocking {
+            val trackable =
+                TrackableTestUtils.fakeTrackable(
+                    rawName = "event_a",
+                    audienceParams =
+                        mapOf(
+                            "nan" to Double.NaN,
+                            "infinity" to Double.POSITIVE_INFINITY,
+                            "float_infinity" to Float.NEGATIVE_INFINITY,
+                            "finite" to 1.5,
+                            "nested" to mapOf("bad" to Double.NaN, "list" to listOf(1, Double.NaN, 2), "ok" to "yes"),
+                        ),
+                    superwallParams = mapOf("sw_nan" to Double.NaN, "sw_ok" to 2.0),
+                    canImplicitlyTrigger = false,
+                )
+
+            val parameters = TrackingLogic.processParameters(trackable, appSessionId = "session-123")
+
+            for (params in listOf(parameters.audienceFilterParams, parameters.delegateParams)) {
+                assertFalse(params.containsKey("nan"))
+                assertFalse(params.containsKey("infinity"))
+                assertFalse(params.containsKey("float_infinity"))
+                assertEquals(1.5, params["finite"])
+                assertEquals(mapOf("list" to listOf(1, 2), "ok" to "yes"), params["nested"])
+            }
+            assertFalse(parameters.delegateParams.containsKey("sw_nan"))
+            assertFalse(parameters.audienceFilterParams.containsKey("\$sw_nan"))
+            assertEquals(2.0, parameters.audienceFilterParams["\$sw_ok"])
+            // What's left can be sent: the events encoder throws on a non-finite number.
+            JsonFactory.JSON.encodeToString(
+                EventsRequest(
+                    listOf(EventData(name = "event_a", parameters = parameters.audienceFilterParams, createdAt = java.util.Date())),
+                ),
+            )
+        }
+    }
+
     @Test
     fun processParameters_filtersUnsupportedValuesAndPrefixesKeys() =
         runBlocking {
