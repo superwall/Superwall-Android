@@ -149,17 +149,39 @@ sealed class TrackingLogic {
             return true
         }
 
+        /**
+         * Drops values that can't be sent. Also takes out NaN and infinite numbers, at any depth:
+         * JSON can't hold them, so one would stop the whole batch of events it's sent with from
+         * being encoded.
+         */
+        private fun clean(input: Any?): Any? = cleanValue(input)?.let { removingNonFiniteNumbers(it) }
+
+        /**
+         * Returns [value] without any NaN or infinite numbers, or null if [value] itself is one.
+         * A nested map loses the key. A nested list gets a null in the number's place, so the
+         * values after it keep their positions.
+         */
+        internal fun removingNonFiniteNumbers(value: Any): Any? =
+            when (value) {
+                is Double -> value.takeIf { it.isFinite() }
+                is Float -> value.takeIf { it.isFinite() }
+                is Map<*, *> ->
+                    value.entries
+                        .mapNotNull { (key, nested) ->
+                            if (nested == null) key to null else removingNonFiniteNumbers(nested)?.let { key to it }
+                        }.toMap()
+                is List<*> -> value.map { nested -> nested?.let { removingNonFiniteNumbers(it) } }
+                else -> value
+            }
+
         @OptIn(ExperimentalSerializationApi::class)
-        private fun clean(input: Any?): Any? =
+        private fun cleanValue(input: Any?): Any? =
             input?.let { value ->
                 when (value) {
                     is List<*> -> null
-                    is Map<*, *> -> withoutNonFiniteNumbers(value)
-                    is String -> value
-                    is Double -> value.takeIf { it.isFinite() }
-                    is Float -> value.takeIf { it.isFinite() }
-                    is Int, is Long, is Boolean -> value
-                    is JsonElement -> value.convertFromJsonElement()?.let { withoutNonFiniteNumbers(it) }
+                    is Map<*, *> -> value
+                    is String, is Double, is Float, is Int, is Long, is Boolean -> value
+                    is JsonElement -> value.convertFromJsonElement()
                     is Date -> value.isoString()
                     is LocalDateTime -> Date(value.atZone(ZoneOffset.UTC).toInstant().toEpochMilli()).isoString()
                     is URI -> value.toASCIIString()
@@ -175,28 +197,6 @@ sealed class TrackingLogic {
                             }
                         }
                 }
-            }
-
-        /**
-         * JSON has no NaN or infinity, so a non-finite number would make the whole
-         * `/events` batch fail to encode. A nested map loses the key. A nested list gets a
-         * null in the number's place, so the values after it keep their positions.
-         */
-        private fun withoutNonFiniteNumbers(value: Any): Any? =
-            when (value) {
-                is Double -> value.takeIf { it.isFinite() }
-                is Float -> value.takeIf { it.isFinite() }
-                is Map<*, *> ->
-                    value.entries
-                        .mapNotNull { (key, nested) ->
-                            if (nested == null) {
-                                key to null
-                            } else {
-                                withoutNonFiniteNumbers(nested)?.let { key to it }
-                            }
-                        }.toMap()
-                is List<*> -> value.map { nested -> nested?.let { withoutNonFiniteNumbers(it) } }
-                else -> value
             }
 
         /** `java.time` types need API 26, so they're matched by name before the cast. */

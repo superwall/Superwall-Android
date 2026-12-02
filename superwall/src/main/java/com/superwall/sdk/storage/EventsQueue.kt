@@ -45,10 +45,9 @@ class EventsQueue(
     override val coroutineContext: CoroutineContext = Dispatchers.IO.limitedParallelism(1)
 
     init {
-        mainScope.launch {
-            setupTimer()
-            addObserver()
-        }
+        // Separately: setupTimer collects the timer for as long as the queue lives.
+        mainScope.launch { addObserver() }
+        mainScope.launch { setupTimer() }
     }
 
     private suspend fun setupTimer() {

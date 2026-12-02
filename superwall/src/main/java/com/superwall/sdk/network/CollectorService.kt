@@ -1,12 +1,13 @@
 package com.superwall.sdk.network
 
 import com.superwall.sdk.dependencies.ApiFactory
-import com.superwall.sdk.models.events.EventsRequest
-import com.superwall.sdk.models.events.EventsResponse
-import com.superwall.sdk.network.session.CustomHttpUrlConnection
 import com.superwall.sdk.logger.LogLevel
 import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
+import com.superwall.sdk.misc.Either
+import com.superwall.sdk.models.events.EventsRequest
+import com.superwall.sdk.models.events.EventsResponse
+import com.superwall.sdk.network.session.CustomHttpUrlConnection
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -23,38 +24,42 @@ class CollectorService(
         requestId: String,
     ): Map<String, String> = factory.makeHeaders(isForDebugging, requestId)
 
-    suspend fun events(eventsRequest: EventsRequest) =
-        post<EventsResponse>(
+    suspend fun events(eventsRequest: EventsRequest): Either<EventsResponse, NetworkError> {
+        val body =
+            encodedEvents(eventsRequest)
+                ?: return Either.Failure(NetworkError.Unknown(SerializationException("No event in the batch could be encoded")))
+        return post<EventsResponse>(
             "events",
-            body = encodeEvents(eventsRequest, json).toByteArray(),
+            body = body.toByteArray(),
         )
-}
+    }
 
-/**
- * Encodes the batch, leaving out any event that can't be encoded (such as one holding a
- * value JSON can't represent) rather than losing every event in the batch with it.
- */
-internal fun encodeEvents(
-    eventsRequest: EventsRequest,
-    json: Json,
-): String =
-    try {
-        json.encodeToString(eventsRequest)
-    } catch (e: SerializationException) {
+    /**
+     * Encodes the batch, leaving out any event that can't be encoded rather than losing every
+     * event in the batch with it. Returns null when no event is left.
+     */
+    internal fun encodedEvents(eventsRequest: EventsRequest): String? {
+        try {
+            return json.encodeToString(eventsRequest)
+        } catch (e: SerializationException) {
+            // Find the events that can't be encoded below.
+        }
         val encodable =
             eventsRequest.events.filter { event ->
                 try {
-                    json.encodeToString(event)
+                    json.encodeToString(EventsRequest(listOf(event)))
                     true
                 } catch (e: SerializationException) {
                     Logger.debug(
-                        LogLevel.warn,
-                        LogScope.network,
-                        // Only the name: the error can quote the event's parameters.
-                        "Dropped event ${event.name} that couldn't be encoded",
+                        logLevel = LogLevel.warn,
+                        scope = LogScope.network,
+                        message = "Dropped an event that couldn't be encoded",
+                        info = mapOf("event_name" to event.name),
                     )
                     false
                 }
             }
-        json.encodeToString(EventsRequest(encodable))
+        if (encodable.isEmpty()) return null
+        return json.encodeToString(EventsRequest(encodable))
     }
+}
