@@ -1040,6 +1040,7 @@ class ConfigManagerTest {
             }
 
             s.manager.refreshConfiguration()
+            assertTrue((s.manager.configState.value as ConfigState.Retrieved).refreshing)
             answer.complete(Either.Failure(NetworkError.Unknown()))
             advanceUntilIdle()
             collector.cancel()
