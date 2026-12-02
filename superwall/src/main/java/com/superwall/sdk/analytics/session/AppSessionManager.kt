@@ -29,6 +29,7 @@ class AppSessionManager internal constructor(
     private val backgroundScope: IOScope,
     private val track: suspend (Trackable) -> Unit,
     private val republishAdConsentIfChanged: suspend () -> Unit,
+    private val flushEvents: suspend () -> Unit,
 ) : DefaultLifecycleObserver {
     interface Factory :
         AppManagerDelegate,
@@ -75,6 +76,8 @@ class AppSessionManager internal constructor(
         super.onStop(owner)
         backgroundScope.launch {
             track(InternalSuperwallEvent.AppClose())
+            // Sends what's queued, app_close included, before the process can be frozen or killed.
+            flushEvents()
         }
         lastAppClose = Date()
         appSession.endAt = Date()
