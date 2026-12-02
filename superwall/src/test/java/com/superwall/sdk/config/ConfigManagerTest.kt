@@ -5,6 +5,7 @@ import android.content.Context
 import com.superwall.sdk.analytics.Tier
 import com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent
 import com.superwall.sdk.analytics.internal.trackable.TrackableSuperwallEvent
+import com.superwall.sdk.config.models.ConfigurationStatus
 import com.superwall.sdk.config.options.SuperwallOptions
 import com.superwall.sdk.identity.IdentityManager
 import com.superwall.sdk.misc.Either
@@ -1025,6 +1026,25 @@ class ConfigManagerTest {
             advanceUntilIdle()
             assertEquals("Once the first is applied, the one asked for meanwhile runs", 2, calls.get())
             assertEquals("new", s.manager.config?.buildId)
+        }
+
+    @Test
+    fun `configuration status stays a single Configured while a refresh starts and ends`() =
+        runTest(timeout = 30.seconds) {
+            val answer = CompletableDeferred<Either<Config, NetworkError>>()
+            val s = setup(backgroundScope, networkConfigAnswer = { answer.await() })
+            s.manager.applyRetrievedConfigForTesting(config(buildId = "old", enableRefresh = true))
+            val statuses = CopyOnWriteArrayList<ConfigurationStatus>()
+            val collector = CoroutineScope(Dispatchers.Unconfined).launch {
+                s.manager.configurationStatus.collect { statuses.add(it) }
+            }
+
+            s.manager.refreshConfiguration()
+            answer.complete(Either.Failure(NetworkError.Unknown()))
+            advanceUntilIdle()
+            collector.cancel()
+
+            assertEquals(listOf(ConfigurationStatus.Configured), statuses)
         }
 
     @Test
