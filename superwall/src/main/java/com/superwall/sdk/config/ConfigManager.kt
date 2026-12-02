@@ -31,6 +31,7 @@ import com.superwall.sdk.store.testmode.TestMode
 import com.superwall.sdk.web.WebPaywallRedeemer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -74,14 +75,20 @@ open class ConfigManager(
 
     /** [configState] as the public [ConfigurationStatus]: configured, failed or still pending. */
     internal val configurationStatus: Flow<ConfigurationStatus>
-        get() = configState.map { it.toConfigurationStatus() }
+        get() = configState.map { it.toConfigurationStatus() }.distinctUntilChanged()
 
     /**
-     * The current config, or null while it's being fetched or after the fetch failed. Reading
-     * it doesn't fetch the config again: see [fetchConfigurationIfFailed].
+     * The current config, or null while it's being fetched or after the fetch failed. Reading it
+     * while the fetch failed starts another one in the background.
      */
     val config: Config?
-        get() = actor.state.value.getConfig()
+        get() {
+            val current = actor.state.value
+            if (current is ConfigState.Failed) {
+                effect(ConfigState.Actions.RetryFailedFetch)
+            }
+            return current.getConfig()
+        }
 
     override val configRetryCount = AtomicInteger(0)
 
@@ -121,18 +128,22 @@ open class ConfigManager(
      * the fetch straight away. Returns whether it started one.
      */
     fun fetchConfigurationIfFailed(): Boolean {
-        synchronized(retryClaimLock) {
-            if (actor.state.value !is ConfigState.Failed) return false
-            actor.update(ConfigState.Updates.SetRetrieving)
-        }
-        effect(ConfigState.Actions.RetryFetchConfig)
+        val priorRetries =
+            synchronized(retryClaimLock) {
+                val failed = actor.state.value as? ConfigState.Failed ?: return false
+                actor.update(ConfigState.Updates.SetRetrieving)
+                failed.retryCount
+            }
+        effect(ConfigState.Actions.RetryFetchConfig(priorRetries))
         return true
     }
 
     // Sync on caller for the mutation; preload follow-up goes through the actor.
     fun reset() {
-        val config = actor.state.value.getConfig() ?: return
+        // Before looking for a config: the previous user's unconfirmed assignments are saved, and
+        // without this the next config would keep them for the new user.
         assignments.reset()
+        val config = actor.state.value.getConfig() ?: return
         assignments.choosePaywallVariants(config.triggers)
         effect(ConfigState.Actions.PreloadIfEnabled)
     }
@@ -193,6 +204,11 @@ open class ConfigManager(
     }
 
     internal suspend fun refreshConfiguration(force: Boolean = false) {
+        // A config that is still failed is fetched again by a new session too.
+        if (actor.state.value is ConfigState.Failed) {
+            immediate(ConfigState.Actions.RetryFailedFetch)
+            return
+        }
         if (actor.state.value.getConfig() == null) return
         immediate(ConfigState.Actions.RefreshConfig(force = force))
     }

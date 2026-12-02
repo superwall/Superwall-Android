@@ -138,8 +138,29 @@ sealed class TrackingLogic {
             return true
         }
 
+        /**
+         * Drops values that can't be sent. Also takes out NaN and infinite numbers, at any depth:
+         * JSON can't hold them, so one would stop the whole batch of events it's sent with from
+         * being encoded.
+         */
+        private fun clean(input: Any?): Any? = cleanValue(input)?.let { removingNonFiniteNumbers(it) }
+
+        /** Returns [value] without any NaN or infinite numbers, or null if [value] itself is one. */
+        internal fun removingNonFiniteNumbers(value: Any): Any? =
+            when (value) {
+                is Double -> value.takeIf { it.isFinite() }
+                is Float -> value.takeIf { it.isFinite() }
+                is Map<*, *> ->
+                    value.entries
+                        .mapNotNull { (key, nested) ->
+                            if (nested == null) key to null else removingNonFiniteNumbers(nested)?.let { key to it }
+                        }.toMap()
+                is List<*> -> value.mapNotNull { nested -> nested?.let { removingNonFiniteNumbers(it) } }
+                else -> value
+            }
+
         @OptIn(ExperimentalSerializationApi::class)
-        private fun clean(input: Any?): Any? =
+        private fun cleanValue(input: Any?): Any? =
             input?.let { value ->
                 when (value) {
                     is List<*> -> null

@@ -16,8 +16,14 @@ import java.net.URI
 import java.net.URL
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The connect and read timeout of a request that sets none, as URLSession's default on iOS.
+ * Without one, a server or middlebox that never answers would hold the request, and everything
+ * waiting on it, forever.
+ */
+private val DEFAULT_TIMEOUT = 60.seconds
 
 class RequestExecutor(
     // HttpURLConnection is blocking, so requests always run on this context regardless
@@ -25,15 +31,6 @@ class RequestExecutor(
     private val ioContext: CoroutineContext = Dispatchers.IO,
     val buildHeaders: suspend (isForDebugging: Boolean, requestId: String) -> Map<String, String>,
 ) {
-    internal companion object {
-        /**
-         * The connect and read timeout of a request that doesn't set one: URLSession's default
-         * on iOS. Without one, a server or middlebox that never answers would hold the request,
-         * and everything waiting on it, forever.
-         */
-        val defaultTimeout: Duration = 60.seconds
-    }
-
     /**
      * Sends the request. Cancelling the calling coroutine disconnects the connection, so a
      * caller's `withTimeout` gives up on a server that doesn't answer when it expires, rather
@@ -194,9 +191,12 @@ class RequestExecutor(
         if (components?.bodyData != null) {
             connection.doInput = true
         }
-        val timeoutMs = (timeout ?: defaultTimeout).inWholeMilliseconds.coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
-        connection.connectTimeout = timeoutMs
-        connection.readTimeout = timeoutMs
+        // 0 would wait for a server that never answers forever, so a sub-millisecond timeout
+        // is rounded up rather than down.
+        val timeoutMillis =
+            (timeout ?: DEFAULT_TIMEOUT).inWholeMilliseconds.coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
+        connection.connectTimeout = timeoutMillis
+        connection.readTimeout = timeoutMillis
         connection.requestMethod = method.method
 
         return connection

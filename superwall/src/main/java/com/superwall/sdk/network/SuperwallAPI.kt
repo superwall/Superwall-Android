@@ -23,17 +23,6 @@ interface SuperwallAPI {
 
     suspend fun getConfig(isRetryingCallback: suspend () -> Unit): Either<Config, NetworkError>
 
-    /**
-     * Fetches the config, retrying at most [maxRetry] times, and gives up with
-     * [NetworkError.Timeout] once [timeout] has passed since the first attempt. A null [timeout]
-     * sets no deadline.
-     */
-    suspend fun getConfig(
-        maxRetry: Int,
-        timeout: Duration?,
-        isRetryingCallback: suspend () -> Unit,
-    ): Either<Config, NetworkError> = getConfig(isRetryingCallback)
-
     suspend fun confirmAssignments(confirmableAssignments: AssignmentPostback): Either<Unit, NetworkError>
 
     suspend fun getPaywall(

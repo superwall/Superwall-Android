@@ -68,18 +68,7 @@ open class Network(
             "event_names" to events.events.map { it.name },
         )
 
-    override suspend fun getConfig(isRetryingCallback: suspend () -> Unit): Either<Config, NetworkError> =
-        getConfig(
-            maxRetry = factory.configManager.options.maxConfigRetryCount,
-            timeout = null,
-            isRetryingCallback = isRetryingCallback,
-        )
-
-    override suspend fun getConfig(
-        maxRetry: Int,
-        timeout: Duration?,
-        isRetryingCallback: suspend () -> Unit,
-    ): Either<Config, NetworkError> {
+    override suspend fun getConfig(isRetryingCallback: suspend () -> Unit): Either<Config, NetworkError> {
         awaitUntilAppInForeground()
 
         val requestId = UUID.randomUUID().toString()
@@ -87,8 +76,7 @@ open class Network(
         return baseHostService
             .config(
                 requestId = requestId,
-                retryCount = maxRetry,
-                timeout = timeout,
+                retryCount = factory.configManager.options.maxConfigRetryCount,
                 isRetryingCallback = isRetryingCallback,
             ).map { config ->
                 config.requestId = requestId
