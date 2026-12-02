@@ -35,10 +35,14 @@ class AssignmentsTest {
     private val confirmedOnDisk = mutableMapOf<ExperimentID, Experiment.Variant>()
     private val unconfirmedOnDisk = mutableMapOf<ExperimentID, Experiment.Variant>()
 
+    // Runs once, just before the next save of confirmed assignments lands.
+    private var beforeNextConfirmedSave: (() -> Unit)? = null
+
     private val storage =
         mockk<LocalStorage>(relaxed = true) {
             every { getConfirmedAssignments() } answers { confirmedOnDisk.toMap() }
             every { saveConfirmedAssignments(any()) } answers {
+                beforeNextConfirmedSave?.also { beforeNextConfirmedSave = null }?.invoke()
                 confirmedOnDisk.clear()
                 confirmedOnDisk.putAll(firstArg())
             }
@@ -259,6 +263,31 @@ class AssignmentsTest {
                     Then("the new user keeps their own variant, unconfirmed") {
                         assertNull(confirmedOnDisk["exp"])
                         assertEquals("B", assignments.unconfirmedAssignments["exp"]?.id)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a confirmation whose save lands after a reset cleared storage is taken back`() =
+        runTest {
+            Given("a postback in flight") {
+                val assignments = assignments()
+                assignments.choosePaywallVariants(triggers("A"))
+                assignments.present()
+                runCurrent()
+
+                When("it succeeds, and the user is reset just before its save lands") {
+                    beforeNextConfirmedSave = {
+                        assignments.reset()
+                        confirmedOnDisk.clear() // LocalStorage.reset, which follows
+                    }
+                    postbacks.removeAt(0).complete(Either.Success(Unit))
+                    runCurrent()
+
+                    Then("the previous user's assignment isn't left in storage") {
+                        assertNull(confirmedOnDisk["exp"])
+                        assertNull(unconfirmedOnDisk["exp"])
                     }
                 }
             }

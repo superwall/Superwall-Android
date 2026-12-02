@@ -131,14 +131,32 @@ class Assignments(
             while (true) {
                 val current = state.value
                 if (onlyFor != null && onlyFor != current.generation) return@withErrorTracking
-                val outcome = operation(storage.getConfirmedAssignments(), current.unconfirmed)
+                val before = storage.getConfirmedAssignments()
+                val outcome = operation(before, current.unconfirmed)
                 if (state.compareAndSet(current, current.copy(unconfirmed = outcome.unconfirmed.toMap()))) {
                     storage.saveConfirmedAssignments(outcome.confirmed.toMap())
                     storage.saveUnconfirmedAssignments(outcome.unconfirmed.toMap())
+                    undoIfResetDuringSave(current.generation, before, outcome)
                     return@withErrorTracking
                 }
             }
         }
+    }
+
+    /**
+     * A reset between the commit and the saves above may have cleared storage before they landed,
+     * putting the previous user's assignments back. Take back what this update saved.
+     */
+    private fun undoIfResetDuringSave(
+        generation: Int,
+        before: Map<ExperimentID, Experiment.Variant>,
+        outcome: ConfigLogic.AssignmentOutcome,
+    ) {
+        val now = state.value
+        if (now.generation == generation) return
+        storage.saveUnconfirmedAssignments(now.unconfirmed)
+        val saved = outcome.confirmed.filter { (id, variant) -> before[id] != variant }
+        storage.saveConfirmedAssignments(storage.getConfirmedAssignments().filterNot { (id, variant) -> saved[id] == variant })
     }
 
     fun reset() {
