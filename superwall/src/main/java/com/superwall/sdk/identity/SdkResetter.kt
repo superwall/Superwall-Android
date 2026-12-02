@@ -12,6 +12,9 @@ import kotlinx.coroutines.launch
  */
 internal class SdkResetter(
     private val scope: CoroutineScope,
+    // Before storage: a confirmation answering while storage is cleared could otherwise write the
+    // previous user's assignment back into it.
+    private val resetAssignments: () -> Unit = {},
     private val clearStorage: () -> Unit,
     private val clearPaywallCache: () -> Unit,
     private val clearPresentationItems: () -> Unit,
@@ -24,6 +27,7 @@ internal class SdkResetter(
     /** Clears storage, cached store products, the paywall cache, presentation items, config and redemptions, then tracks `Reset` and rebuilds the new user's receipts from Play. */
     fun completeReset() {
         withErrorTracking {
+            resetAssignments()
             clearStorage()
             clearProductsCache()
             clearPaywallCache()

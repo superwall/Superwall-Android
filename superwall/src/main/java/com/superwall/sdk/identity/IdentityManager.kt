@@ -70,7 +70,7 @@ class IdentityManager internal constructor(
         get() = actor.state.map { it.isReady }.filter { it }
 
     fun configure(neverCalledStaticConfig: Boolean) {
-        resumeSeed()
+        applyOptionsSeedToWaitingUser()
         effect(
             IdentityState.Actions.Configure(
                 neverCalledStaticConfig = neverCalledStaticConfig,
@@ -121,14 +121,16 @@ class IdentityManager internal constructor(
             trackUserAttributes()
         }
 
-        if (seedFromOptions == null) resolveSeed(sanitized)
+        if (seedFromOptions == null) effect(IdentityState.Actions.ResolveSeed(sanitized))
         sideEffect { webPaywallRedeemer().redeem(WebPaywallRedeemer.RedeemType.Existing) }
         sideEffect { sdkContext.reevaluateTestMode(sanitized, alias) }
+        // Keyed by the user identified here, not the one logged in when the fetch ends, so an
+        // earlier identify's fetch can't end a later one's wait.
         sideEffect {
             try {
                 sdkContext.fetchAssignments()
             } finally {
-                if (restoreAssignments) update(IdentityState.Updates.AssignmentsRestored(sanitized))
+                update(IdentityState.Updates.AssignmentsCompleted(sanitized))
             }
         }
     }
@@ -188,45 +190,23 @@ class IdentityManager internal constructor(
         if (keptAttributes.isNotEmpty()) update(IdentityState.Updates.AttributesMerged(keptAttributes))
     }
 
-    /** Asks the config again about a seed that an earlier launch left waiting on it. */
-    private fun resumeSeed() {
-        val userId =
-            synchronized(userChangeLock) {
-                val state = identity
-                val userId = state.appUserId ?: return
-                if (!state.seedAwaitsConfig || IdentityState.Pending.Seed(userId) in state.pending) return
-                update(IdentityState.Updates.SeedResumed(userId))
-                userId
-            }
-        resolveSeed(userId)
-    }
-
-    /** Waits for what the config says about [userId]'s seed, then applies it. */
-    private fun resolveSeed(userId: String) {
-        sideEffect {
-            val userIdSeed =
-                try {
-                    userIdSeed(userId)
-                } catch (e: Exception) {
-                    UserIdSeed.Unknown
-                }
-            synchronized(userChangeLock) {
-                val seedBefore = identity.seed
-                update(IdentityState.Updates.SeedResolved(userId, userIdSeed))
-                if (identity.seed != seedBefore) trackUserAttributes()
-            }
+    /**
+     * A seed an earlier launch left waiting for a config takes the seed the app's options derive,
+     * without waiting: configure only asks the config about it otherwise.
+     */
+    private fun applyOptionsSeedToWaitingUser() {
+        synchronized(userChangeLock) {
+            val state = identity
+            val userId = state.appUserId ?: return
+            if (!state.seedAwaitsConfig) return
+            val seed = userIdSeedFromOptions(userId) ?: return
+            update(IdentityState.Updates.SeedResolved(userId, seed))
+            if (seed != state.seed) trackUserAttributes()
         }
     }
 
     private fun userIdSeedFromOptions(userId: String): Int? =
         if (options().enableUserIdSeed) userId.sha256MappedToRange() else null
-
-    private suspend fun userIdSeed(userId: String): UserIdSeed {
-        userIdSeedFromOptions(userId)?.let { return UserIdSeed.Derived(it) }
-        val config = sdkContext.awaitConfig() ?: return UserIdSeed.Unknown
-        if (!config.featureFlags.enableUserIdSeed) return UserIdSeed.Off
-        return userId.sha256MappedToRange()?.let { UserIdSeed.Derived(it) } ?: UserIdSeed.Off
-    }
 
     private fun trackUserAttributes() {
         val current = identity

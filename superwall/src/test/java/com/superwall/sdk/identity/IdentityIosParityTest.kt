@@ -176,7 +176,7 @@ class IdentityIosParityTest {
 
         assertEquals("u1", relaunched.appUserId)
         assertEquals("u1".sha256MappedToRange(), relaunched.seed)
-        assertNull(storage.read(SeedAwaitsConfig))
+        assertEquals(false, storage.read(SeedAwaitsConfig))
     }
 
     @Test
@@ -261,8 +261,7 @@ class IdentityIosParityTest {
         val state = manager.actor.state.value
         assertTrue(
             "b's restore should still be pending: ${state.pending}",
-            IdentityState.Pending.RestoredAssignments("b") in state.pending ||
-                IdentityState.Pending.RestoredAssignments("a") in state.pending,
+            IdentityState.Pending.Assignments in state.pending,
         )
         assertFalse(state.isReady)
 

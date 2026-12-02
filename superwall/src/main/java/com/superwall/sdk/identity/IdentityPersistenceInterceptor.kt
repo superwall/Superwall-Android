@@ -30,13 +30,7 @@ internal object IdentityPersistenceInterceptor {
 
                 if (after.aliasId != before.aliasId) storage.write(AliasId, after.aliasId)
                 if (after.seed != before.seed) storage.write(Seed, after.seed)
-                if (after.seedAwaitsConfig != before.seedAwaitsConfig) {
-                    if (after.seedAwaitsConfig) {
-                        storage.write(SeedAwaitsConfig, true)
-                    } else {
-                        storage.delete(SeedAwaitsConfig)
-                    }
-                }
+                if (after.seedAwaitsConfig != before.seedAwaitsConfig) storage.write(SeedAwaitsConfig, after.seedAwaitsConfig)
                 if (after.userAttributes != before.userAttributes) storage.write(UserAttributes, after.userAttributes)
                 if (after.appUserId != before.appUserId) {
                     if (after.appUserId != null) {
