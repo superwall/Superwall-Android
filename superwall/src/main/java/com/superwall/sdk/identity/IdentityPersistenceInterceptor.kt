@@ -4,6 +4,7 @@ import com.superwall.sdk.misc.primitives.StateActor
 import com.superwall.sdk.storage.AliasId
 import com.superwall.sdk.storage.AppUserId
 import com.superwall.sdk.storage.Seed
+import com.superwall.sdk.storage.SeedAwaitsConfig
 import com.superwall.sdk.storage.Storage
 import com.superwall.sdk.storage.UserAttributes
 
@@ -26,6 +27,7 @@ internal object IdentityPersistenceInterceptor {
 
             if (after.aliasId != before.aliasId) storage.write(AliasId, after.aliasId)
             if (after.seed != before.seed) storage.write(Seed, after.seed)
+            if (after.seedAwaitsConfig != before.seedAwaitsConfig) storage.write(SeedAwaitsConfig, after.seedAwaitsConfig)
             if (after.userAttributes != before.userAttributes) storage.write(UserAttributes, after.userAttributes)
             if (after.appUserId != before.appUserId) {
                 if (after.appUserId != null) {
