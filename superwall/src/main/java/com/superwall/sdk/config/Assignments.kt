@@ -17,8 +17,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 class Assignments(
     private val storage: LocalStorage,
@@ -27,6 +25,7 @@ class Assignments(
     unconfirmedAssignments: Map<ExperimentID, Experiment.Variant> = emptyMap(),
 ) {
     private data class State(
+        val confirmed: Map<ExperimentID, Experiment.Variant>,
         // Assignments that are yet to be confirmed, saved so that the next launch keeps them.
         val unconfirmed: Map<ExperimentID, Experiment.Variant>,
         // Bumped by reset(): an answer from the server that comes after it is the previous user's.
@@ -35,12 +34,15 @@ class Assignments(
         val confirming: Set<ExperimentID> = emptySet(),
     )
 
-    // Every change is an atomic update of this state, wherever it comes from: config fetches,
-    // resets, and the server's answers on IO coroutines.
-    private val state = MutableStateFlow(State(storage.getUnconfirmedAssignments() + unconfirmedAssignments))
-
-    // The server's answers apply one at a time.
-    private val answers = Mutex()
+    // The assignments, and every change to them, wherever it comes from (config fetches, resets,
+    // the server's answers on IO coroutines), is one atomic update of this state.
+    private val state =
+        MutableStateFlow(
+            State(
+                confirmed = storage.getConfirmedAssignments(),
+                unconfirmed = storage.getUnconfirmedAssignments() + unconfirmedAssignments,
+            ),
+        )
 
     val unconfirmedAssignments: Map<ExperimentID, Experiment.Variant>
         get() = state.value.unconfirmed
@@ -60,15 +62,13 @@ class Assignments(
         return network
             .getAssignments()
             .then {
-                answers.withLock {
-                    updateAssignments(onlyFor = generation) { confirmed, unconfirmed ->
-                        ConfigLogic.transferAssignmentsFromServerToDisk(
-                            assignments = it,
-                            triggers = triggers,
-                            confirmedAssignments = confirmed,
-                            unconfirmedAssignments = unconfirmed,
-                        )
-                    }
+                updateAssignments(onlyFor = generation) { confirmed, unconfirmed ->
+                    ConfigLogic.transferAssignmentsFromServerToDisk(
+                        assignments = it,
+                        triggers = triggers,
+                        confirmedAssignments = confirmed,
+                        unconfirmedAssignments = unconfirmed,
+                    )
                 }
             }
     }
@@ -98,16 +98,14 @@ class Assignments(
                         }
                     }
                 result.then {
-                    answers.withLock {
-                        updateAssignments(onlyFor = generation) { confirmed, unconfirmed ->
-                            val held = unconfirmed[experimentId]
-                            // Only the variant the user still holds, as they hold it now: a config
-                            // fetch may have replaced it, or changed its paywall.
-                            if (held?.id == assignment.variant.id) {
-                                ConfigLogic.move(ConfirmableAssignment(experimentId, held), unconfirmed, confirmed)
-                            } else {
-                                ConfigLogic.AssignmentOutcome(confirmed, unconfirmed)
-                            }
+                    updateAssignments(onlyFor = generation) { confirmed, unconfirmed ->
+                        val held = unconfirmed[experimentId]
+                        // Only the variant the user still holds, as they hold it now: a config
+                        // fetch may have replaced it, or changed its paywall.
+                        if (held?.id == assignment.variant.id) {
+                            ConfigLogic.move(ConfirmableAssignment(experimentId, held), unconfirmed, confirmed)
+                        } else {
+                            ConfigLogic.AssignmentOutcome(confirmed, unconfirmed)
                         }
                     }
                 }
@@ -115,11 +113,7 @@ class Assignments(
         }
     }
 
-    /**
-     * Applies [operation] to the confirmed and unconfirmed assignments. It commits only against the
-     * state it read, and runs again if something changed it meanwhile. [onlyFor]: the generation
-     * the update is for; it is dropped once a reset came since.
-     */
+    /** [onlyFor]: the generation an answer from the server is for; it is dropped once a reset came since. */
     private fun updateAssignments(
         onlyFor: Int? = null,
         operation: (
@@ -128,39 +122,35 @@ class Assignments(
         ) -> ConfigLogic.AssignmentOutcome,
     ) {
         withErrorTracking {
-            while (true) {
-                val current = state.value
-                if (onlyFor != null && onlyFor != current.generation) return@withErrorTracking
-                val before = storage.getConfirmedAssignments()
-                val outcome = operation(before, current.unconfirmed)
-                if (state.compareAndSet(current, current.copy(unconfirmed = outcome.unconfirmed.toMap()))) {
-                    storage.saveConfirmedAssignments(outcome.confirmed.toMap())
-                    storage.saveUnconfirmedAssignments(outcome.unconfirmed.toMap())
-                    undoIfResetDuringSave(current.generation, before, outcome)
-                    return@withErrorTracking
+            state.update { current ->
+                if (onlyFor != null && onlyFor != current.generation) {
+                    current
+                } else {
+                    val outcome = operation(current.confirmed, current.unconfirmed)
+                    current.copy(confirmed = outcome.confirmed.toMap(), unconfirmed = outcome.unconfirmed.toMap())
                 }
             }
+            persist()
         }
     }
 
-    /**
-     * A reset between the commit and the saves above may have cleared storage before they landed,
-     * putting the previous user's assignments back. Take back what this update saved.
-     */
-    private fun undoIfResetDuringSave(
-        generation: Int,
-        before: Map<ExperimentID, Experiment.Variant>,
-        outcome: ConfigLogic.AssignmentOutcome,
-    ) {
-        val now = state.value
-        if (now.generation == generation) return
-        storage.saveUnconfirmedAssignments(now.unconfirmed)
-        val saved = outcome.confirmed.filter { (id, variant) -> before[id] != variant }
-        storage.saveConfirmedAssignments(storage.getConfirmedAssignments().filterNot { (id, variant) -> saved[id] == variant })
+    fun reset() {
+        state.update { State(confirmed = emptyMap(), unconfirmed = emptyMap(), generation = it.generation + 1) }
+        persist()
     }
 
-    fun reset() {
-        state.update { State(unconfirmed = emptyMap(), generation = it.generation + 1) }
-        storage.saveUnconfirmedAssignments(emptyMap())
+    /**
+     * Saves the latest state. Saves from two threads can land out of order, so each one checks
+     * afterwards that what it saved is still the latest, and saves again if not: the last save is
+     * always of the latest state.
+     */
+    private fun persist() {
+        while (true) {
+            val saved = state.value
+            storage.saveConfirmedAssignments(saved.confirmed)
+            storage.saveUnconfirmedAssignments(saved.unconfirmed)
+            val now = state.value
+            if (now.confirmed == saved.confirmed && now.unconfirmed == saved.unconfirmed) return
+        }
     }
 }
