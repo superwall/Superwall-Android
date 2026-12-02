@@ -124,6 +124,18 @@ object Seed : Storable<Int> {
         get() = Int.serializer()
 }
 
+/** The logged-in user's seed still waits for a config to say whether to derive it from their id. */
+object SeedAwaitsConfig : Storable<Boolean> {
+    override val key: String
+        get() = "store.seedAwaitsConfig"
+
+    override val directory: SearchPathDirectory
+        get() = SearchPathDirectory.USER_SPECIFIC_DOCUMENTS
+
+    override val serializer: KSerializer<Boolean>
+        get() = Boolean.serializer()
+}
+
 object DidTrackAppInstall : Storable<Boolean> {
     override val key: String
         get() = "store.didTrackAppInstall"
@@ -306,6 +318,18 @@ object TotalPaywallViews : Storable<Int> {
 
     override val serializer: KSerializer<Int>
         get() = Int.serializer()
+}
+
+/** Variants the user was given whose confirmation hasn't reached the server yet. */
+object UnconfirmedAssignments : Storable<Map<ExperimentID, Experiment.Variant>> {
+    override val key: String
+        get() = "store.unconfirmedAssignments"
+
+    override val directory: SearchPathDirectory
+        get() = SearchPathDirectory.USER_SPECIFIC_DOCUMENTS
+
+    override val serializer: KSerializer<Map<ExperimentID, Experiment.Variant>>
+        get() = MapSerializer(ExperimentID.serializer(), Experiment.Variant.serializer())
 }
 
 object ConfirmedAssignments : Storable<Map<ExperimentID, Experiment.Variant>> {
