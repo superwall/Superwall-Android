@@ -31,6 +31,7 @@ import com.superwall.sdk.store.testmode.TestMode
 import com.superwall.sdk.web.WebPaywallRedeemer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -73,13 +74,13 @@ open class ConfigManager(
 
     /** [configState] as the public [ConfigurationStatus]: configured, failed or still pending. */
     internal val configurationStatus: Flow<ConfigurationStatus>
-        get() = configState.map { it.toConfigurationStatus() }
+        get() = configState.map { it.toConfigurationStatus() }.distinctUntilChanged()
 
     val config: Config?
         get() {
             val current = actor.state.value
             if (current is ConfigState.Failed) {
-                effect(ConfigState.Actions.FetchConfig)
+                effect(ConfigState.Actions.RetryFailedFetch)
             }
             return current.getConfig()
         }
@@ -172,7 +173,19 @@ open class ConfigManager(
         immediate(ConfigState.Actions.PreloadByNames(eventNames))
     }
 
+    /** A presentation while the config is failed fetches it again, in the background. */
+    internal fun retryIfFailed() {
+        if (actor.state.value is ConfigState.Failed) {
+            effect(ConfigState.Actions.RetryFailedFetch)
+        }
+    }
+
     internal suspend fun refreshConfiguration(force: Boolean = false) {
+        // A config that is still failed is fetched again by a new session too.
+        if (actor.state.value is ConfigState.Failed) {
+            immediate(ConfigState.Actions.RetryFailedFetch)
+            return
+        }
         if (actor.state.value.getConfig() == null) return
         immediate(ConfigState.Actions.RefreshConfig(force = force))
     }
