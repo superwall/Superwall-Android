@@ -932,6 +932,7 @@ class DependencyContainer internal constructor(
                 backgroundScope = ioScope,
                 track = { trackEvent(it) },
                 republishAdConsentIfChanged = { adConsentPublisher.republishIfChanged() },
+                flushEvents = { eventsQueue.flushInternal() },
             )
 
         debugManager =

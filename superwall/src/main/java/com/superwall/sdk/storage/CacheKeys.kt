@@ -124,6 +124,18 @@ object Seed : Storable<Int> {
         get() = Int.serializer()
 }
 
+/** The logged-in user's seed still waits for a config to say whether to derive it from their id. */
+object SeedAwaitsConfig : Storable<Boolean> {
+    override val key: String
+        get() = "store.seedAwaitsConfig"
+
+    override val directory: SearchPathDirectory
+        get() = SearchPathDirectory.USER_SPECIFIC_DOCUMENTS
+
+    override val serializer: KSerializer<Boolean>
+        get() = Boolean.serializer()
+}
+
 object DidTrackAppInstall : Storable<Boolean> {
     override val key: String
         get() = "store.didTrackAppInstall"
