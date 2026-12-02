@@ -13,6 +13,9 @@ import com.superwall.sdk.network.SuperwallAPI
 import com.superwall.sdk.storage.LocalStorage
 import com.superwall.sdk.utilities.withErrorTracking
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class Assignments(
@@ -21,132 +24,133 @@ class Assignments(
     private val ioScope: CoroutineScope,
     unconfirmedAssignments: Map<ExperimentID, Experiment.Variant> = emptyMap(),
 ) {
-    private val lock = Any()
+    private data class State(
+        val confirmed: Map<ExperimentID, Experiment.Variant>,
+        // Assignments that are yet to be confirmed, saved so that the next launch keeps them.
+        val unconfirmed: Map<ExperimentID, Experiment.Variant>,
+        // Bumped by reset(): an answer from the server that comes after it is the previous user's.
+        val generation: Int = 0,
+        // Experiments whose confirmation is in flight: another presentation meanwhile doesn't post again.
+        val confirming: Set<ExperimentID> = emptySet(),
+    )
 
-    // Raised on reset, so postbacks made for the previous user are ignored.
-    private var generation = 0
+    // The assignments, and every change to them, wherever it comes from (config fetches, resets,
+    // the server's answers on IO coroutines), is one atomic update of this state.
+    private val state =
+        MutableStateFlow(
+            State(
+                confirmed = storage.getConfirmedAssignments(),
+                unconfirmed = storage.getUnconfirmedAssignments() + unconfirmedAssignments,
+            ),
+        )
 
-    // A memory store of assignments that are yet to be confirmed. Kept while their
-    // variant is still in the experiment, so a config refresh doesn't re-roll them.
-    private var _unconfirmedAssignments = unconfirmedAssignments.toMutableMap()
     val unconfirmedAssignments: Map<ExperimentID, Experiment.Variant>
-        get() = _unconfirmedAssignments
+        get() = state.value.unconfirmed
 
     fun choosePaywallVariants(triggers: Set<Trigger>) {
-        updateAssignments { confirmedAssignments ->
+        updateAssignments { confirmed, unconfirmed ->
             ConfigLogic.chooseAssignments(
                 fromTriggers = triggers,
-                confirmedAssignments = confirmedAssignments,
-                unconfirmedAssignments = unconfirmedAssignments,
+                confirmedAssignments = confirmed,
+                unconfirmedAssignments = unconfirmed,
             )
         }
     }
 
     suspend fun getAssignments(triggers: Set<Trigger>): Either<List<Assignment>, NetworkError> {
-        val requestedFor = currentGeneration()
+        val generation = state.value.generation
         return network
             .getAssignments()
             .then {
-                synchronized(lock) {
-                    updateAssignments { confirmedAssignments ->
-                        ConfigLogic.transferAssignmentsFromServerToDisk(
-                            assignments = it,
-                            triggers = triggers,
-                            confirmedAssignments = confirmedAssignments,
-                            unconfirmedAssignments = unconfirmedAssignments,
-                        )
-                    }
-                    // The server already has these, but only where its variant is the
-                    // one confirmed here. One it sent for a variant no longer in the
-                    // experiment wasn't taken, so a replacement confirmed here stays unsent.
-                    val confirmed = storage.getConfirmedAssignments()
-                    it
-                        .filter { assignment -> confirmed[assignment.experimentId]?.id == assignment.variantId }
-                        .forEach { assignment -> markSent(assignment.experimentId, confirmed.getValue(assignment.experimentId), requestedFor) }
+                updateAssignments(onlyFor = generation) { confirmed, unconfirmed ->
+                    ConfigLogic.transferAssignmentsFromServerToDisk(
+                        assignments = it,
+                        triggers = triggers,
+                        confirmedAssignments = confirmed,
+                        unconfirmedAssignments = unconfirmed,
+                    )
                 }
             }
     }
 
     /**
-     * Whether the experiment's confirmed assignment still has to be posted to the
-     * server, because the last postback failed or hasn't finished.
-     */
-    fun isUnsent(experimentId: ExperimentID): Boolean =
-        withErrorTracking { experimentId in storage.getUnsentAssignments() }.getSuccess() ?: false
-
-    /**
-     * Confirms the assignment on the device straight away, so the user keeps the
-     * variant, and posts it to the server. Until the server accepts it, the
-     * assignment stays unsent and is posted again the next time its placement is
-     * presented, as on iOS.
+     * Posts the assignment to the server, and counts it confirmed only once the server has it.
+     * Until then it stays unconfirmed, so the next presentation posts it again.
      */
     fun confirmAssignment(assignment: ConfirmableAssignment) {
         withErrorTracking {
-            val postback: AssignmentPostback = AssignmentPostback.create(assignment)
-
-            updateAssignments { confirmedAssignments ->
-                ConfigLogic.move(
-                    assignment,
-                    unconfirmedAssignments,
-                    confirmedAssignments,
-                )
-            }
-            val postedFor =
-                synchronized(lock) {
-                    storage.saveUnsentAssignments(storage.getUnsentAssignments() + assignment.experimentId)
-                    generation
+            val experimentId = assignment.experimentId
+            val before =
+                state.getAndUpdate {
+                    if (experimentId in it.confirming) it else it.copy(confirming = it.confirming + experimentId)
                 }
+            if (experimentId in before.confirming) return@withErrorTracking
+            val generation = before.generation
 
+            val postback: AssignmentPostback = AssignmentPostback.create(assignment)
             ioScope.launch {
-                if (network.confirmAssignments(postback) is Either.Success) {
-                    markSent(assignment.experimentId, assignment.variant, postedFor)
+                val result =
+                    try {
+                        network.confirmAssignments(postback)
+                    } finally {
+                        state.update {
+                            if (it.generation == generation) it.copy(confirming = it.confirming - experimentId) else it
+                        }
+                    }
+                result.then {
+                    updateAssignments(onlyFor = generation) { confirmed, unconfirmed ->
+                        val held = unconfirmed[experimentId]
+                        // Only the variant the user still holds, as they hold it now: a config
+                        // fetch may have replaced it, or changed its paywall.
+                        if (held?.id == assignment.variant.id) {
+                            ConfigLogic.move(ConfirmableAssignment(experimentId, held), unconfirmed, confirmed)
+                        } else {
+                            ConfigLogic.AssignmentOutcome(confirmed, unconfirmed)
+                        }
+                    }
                 }
             }
         }
     }
 
-    private fun currentGeneration(): Int = synchronized(lock) { generation }
-
-    /**
-     * Marks the experiment's assignment sent, if the user hasn't changed since
-     * [postedFor] and [variant] is still the one confirmed: a postback that
-     * finishes after a reset or a newer confirmation mustn't clear their marker.
-     */
-    private fun markSent(
-        experimentId: ExperimentID,
-        variant: Experiment.Variant,
-        postedFor: Int,
+    /** [onlyFor]: the generation an answer from the server is for; it is dropped once a reset came since. */
+    private fun updateAssignments(
+        onlyFor: Int? = null,
+        operation: (
+            confirmed: Map<ExperimentID, Experiment.Variant>,
+            unconfirmed: Map<ExperimentID, Experiment.Variant>,
+        ) -> ConfigLogic.AssignmentOutcome,
     ) {
         withErrorTracking {
-            synchronized(lock) {
-                if (postedFor != generation || storage.getConfirmedAssignments()[experimentId] != variant) {
-                    return@synchronized
-                }
-                val unsent = storage.getUnsentAssignments()
-                if (experimentId in unsent) {
-                    storage.saveUnsentAssignments(unsent - experimentId)
+            state.update { current ->
+                if (onlyFor != null && onlyFor != current.generation) {
+                    current
+                } else {
+                    val outcome = operation(current.confirmed, current.unconfirmed)
+                    current.copy(confirmed = outcome.confirmed.toMap(), unconfirmed = outcome.unconfirmed.toMap())
                 }
             }
-        }
-    }
-
-    private fun updateAssignments(operation: (Map<ExperimentID, Experiment.Variant>) -> ConfigLogic.AssignmentOutcome) {
-        withErrorTracking {
-            synchronized(lock) {
-                val confirmedAssignments = storage.getConfirmedAssignments()
-
-                val updatedAssignments = operation(confirmedAssignments)
-                _unconfirmedAssignments = updatedAssignments.unconfirmed.toMutableMap()
-
-                storage.saveConfirmedAssignments(updatedAssignments.confirmed.toMutableMap())
-            }
+            persist()
         }
     }
 
     fun reset() {
-        synchronized(lock) {
-            generation++
-            _unconfirmedAssignments.clear()
+        state.update { State(confirmed = emptyMap(), unconfirmed = emptyMap(), generation = it.generation + 1) }
+        persist()
+    }
+
+    /**
+     * Saves the latest state. Saves from two threads can land out of order, so each one checks
+     * afterwards that what it saved is still the latest, and saves again if not: the last save is
+     * always of the latest state.
+     */
+    private fun persist() {
+        while (true) {
+            val saved = state.value
+            storage.saveConfirmedAssignments(saved.confirmed)
+            storage.saveUnconfirmedAssignments(saved.unconfirmed)
+            val now = state.value
+            if (now.confirmed == saved.confirmed && now.unconfirmed == saved.unconfirmed) return
         }
     }
 }

@@ -513,7 +513,7 @@ class CustomerCenterActivity : AppCompatActivity() {
             }
         userRow.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         userRow.addView(
-            MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+            MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
                 text = strings.string(if (copiedUserId) "customer_center_copied" else "customer_center_copy")
                 setTextColor(tint)
                 setOnClickListener {
@@ -586,7 +586,7 @@ class CustomerCenterActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         header.addView(
-            MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+            MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
                 text = strings.string("customer_center_cancel")
                 setTextColor(tint)
                 setOnClickListener { dialog.dismiss() }

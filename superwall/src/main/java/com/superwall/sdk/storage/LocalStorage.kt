@@ -229,6 +229,12 @@ open class LocalStorage internal constructor(
         write(LastPaywallView, Date())
     }
 
+    open fun saveUnconfirmedAssignments(assignments: Map<ExperimentID, Experiment.Variant>) {
+        write(UnconfirmedAssignments, assignments)
+    }
+
+    open fun getUnconfirmedAssignments(): Map<ExperimentID, Experiment.Variant> = read(UnconfirmedAssignments) ?: emptyMap()
+
     open fun saveConfirmedAssignments(assignments: Map<ExperimentID, Experiment.Variant>) {
         write(ConfirmedAssignments, assignments)
         p_confirmedAssignments = assignments
@@ -243,12 +249,6 @@ open class LocalStorage internal constructor(
             return assignments
         }
     }
-
-    open fun saveUnsentAssignments(experimentIds: Set<ExperimentID>) {
-        write(UnsentAssignments, experimentIds)
-    }
-
-    open fun getUnsentAssignments(): Set<ExperimentID> = read(UnsentAssignments) ?: emptySet()
 
     //endregion
 

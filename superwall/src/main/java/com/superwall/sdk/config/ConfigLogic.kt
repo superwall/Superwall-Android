@@ -103,18 +103,14 @@ object ConfigLogic {
         return groupedTriggerRules
     }
 
-    /**
-     * Chooses a variant for each experiment that has none yet, or whose variant was
-     * removed from it. An assignment, confirmed or not, is kept while its variant is
-     * still in the experiment, as on iOS, so a config refresh doesn't re-roll it.
-     */
-    @JvmOverloads
+    // Rest of the methods are converted similarly...
     fun chooseAssignments(
         fromTriggers: Set<Trigger>,
         confirmedAssignments: Map<ExperimentID, Experiment.Variant>,
+        // Kept while their variant still exists: a user keeps the variant they were first given.
         unconfirmedAssignments: Map<ExperimentID, Experiment.Variant> = emptyMap(),
     ): AssignmentOutcome {
-        val existingUnconfirmed = unconfirmedAssignments
+        val previouslyUnconfirmed = unconfirmedAssignments
         var confirmedAssignments = confirmedAssignments.toMutableMap()
         var unconfirmedAssignments: MutableMap<ExperimentID, Experiment.Variant> = mutableMapOf()
 
@@ -141,13 +137,13 @@ object ConfigLogic {
                         confirmedAssignments.remove(rule.experiment.id)
                     }
                 } else {
-                    val unconfirmedVariant = existingUnconfirmed[rule.experiment.id]
-                    if (unconfirmedVariant != null && availableVariantIds.contains(unconfirmedVariant.id)) {
-                        unconfirmedAssignments[rule.experiment.id] = unconfirmedVariant
-                        continue
-                    }
+                    // As the config has it now, in case its paywall changed.
+                    val kept =
+                        previouslyUnconfirmed[rule.experiment.id]?.let { previous ->
+                            rule.experiment.variants.firstOrNull { it.id == previous.id }?.toVariant()
+                        }
                     val variant =
-                        try {
+                        kept ?: try {
                             chooseVariant(rule.experiment.variants)
                         } catch (e: TriggerRuleError) {
                             continue
