@@ -12,6 +12,10 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.seconds
+
+/** The connect and read timeout of a request that sets none, as URLSession's default on iOS. */
+private val DEFAULT_TIMEOUT = 60.seconds
 
 class RequestExecutor(
     // HttpURLConnection is blocking, so requests always run on this context regardless
@@ -154,8 +158,10 @@ class RequestExecutor(
         if (components?.bodyData != null) {
             connection.doInput = true
         }
-        connection.connectTimeout = timeout?.inWholeMilliseconds?.toInt()?:0
-        connection.readTimeout = timeout?.inWholeMilliseconds?.toInt()?:0
+        // 0 would wait for a server that never answers forever.
+        val timeoutMillis = (timeout ?: DEFAULT_TIMEOUT).inWholeMilliseconds.toInt()
+        connection.connectTimeout = timeoutMillis
+        connection.readTimeout = timeoutMillis
 
         if (components?.bodyData != null) {
             val outputStream = connection.outputStream
