@@ -217,6 +217,44 @@ class TrackingLogicTest {
         }
 
     @Test
+    fun processParameters_keepsListPositionsWhenANumberIsNonFinite() =
+        runBlocking {
+            val trackable =
+                TrackableTestUtils.fakeTrackable(
+                    rawName = "evt",
+                    audienceParams =
+                        mapOf(
+                            "location" to
+                                mapOf(
+                                    "coords" to listOf(Double.NaN, 51.5, Float.POSITIVE_INFINITY, 3),
+                                    "rows" to listOf(listOf(1, Double.POSITIVE_INFINITY), listOf(2.5)),
+                                ),
+                        ),
+                    superwallParams = emptyMap(),
+                )
+
+            val parameters = TrackingLogic.processParameters(trackable, appSessionId = "s")
+
+            assertEquals(
+                mapOf(
+                    "coords" to listOf(null, 51.5, null, 3),
+                    "rows" to listOf(listOf(1, null), listOf(2.5)),
+                ),
+                parameters.audienceFilterParams["location"],
+            )
+
+            val body =
+                com.superwall.sdk.network.encodeEvents(
+                    com.superwall.sdk.models.events.EventsRequest(
+                        listOf(EventData(name = "evt", parameters = parameters.audienceFilterParams, createdAt = java.util.Date(0))),
+                    ),
+                    com.superwall.sdk.network.JsonFactory.JSON,
+                )
+            assertTrue(body, body.contains("\"coords\":[null,51.5,null,3]"))
+            assertTrue(body, body.contains("\"rows\":[[1,null],[2.5]]"))
+        }
+
+    @Test
     fun encodeEvents_dropsOnlyTheEventThatCantBeEncoded() {
         val good = EventData(id = "good", name = "good", parameters = mapOf("k" to 1), createdAt = java.util.Date(0))
         val bad = EventData(id = "bad", name = "bad", parameters = mapOf("k" to Double.NaN), createdAt = java.util.Date(0))

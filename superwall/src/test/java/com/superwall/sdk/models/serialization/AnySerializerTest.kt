@@ -1,6 +1,8 @@
 package com.superwall.sdk.models.serialization
 
 import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Test
 
 @kotlinx.serialization.Serializable
 data class AnyMap(
@@ -18,6 +20,25 @@ class AnyMapSerializerTest {
             encodeDefaults = false
             ignoreUnknownKeys = true
         }
+
+    @Test
+    fun keepsANullInAListInItsPlace() {
+        val compact = Json { encodeDefaults = false }
+        val map = AnyMap(mapOf("list" to listOf("a", null, "c"), "nested" to listOf(listOf(1, null), listOf(null))))
+
+        val encoded = compact.encodeToString(AnyMap.serializer(), map)
+
+        assertEquals("""{"map":{"list":["a",null,"c"],"nested":[[1,null],[null]]}}""", encoded)
+        assertEquals(map, compact.decodeFromString(AnyMap.serializer(), encoded))
+    }
+
+    @Test
+    fun readsAListWrittenWithoutNulls() {
+        val decoded = json.decodeFromString(AnyMap.serializer(), """{"map":{"list":["a","c",1,true]}}""")
+
+        assertEquals(listOf("a", "c", 1, true), decoded.map["list"])
+    }
+
 /*
     @Test
     fun testSerializeWithSupportedTypes() {

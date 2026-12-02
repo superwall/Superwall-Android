@@ -22,6 +22,7 @@ import com.superwall.sdk.paywall.view.webview.templating.models.Variables
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -799,7 +800,7 @@ class TemplateLogicTest {
         }
 
     @Test
-    fun `null values inside list are filtered out`() =
+    fun `null values inside list keep their place`() =
         runTest {
             Given("user attributes with a list containing null elements") {
                 val factory =
@@ -823,12 +824,13 @@ class TemplateLogicTest {
                         )
                     }
 
-                Then("null elements are removed from the list") {
+                Then("null elements stay where they were in the list") {
                     val user = variablesFromResult(result)["user"]!!.jsonObject
                     val scores = user["scores"]!!.jsonArray
-                    assertEquals(2, scores.size)
+                    assertEquals(3, scores.size)
                     assertEquals(100, scores[0].jsonPrimitive.content.toInt())
-                    assertEquals(200, scores[1].jsonPrimitive.content.toInt())
+                    assertEquals(JsonNull, scores[1])
+                    assertEquals(200, scores[2].jsonPrimitive.content.toInt())
                 }
             }
         }
