@@ -150,7 +150,13 @@ sealed class ConfigState {
             val enrichmentDeferred =
                 scope.async {
                     val cached = storage.read(LatestEnrichment)
-                    if (startsFromSavedConfig || oldConfig?.featureFlags?.enableConfigRefresh == true) {
+                    if (startsFromSavedConfig && cached != null) {
+                        // Nothing to wait for: the saved enrichment is used now, and a fresh
+                        // one is fetched in the background below.
+                        deviceHelper.setEnrichment(cached)
+                        isEnrichmentFromCache = true
+                        Either.Success(cached)
+                    } else if (startsFromSavedConfig || oldConfig?.featureFlags?.enableConfigRefresh == true) {
                         val res =
                             deviceHelper
                                 .getEnrichment(0, cacheLimit)
@@ -242,21 +248,31 @@ sealed class ConfigState {
                         }
                     },
                     onFailure = { e ->
-                        immediate(HandleFetchFailure(e, priorRetries))
+                        immediate(HandleFetchFailure(e, priorRetries, isConfigFromCache))
                     },
                 )
         })
 
         /**
-         * A failed fetch stays failed until something asks for the config again: a new session
-         * ([ConfigManager.refreshConfiguration]) or a presentation ([ConfigManager.retryIfFailed]).
+         * Fetches again only if the config is still failed when this runs. Several of these can
+         * be queued before the first one runs (each read of [ConfigManager.config] while failed
+         * dispatches one): once one has brought a config, the rest must not fetch over it.
          */
+        object RetryFailedFetch : Actions({
+            if (state.value is Failed) immediate(FetchConfig)
+        })
+
         data class HandleFetchFailure(
             val error: Throwable,
             val priorRetries: Int,
+            val isConfigFromCache: Boolean,
         ) : Actions({
             error.printStackTrace()
-            update(Updates.SetFailed(error, retryCount = priorRetries + 1))
+            val newRetries = priorRetries + 1
+            update(Updates.SetFailed(error, retryCount = newRetries))
+            if (!isConfigFromCache && newRetries <= 1) {
+                effect(RetryFailedFetch)
+            }
             track(InternalSuperwallEvent.ConfigFail(error.message ?: "Unknown error"))
             Logger.debug(
                 logLevel = LogLevel.error,

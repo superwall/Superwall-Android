@@ -76,10 +76,14 @@ open class ConfigManager(
     internal val configurationStatus: Flow<ConfigurationStatus>
         get() = configState.map { it.toConfigurationStatus() }.distinctUntilChanged()
 
-    // Reading it has no side effect: events and request headers read it, and a read while the
-    // config is failed used to start another fetch, over and over. See [retryIfFailed].
     val config: Config?
-        get() = actor.state.value.getConfig()
+        get() {
+            val current = actor.state.value
+            if (current is ConfigState.Failed) {
+                effect(ConfigState.Actions.RetryFailedFetch)
+            }
+            return current.getConfig()
+        }
 
     val hasConfig: Flow<Config> =
         actor.state
@@ -172,14 +176,14 @@ open class ConfigManager(
     /** A presentation while the config is failed fetches it again, in the background. */
     internal fun retryIfFailed() {
         if (actor.state.value is ConfigState.Failed) {
-            effect(ConfigState.Actions.FetchConfig)
+            effect(ConfigState.Actions.RetryFailedFetch)
         }
     }
 
     internal suspend fun refreshConfiguration(force: Boolean = false) {
-        // A fetch that failed is tried again here (a new session), not straight after failing.
+        // A config that is still failed is fetched again by a new session too.
         if (actor.state.value is ConfigState.Failed) {
-            immediate(ConfigState.Actions.FetchConfig)
+            immediate(ConfigState.Actions.RetryFailedFetch)
             return
         }
         if (actor.state.value.getConfig() == null) return

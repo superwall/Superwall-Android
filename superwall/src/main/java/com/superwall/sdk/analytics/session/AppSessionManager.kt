@@ -13,6 +13,7 @@ import com.superwall.sdk.storage.LocalStorage
 import com.superwall.sdk.utilities.withErrorTracking
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import java.util.Date
@@ -88,6 +89,8 @@ class AppSessionManager internal constructor(
         backgroundScope.launch {
             configManager.configState
                 .mapNotNull { it.getConfig() }
+                // A refresh starting or ending changes the state, not the config.
+                .distinctUntilChanged()
                 .collect { config ->
                     appSessionTimeout = config.appSessionTimeout
                     // Account for fact that dev may have delayed the init of Superwall

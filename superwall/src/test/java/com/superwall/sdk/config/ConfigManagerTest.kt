@@ -59,6 +59,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 class ConfigManagerTest {
@@ -213,7 +214,7 @@ class ConfigManagerTest {
     }
 
     @Test
-    fun `a failed fetch is tried again by the next session, not on its own`() =
+    fun `autoRetryCount resets after a successful apply`() =
         runTest(timeout = 30.seconds) {
             val calls = AtomicInteger(0)
             val s =
@@ -221,7 +222,38 @@ class ConfigManagerTest {
                     backgroundScope,
                     networkConfigAnswer = {
                         when (calls.incrementAndGet()) {
-                            1 -> Either.Failure(NetworkError.Unknown())
+                            1, 2 -> Either.Failure(NetworkError.Unknown())
+                            3 -> Either.Success(Config.stub())
+                            else -> Either.Failure(NetworkError.Unknown())
+                        }
+                    },
+                )
+
+            s.manager.fetchConfiguration()
+            advanceUntilIdle()
+            assertEquals("Cold-start = initial + 1 retry", 2, calls.get())
+            assertTrue(s.manager.configState.value is ConfigState.Failed)
+
+            s.manager.fetchConfiguration()
+            advanceUntilIdle()
+            assertEquals(3, calls.get())
+            assertTrue(s.manager.configState.value is ConfigState.Retrieved)
+
+            s.manager.fetchConfiguration()
+            advanceUntilIdle()
+            assertEquals("Counter must reset on Retrieved — fresh budget", 5, calls.get())
+        }
+
+    @Test
+    fun `a failed fetch is tried again by the next session, and tracks no device attributes meanwhile`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val s =
+                setup(
+                    backgroundScope,
+                    networkConfigAnswer = {
+                        when (calls.incrementAndGet()) {
+                            1, 2 -> Either.Failure(NetworkError.Unknown())
                             else -> Either.Success(Config.stub())
                         }
                     },
@@ -229,9 +261,7 @@ class ConfigManagerTest {
 
             s.manager.fetchConfiguration()
             advanceUntilIdle()
-            assertEquals("A failed fetch is not repeated on its own", 1, calls.get())
             assertTrue(s.manager.configState.value is ConfigState.Failed)
-            assertEquals(1, s.tracked.filterIsInstance<InternalSuperwallEvent.ConfigFail>().size)
             assertTrue(
                 "No device attributes without a config, got ${s.tracked}",
                 s.tracked.filterIsInstance<InternalSuperwallEvent.DeviceAttributes>().isEmpty(),
@@ -239,7 +269,7 @@ class ConfigManagerTest {
 
             s.manager.refreshConfiguration()
             advanceUntilIdle()
-            assertEquals("The next session fetches again", 2, calls.get())
+            assertEquals("The next session fetches again", 3, calls.get())
             assertTrue(s.manager.configState.value is ConfigState.Retrieved)
             assertEquals(1, s.tracked.filterIsInstance<InternalSuperwallEvent.DeviceAttributes>().size)
         }
@@ -273,6 +303,9 @@ class ConfigManagerTest {
             runCurrent()
             assertEquals("cached", (s.manager.configState.value as? ConfigState.Retrieved)?.config?.buildId)
             assertEquals("Only the background refresh goes to the network", 1, calls.get())
+            // The saved enrichment is used as it is: the launch doesn't wait for a fresh one.
+            verify { s.deviceHelper.setEnrichment(any()) }
+            coVerify(exactly = 0) { s.deviceHelper.getEnrichment(0, 500.milliseconds) }
 
             refresh.complete(Either.Success(config(buildId = "fresh")))
             runCurrent()
@@ -1671,25 +1704,40 @@ class ConfigManagerTest {
         }
 
     @Test
-    fun `config getter on Failed returns null and fetches nothing, a presentation fetches again`() =
+    fun `config getter on Failed returns null and dispatches a refetch`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val s = setup(
+                backgroundScope,
+                networkConfigAnswer = {
+                    val n = calls.incrementAndGet()
+                    if (n == 1) Either.Failure(NetworkError.Unknown())
+                    else Either.Success(Config.stub())
+                },
+            )
+            s.manager.setConfigStateForTesting(ConfigState.Failed(Exception("boom")))
+            assertEquals(null, s.manager.config)
+            advanceUntilIdle()
+            assertTrue("Expected getter to trigger a refetch, calls=${calls.get()}", calls.get() >= 1)
+        }
+
+    @Test
+    fun `a retry that runs after the config has loaded does not fetch over it`() =
         runTest(timeout = 30.seconds) {
             val calls = AtomicInteger(0)
             val s = setup(
                 backgroundScope,
                 networkConfigAnswer = {
                     calls.incrementAndGet()
-                    Either.Success(Config.stub())
+                    Either.Failure(NetworkError.Unknown())
                 },
             )
-            s.manager.setConfigStateForTesting(ConfigState.Failed(Exception("boom")))
-            // Events and request headers read the config; that must not start fetches.
-            repeat(5) { assertEquals(null, s.manager.config) }
+            // A retry dispatched while the config was failed, run once another has loaded it.
+            s.manager.applyRetrievedConfigForTesting(Config.stub())
+            s.manager.effect(ConfigState.Actions.RetryFailedFetch)
             advanceUntilIdle()
-            assertEquals(0, calls.get())
 
-            s.manager.retryIfFailed()
-            advanceUntilIdle()
-            assertEquals(1, calls.get())
+            assertEquals(0, calls.get())
             assertTrue(s.manager.configState.value is ConfigState.Retrieved)
         }
 

@@ -8,7 +8,7 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Subscribed users with a config saved by an earlier launch now start from it straight away, whatever its `enableConfigRefresh` flag, and the SDK refreshes it in the background, as on iOS. They waited for the network, and offline had no config at all, so `register` couldn't show paywalls.
 - Fixes a config fetched with `enableConfigRefresh` off not being saved, so a later slow or offline launch used an older config the dashboard had since replaced.
 - Fixes the saved config not being used after its 1 second deadline (500 ms for subscribers) when the server didn't answer at all. The SDK waited for the request instead. Requests that set no timeout now also time out after 60 seconds, as on iOS; they waited indefinitely.
-- When the config fails to load, the SDK no longer fetches it again on its own. It fetched again straight away, and again each time an event was tracked or a request sent while it was failed, sending `config_fail` each time. It also no longer sends `device_attributes` without a config. It now fetches it again at the start of the next session, or when a paywall is next requested.
+- When the config fails to load, the SDK no longer sends `device_attributes` without a config. A failed config is now also fetched again at the start of the next session and when a paywall is requested, and a retry that finds the config already loaded no longer fetches it again.
 
 ## 2.11.0
 
