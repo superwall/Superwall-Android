@@ -7,7 +7,6 @@ import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.misc.Either
 import com.superwall.sdk.misc.fold
-import com.superwall.sdk.misc.into
 import com.superwall.sdk.misc.onError
 import com.superwall.sdk.misc.primitives.Reducer
 import com.superwall.sdk.misc.primitives.TypedAction
@@ -19,9 +18,9 @@ import com.superwall.sdk.storage.DisableVerboseEvents
 import com.superwall.sdk.storage.LatestConfig
 import com.superwall.sdk.storage.LatestEnrichment
 import com.superwall.sdk.web.WebPaywallRedeemer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
@@ -36,6 +35,10 @@ sealed class ConfigState {
 
     data class Retrieved(
         val config: Config,
+        /** A refresh of [config] is in flight: another would race it and could apply the older answer last. */
+        internal val refreshing: Boolean = false,
+        /** A refresh asked for while one was in flight, run once it ends: null if none, else its `force`. */
+        internal val queuedRefresh: Boolean? = null,
     ) : ConfigState()
 
     data class Failed(
@@ -48,7 +51,9 @@ sealed class ConfigState {
     ) : Reducer<ConfigState> {
         object SetRetrieving : Updates({ Retrieving })
 
-        object SetRetrying : Updates({ Retrying })
+        // Only while fetching: a request that lost the cached path's deadline can still retry
+        // after the saved config is in use, and must not take it away.
+        object SetRetrying : Updates({ if (it is Retrieving || it is Retrying) Retrying else it })
 
         data class SetRetrieved(val config: Config) : Updates({ Retrieved(config) })
 
@@ -58,6 +63,14 @@ sealed class ConfigState {
         ) : Updates({ Failed(error, retryCount) })
 
         data class Set(val state: ConfigState) : Updates({ state })
+
+        object StartRefresh : Updates({ (it as? Retrieved)?.copy(refreshing = true) ?: it })
+
+        data class QueueRefresh(val force: Boolean) : Updates({
+            (it as? Retrieved)?.copy(queuedRefresh = (it.queuedRefresh ?: false) || force) ?: it
+        })
+
+        object EndRefresh : Updates({ (it as? Retrieved)?.copy(refreshing = false, queuedRefresh = null) ?: it })
     }
 
     internal sealed class Actions(
@@ -77,6 +90,10 @@ sealed class ConfigState {
             val cacheLimit =
                 if (status is SubscriptionStatus.Active) 500.milliseconds else 1.seconds
 
+            // A subscriber with a saved config starts from it at once and refreshes it in the
+            // background, whatever its enableConfigRefresh flag.
+            val startsFromSavedConfig = oldConfig != null && status is SubscriptionStatus.Active
+
             var isConfigFromCache = false
             var isEnrichmentFromCache = false
             val configRetryCount = AtomicInteger(0)
@@ -86,29 +103,37 @@ sealed class ConfigState {
                 scope.async {
                     val start = System.currentTimeMillis()
                     (
-                        if (oldConfig?.featureFlags?.enableConfigRefresh == true) {
-                            try {
-                                withTimeout(cacheLimit) {
-                                    network
-                                        .getConfig {
-                                            update(Updates.SetRetrying)
-                                            configRetryCount.incrementAndGet()
-                                            awaitUtilNetwork()
-                                        }.into {
-                                            if (it is Either.Failure) {
-                                                isConfigFromCache = true
-                                                Either.Success(oldConfig)
-                                            } else {
-                                                it
-                                            }
-                                        }
+                        if (startsFromSavedConfig) {
+                            isConfigFromCache = true
+                            Either.Success(oldConfig!!)
+                        } else if (oldConfig?.featureFlags?.enableConfigRefresh == true) {
+                            // Race the request against the deadline rather than cancelling it:
+                            // the request blocks a thread, so a cancelled call would still keep
+                            // this waiting for the server to answer.
+                            val call =
+                                scope.async {
+                                    network.getConfig {
+                                        update(Updates.SetRetrying)
+                                        configRetryCount.incrementAndGet()
+                                        awaitUtilNetwork()
+                                    }
                                 }
-                            } catch (e: Throwable) {
-                                e.printStackTrace()
-                                oldConfig.let {
-                                    isConfigFromCache = true
-                                    Either.Success(it)
+                            val result =
+                                try {
+                                    withTimeoutOrNull(cacheLimit) { call.await() }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Throwable) {
+                                    e.printStackTrace()
+                                    null
+                                } finally {
+                                    if (!call.isCompleted) call.cancel()
                                 }
+                            if (result is Either.Success) {
+                                result
+                            } else {
+                                isConfigFromCache = true
+                                Either.Success(oldConfig)
                             }
                         } else {
                             network.getConfig {
@@ -125,7 +150,13 @@ sealed class ConfigState {
             val enrichmentDeferred =
                 scope.async {
                     val cached = storage.read(LatestEnrichment)
-                    if (oldConfig?.featureFlags?.enableConfigRefresh == true) {
+                    if (startsFromSavedConfig && cached != null) {
+                        // Nothing to wait for: the saved enrichment is used now, and a fresh
+                        // one is fetched in the background below.
+                        deviceHelper.setEnrichment(cached)
+                        isEnrichmentFromCache = true
+                        Either.Success(cached)
+                    } else if (startsFromSavedConfig || oldConfig?.featureFlags?.enableConfigRefresh == true) {
                         val res =
                             deviceHelper
                                 .getEnrichment(0, cacheLimit)
@@ -149,13 +180,17 @@ sealed class ConfigState {
             @Suppress("UNCHECKED_CAST")
             val configResult = configDeferred.await() as Either<Config, Throwable>
             val attributes = attributesDeferred.await()
-            scope.launch {
-                @Suppress("UNCHECKED_CAST")
-                track(InternalSuperwallEvent.DeviceAttributes(attributes as HashMap<String, Any>))
-            }
 
             configResult
-                .then { config ->
+                .then {
+                    // Only with a config: device attributes carry what it enriches them with.
+                    scope.launch {
+                        @Suppress("UNCHECKED_CAST")
+                        track(InternalSuperwallEvent.DeviceAttributes(attributes as HashMap<String, Any>))
+                    }
+                }.then { config ->
+                    // A subscriber's saved config is tracked when its refresh lands.
+                    if (!startsFromSavedConfig) {
                         track(
                             InternalSuperwallEvent.ConfigRefresh(
                                 isCached = isConfigFromCache,
@@ -164,6 +199,7 @@ sealed class ConfigState {
                                 retryCount = configRetryCount.get(),
                             ),
                         )
+                    }
                 }.then { config -> immediate(ApplyConfig(config)) }
                 .then { config ->
                     // Fresh installs have no stored enrichment fallback, so give the
@@ -207,13 +243,23 @@ sealed class ConfigState {
                         // Preload before refresh — cached boot serves cached paywalls fast.
                         effect(PreloadIfEnabled)
                         if (isConfigFromCache) {
-                            effect(RefreshConfig())
+                            // The refresh skips the flag check for a subscriber's saved config.
+                            effect(RefreshConfig(force = startsFromSavedConfig))
                         }
                     },
                     onFailure = { e ->
                         immediate(HandleFetchFailure(e, priorRetries, isConfigFromCache))
                     },
                 )
+        })
+
+        /**
+         * Fetches again only if the config is still failed when this runs. Several of these can
+         * be queued before the first one runs (each read of [ConfigManager.config] while failed
+         * dispatches one): once one has brought a config, the rest must not fetch over it.
+         */
+        object RetryFailedFetch : Actions({
+            if (state.value is Failed) immediate(FetchConfig)
         })
 
         data class HandleFetchFailure(
@@ -225,7 +271,7 @@ sealed class ConfigState {
             val newRetries = priorRetries + 1
             update(Updates.SetFailed(error, retryCount = newRetries))
             if (!isConfigFromCache && newRetries <= 1) {
-                effect(FetchConfig)
+                effect(RetryFailedFetch)
             }
             track(InternalSuperwallEvent.ConfigFail(error.message ?: "Unknown error"))
             Logger.debug(
@@ -242,57 +288,110 @@ sealed class ConfigState {
 
             scope.launch { deviceHelper.getEnrichment(0, 1.seconds) }
 
-            val retryCount = AtomicInteger(0)
-            val startTime = System.currentTimeMillis()
-            val result =
-                network.getConfig {
-                    retryCount.incrementAndGet()
-                    awaitUtilNetwork()
-                }
+            // One refresh at a time: a second one finishing first would have its newer config
+            // replaced by this one's. One asked for meanwhile runs once this one ends.
+            if ((state.value as? Retrieved)?.refreshing == true) {
+                update(Updates.QueueRefresh(force))
+                return@exec
+            }
+            update(Updates.StartRefresh)
 
-            result
-                .then { newConfig ->
-                    val previous = state.value.getConfig()
-                    if (previous != null) {
-                        val changedPaywalls = PaywallPreload.changedPaywallIds(previous, newConfig)
-                        if (changedPaywalls.isNotEmpty()) {
-                            paywallManager.resetPaywallRequestCache(changedPaywalls)
-                            paywallPreload.invalidatePreloadFingerprint()
-                        }
-                        paywallPreload.removeUnusedPaywallVCsFromCache(previous, newConfig)
-                    }
-                    newConfig
-                }.then { newConfig ->
-                    immediate(ApplyConfig(newConfig))
-                    update(Updates.SetRetrieved(newConfig))
-                    track(
-                        InternalSuperwallEvent.ConfigRefresh(
-                            isCached = false,
-                            buildId = newConfig.buildId,
-                            fetchDuration = System.currentTimeMillis() - startTime,
-                            retryCount = retryCount.get(),
-                        ),
-                    )
-                    newConfig
-                }.fold(
-                    onSuccess = { effect(PreloadIfEnabled) },
-                    onFailure = { e ->
-                        Logger.debug(
-                            logLevel = LogLevel.warn,
-                            scope = LogScope.superwallCore,
-                            message = "Failed to refresh configuration.",
-                            info = null,
-                            error = e,
+            // The request runs outside the actor: with retries it can take minutes, and the
+            // actions queued after it (test mode, assignments, preloads) must not wait for it.
+            sideEffect {
+                // Until the new config is applied, not just fetched: a refresh queued meanwhile
+                // would otherwise fetch again from the config this one is about to replace.
+                var handedOver = false
+                try {
+                    val retryCount = AtomicInteger(0)
+                    val startTime = System.currentTimeMillis()
+                    network
+                        .getConfig {
+                            retryCount.incrementAndGet()
+                            awaitUtilNetwork()
+                        }.fold(
+                            onSuccess = { newConfig ->
+                                effect(
+                                    ApplyRefreshedConfig(
+                                        newConfig,
+                                        fetchDuration = System.currentTimeMillis() - startTime,
+                                        retryCount = retryCount.get(),
+                                    ),
+                                )
+                                handedOver = true
+                            },
+                            onFailure = { e ->
+                                Logger.debug(
+                                    logLevel = LogLevel.warn,
+                                    scope = LogScope.superwallCore,
+                                    message = "Failed to refresh configuration.",
+                                    info = null,
+                                    error = e,
+                                )
+                            },
                         )
-                    },
-                )
+                } finally {
+                    // On the actor, like the success path: that keeps ending a refresh in order
+                    // with a refresh asked for meanwhile, which queues itself there.
+                    if (!handedOver) effect(EndRefresh)
+                }
+            }
+        })
+
+        object EndRefresh : Actions({ endRefresh(queued = (state.value as? Retrieved)?.queuedRefresh) })
+
+        data class ApplyRefreshedConfig(
+            val newConfig: Config,
+            val fetchDuration: Long,
+            val retryCount: Int,
+        ) : Actions({
+            // Before SetRetrieved replaces the state, and with it the refresh asked for meanwhile.
+            val queued = (state.value as? Retrieved)?.queuedRefresh
+            try {
+                Either
+                    .Success<Config, Throwable>(newConfig)
+                    .then { newConfig ->
+                        val previous = state.value.getConfig()
+                        if (previous != null) {
+                            val changedPaywalls = PaywallPreload.changedPaywallIds(previous, newConfig)
+                            if (changedPaywalls.isNotEmpty()) {
+                                paywallManager.resetPaywallRequestCache(changedPaywalls)
+                                paywallPreload.invalidatePreloadFingerprint()
+                            }
+                            paywallPreload.removeUnusedPaywallVCsFromCache(previous, newConfig)
+                        }
+                        newConfig
+                    }.then { newConfig ->
+                        immediate(ApplyConfig(newConfig))
+                        update(Updates.SetRetrieved(newConfig))
+                        track(
+                            InternalSuperwallEvent.ConfigRefresh(
+                                isCached = false,
+                                buildId = newConfig.buildId,
+                                fetchDuration = fetchDuration,
+                                retryCount = retryCount,
+                            ),
+                        )
+                        newConfig
+                    }.fold(
+                        onSuccess = { effect(PreloadIfEnabled) },
+                        onFailure = { e ->
+                            Logger.debug(
+                                logLevel = LogLevel.warn,
+                                scope = LogScope.superwallCore,
+                                message = "Failed to apply the refreshed configuration.",
+                                info = null,
+                                error = e,
+                            )
+                        },
+                    )
+            } finally {
+                endRefresh(queued)
+            }
         })
 
         data class ApplyConfig(val config: Config) : Actions({
             storage.write(DisableVerboseEvents, config.featureFlags.disableVerboseEvents)
-            if (config.featureFlags.enableConfigRefresh) {
-                storage.write(LatestConfig, config)
-            }
             setTriggers(ConfigLogic.getTriggersByEventName(config.triggers))
             deviceHelper.startIpCollectionIfEnabled(config)
             assignments.choosePaywallVariants(config.triggers)
@@ -328,6 +427,9 @@ sealed class ConfigState {
                     storeManager.loadPurchasedProducts(entitlements.entitlementsByProductId)
                 }
             }
+            // Every config is saved, last, so that one this SDK failed to apply isn't: the next
+            // launch may start from it, and must not start from an older one.
+            storage.write(LatestConfig, config)
         })
 
         data class ReevaluateTestMode(
@@ -415,3 +517,9 @@ internal fun ConfigState.getConfig(): Config? =
         is ConfigState.Retrieved -> config
         else -> null
     }
+
+/** Ends the refresh in flight, and starts the one asked for meanwhile ([queued]: its `force`), if any. */
+private fun ConfigContext.endRefresh(queued: Boolean?) {
+    update(ConfigState.Updates.EndRefresh)
+    queued?.let { force -> effect(ConfigState.Actions.RefreshConfig(force = force)) }
+}

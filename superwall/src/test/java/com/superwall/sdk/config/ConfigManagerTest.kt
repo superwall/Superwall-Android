@@ -5,6 +5,7 @@ import android.content.Context
 import com.superwall.sdk.analytics.Tier
 import com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent
 import com.superwall.sdk.analytics.internal.trackable.TrackableSuperwallEvent
+import com.superwall.sdk.config.models.ConfigurationStatus
 import com.superwall.sdk.config.options.SuperwallOptions
 import com.superwall.sdk.identity.IdentityManager
 import com.superwall.sdk.misc.Either
@@ -43,19 +44,25 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 class ConfigManagerTest {
@@ -238,6 +245,106 @@ class ConfigManagerTest {
             s.manager.fetchConfiguration()
             advanceUntilIdle()
             assertEquals("Counter must reset on Retrieved — fresh budget", 5, calls.get())
+        }
+
+    @Test
+    fun `a failed fetch is tried again by the next session, and tracks no device attributes meanwhile`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val s =
+                setup(
+                    backgroundScope,
+                    networkConfigAnswer = {
+                        when (calls.incrementAndGet()) {
+                            1, 2 -> Either.Failure(NetworkError.Unknown())
+                            else -> Either.Success(Config.stub())
+                        }
+                    },
+                )
+
+            s.manager.fetchConfiguration()
+            advanceUntilIdle()
+            assertTrue(s.manager.configState.value is ConfigState.Failed)
+            assertTrue(
+                "No device attributes without a config, got ${s.tracked}",
+                s.tracked.filterIsInstance<InternalSuperwallEvent.DeviceAttributes>().isEmpty(),
+            )
+
+            s.manager.refreshConfiguration()
+            advanceUntilIdle()
+            assertEquals("The next session fetches again", 3, calls.get())
+            assertTrue(s.manager.configState.value is ConfigState.Retrieved)
+            assertEquals(1, s.tracked.filterIsInstance<InternalSuperwallEvent.DeviceAttributes>().size)
+        }
+
+    @Test
+    fun `a subscriber with a saved config starts from it without waiting for the network`() =
+        runTest(timeout = 30.seconds) {
+            val entitlements =
+                mockk<Entitlements>(relaxed = true).also {
+                    every { it.status } returns
+                        kotlinx.coroutines.flow.MutableStateFlow(SubscriptionStatus.Active(setOf(Entitlement("pro"))))
+                    every { it.entitlementsByProductId } returns emptyMap()
+                }
+            val refresh = CompletableDeferred<Either<Config, NetworkError>>()
+            val calls = AtomicInteger(0)
+            val s =
+                setup(
+                    backgroundScope,
+                    // enableConfigRefresh off: the saved config is still used.
+                    cachedConfig = config(buildId = "cached", enableRefresh = false),
+                    cachedEnrichment = Enrichment.stub(),
+                    networkConfigAnswer = {
+                        calls.incrementAndGet()
+                        refresh.await()
+                    },
+                    entitlementsOverride = entitlements,
+                )
+
+            // On its own coroutine: a launch that waited for the network would never return here.
+            backgroundScope.launch { s.manager.fetchConfiguration() }
+            runCurrent()
+            assertEquals("cached", (s.manager.configState.value as? ConfigState.Retrieved)?.config?.buildId)
+            assertEquals("Only the background refresh goes to the network", 1, calls.get())
+            // The saved enrichment is used as it is: the launch doesn't wait for a fresh one.
+            verify { s.deviceHelper.setEnrichment(any()) }
+            coVerify(exactly = 0) { s.deviceHelper.getEnrichment(0, 500.milliseconds) }
+
+            refresh.complete(Either.Success(config(buildId = "fresh")))
+            runCurrent()
+            assertEquals("fresh", (s.manager.configState.value as? ConfigState.Retrieved)?.config?.buildId)
+        }
+
+    @Test
+    fun `cached path falls back to the saved config at its deadline when the server never answers`() =
+        runTest(timeout = 30.seconds) {
+            val s =
+                setup(
+                    backgroundScope,
+                    cachedConfig = config(buildId = "cached", enableRefresh = true),
+                    cachedEnrichment = Enrichment.stub(),
+                    // A blocking request can't be cancelled: it ignores the deadline, then retries.
+                    networkConfigAnswer = { retry ->
+                        withContext(NonCancellable) { delay(2_000) }
+                        retry()
+                        Either.Failure(NetworkError.Unknown())
+                    },
+                )
+
+            backgroundScope.launch { s.manager.fetchConfiguration() }
+            // The manager runs on real time here: the 1 s deadline, against a 2 s server.
+            val retrieved =
+                withContext(Dispatchers.Default) {
+                    withTimeoutOrNull(5.seconds) {
+                        s.manager.configState.first { it is ConfigState.Retrieved } as ConfigState.Retrieved
+                    }
+                }
+
+            assertEquals("cached", retrieved?.config?.buildId)
+
+            // The abandoned request answers late and retries: the saved config stays in use.
+            withContext(Dispatchers.Default) { delay(1_500) }
+            assertEquals("cached", (s.manager.configState.value as? ConfigState.Retrieved)?.config?.buildId)
         }
 
     @Test
@@ -917,6 +1024,74 @@ class ConfigManagerTest {
         }
 
     @Test
+    fun `a refresh asked for while one is in flight runs after it, not alongside it`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val answer = CompletableDeferred<Either<Config, NetworkError>>()
+            val s =
+                setup(
+                    backgroundScope,
+                    networkConfigAnswer = {
+                        calls.incrementAndGet()
+                        answer.await()
+                    },
+                )
+            s.manager.applyRetrievedConfigForTesting(config(buildId = "old", enableRefresh = true))
+
+            s.manager.refreshConfiguration()
+            s.manager.refreshConfiguration(force = true)
+            assertEquals("A second request could answer first and be overwritten by the older one", 1, calls.get())
+
+            answer.complete(Either.Success(config(buildId = "new", enableRefresh = true)))
+            advanceUntilIdle()
+            assertEquals("Once the first is applied, the one asked for meanwhile runs", 2, calls.get())
+            assertEquals("new", s.manager.config?.buildId)
+        }
+
+    @Test
+    fun `configuration status stays a single Configured while a refresh starts and ends`() =
+        runTest(timeout = 30.seconds) {
+            val answer = CompletableDeferred<Either<Config, NetworkError>>()
+            val s = setup(backgroundScope, networkConfigAnswer = { answer.await() })
+            s.manager.applyRetrievedConfigForTesting(config(buildId = "old", enableRefresh = true))
+            val statuses = CopyOnWriteArrayList<ConfigurationStatus>()
+            val collector = CoroutineScope(Dispatchers.Unconfined).launch {
+                s.manager.configurationStatus.collect { statuses.add(it) }
+            }
+
+            s.manager.refreshConfiguration()
+            assertTrue((s.manager.configState.value as ConfigState.Retrieved).refreshing)
+            answer.complete(Either.Failure(NetworkError.Unknown()))
+            advanceUntilIdle()
+            collector.cancel()
+
+            assertEquals(listOf(ConfigurationStatus.Configured), statuses)
+        }
+
+    @Test
+    fun `a refresh asked for while one is in flight still runs when that one fails`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val first = CompletableDeferred<Either<Config, NetworkError>>()
+            val s =
+                setup(
+                    backgroundScope,
+                    networkConfigAnswer = {
+                        if (calls.incrementAndGet() == 1) first.await() else Either.Success(config(buildId = "new"))
+                    },
+                )
+            s.manager.applyRetrievedConfigForTesting(config(buildId = "old", enableRefresh = true))
+
+            s.manager.refreshConfiguration()
+            s.manager.refreshConfiguration()
+            first.complete(Either.Failure(NetworkError.Unknown()))
+            advanceUntilIdle()
+
+            assertEquals(2, calls.get())
+            assertEquals("new", s.manager.config?.buildId)
+        }
+
+    @Test
     fun `refreshConfiguration with unchanged paywalls leaves request cache untouched`() =
         runTest(timeout = 30.seconds) {
             val paywalls = listOf(
@@ -960,6 +1135,17 @@ class ConfigManagerTest {
             s.manager.reset()
             advanceUntilIdle()
             coVerify(exactly = 0) { s.preload.preloadAllPaywalls(any(), any(), any()) }
+        }
+
+    @Test
+    fun `reset without config still drops the previous user's assignments`() =
+        runTest(timeout = 30.seconds) {
+            val assignments = mockk<Assignments>(relaxed = true)
+            val s = setup(backgroundScope, assignments = assignments)
+
+            s.manager.reset()
+            verify(exactly = 1) { assignments.reset() }
+            verify(exactly = 0) { assignments.choosePaywallVariants(any()) }
         }
 
     @Test
@@ -1268,16 +1454,32 @@ class ConfigManagerTest {
         }
 
     @Test
-    fun `applyConfig skips LatestConfig write when refresh flag off`() =
+    fun `applyConfig saves the config for the next launch when the refresh flag is off`() =
         runTest(timeout = 30.seconds) {
-            val s = setup(backgroundScope, networkConfig = Either.Success(Config.stub()))
+            val fresh = Config.stub().copy(buildId = "fresh")
+            val s = setup(backgroundScope, networkConfig = Either.Success(fresh))
 
             s.manager.fetchConfiguration()
             s.manager.configState.first { it is ConfigState.Retrieved }
             advanceUntilIdle()
 
-            verify(exactly = 0) { s.storage.write(LatestConfig, any()) }
+            verify { s.storage.write(LatestConfig, fresh) }
             verify { s.storage.write(DisableVerboseEvents, any()) }
+        }
+
+    @Test
+    fun `a config the SDK fails to apply is not saved for the next launch`() =
+        runTest(timeout = 30.seconds) {
+            val assignments =
+                mockk<Assignments>(relaxed = true) {
+                    every { choosePaywallVariants(any()) } throws IllegalStateException("bad triggers")
+                }
+            val s = setup(backgroundScope, networkConfig = Either.Success(Config.stub()), assignments = assignments)
+
+            s.manager.fetchConfiguration()
+            advanceUntilIdle()
+
+            verify(exactly = 0) { s.storage.write(LatestConfig, any()) }
         }
 
     @Test
@@ -1515,6 +1717,26 @@ class ConfigManagerTest {
             assertEquals(null, s.manager.config)
             advanceUntilIdle()
             assertTrue("Expected getter to trigger a refetch, calls=${calls.get()}", calls.get() >= 1)
+        }
+
+    @Test
+    fun `a retry that runs after the config has loaded does not fetch over it`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val s = setup(
+                backgroundScope,
+                networkConfigAnswer = {
+                    calls.incrementAndGet()
+                    Either.Failure(NetworkError.Unknown())
+                },
+            )
+            // A retry dispatched while the config was failed, run once another has loaded it.
+            s.manager.applyRetrievedConfigForTesting(Config.stub())
+            s.manager.effect(ConfigState.Actions.RetryFailedFetch)
+            advanceUntilIdle()
+
+            assertEquals(0, calls.get())
+            assertTrue(s.manager.configState.value is ConfigState.Retrieved)
         }
 
     @Test
