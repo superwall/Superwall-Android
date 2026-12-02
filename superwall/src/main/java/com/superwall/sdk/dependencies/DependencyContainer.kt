@@ -468,7 +468,7 @@ class DependencyContainer internal constructor(
         )
     }
 
-    /** Clears the current user's data on reset and user switches; the identity manager calls it. */
+    /** Clears the current user's data on reset and user switches; the identity actor calls it. */
     internal val sdkResetter: SdkResetter by lazy {
         SdkResetter(
             scope = ioScope,

@@ -39,9 +39,6 @@ class IdentityManager internal constructor(
 
     private val identity get() = actor.state.value
 
-    /** Read before any call can change the identity read from storage at launch. */
-    private val seedToResume: String? = identity.takeIf { it.seedAwaitsConfig }?.appUserId
-
     val appUserId: String? get() = identity.appUserId
     val aliasId: String get() = identity.aliasId
     val seed: Int get() = identity.seed
@@ -64,7 +61,6 @@ class IdentityManager internal constructor(
         effect(
             IdentityState.Actions.Configure(
                 neverCalledStaticConfig = neverCalledStaticConfig,
-                resumeSeedOf = seedToResume,
             ),
         )
     }
@@ -73,29 +69,37 @@ class IdentityManager internal constructor(
         userId: String,
         options: IdentityOptions? = null,
     ) {
-        synchronized(this) { applyIdentify(userId, options) }
+        effect(IdentityState.Actions.Identify(userId, options))
     }
 
     fun reset() {
-        synchronized(this) { applyReset() }
+        effect(IdentityState.Actions.FullReset)
     }
 
     fun mergeUserAttributes(
         newUserAttributes: Map<String, Any?>,
         shouldTrackMerge: Boolean = true,
     ) {
-        synchronized(this) {
-            applyAttributes(newUserAttributes, shouldTrackMerge = shouldTrackMerge, shouldNotify = false)
-        }
+        effect(
+            IdentityState.Actions.MergeAttributes(
+                attrs = newUserAttributes,
+                shouldTrackMerge = shouldTrackMerge,
+                shouldNotify = false,
+            ),
+        )
     }
 
     internal fun mergeAndNotify(
         newUserAttributes: Map<String, Any?>,
         shouldTrackMerge: Boolean = true,
     ) {
-        synchronized(this) {
-            applyAttributes(newUserAttributes, shouldTrackMerge = shouldTrackMerge, shouldNotify = true)
-        }
+        effect(
+            IdentityState.Actions.MergeAttributes(
+                attrs = newUserAttributes,
+                shouldTrackMerge = shouldTrackMerge,
+                shouldNotify = true,
+            ),
+        )
     }
 
     suspend fun awaitLatestIdentity(): IdentityState {

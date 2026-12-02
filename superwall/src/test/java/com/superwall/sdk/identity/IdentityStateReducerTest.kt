@@ -704,15 +704,15 @@ class IdentityStateReducerTest {
         Given("a logged-in ready state") {
             val initial =
                 readyState(appUserId = "user-1").copy(
-                    phase = Phase.Pending(setOf(Pending.Seed)),
+                    phase = Phase.Pending(setOf(Pending.Reset, Pending.Seed)),
                 )
 
             val afterReset = When("Reset is applied") {
                 Updates.Reset.reduce(initial)
             }
 
-            Then("the pending seed is preserved") {
-                assertEquals(Phase.Pending(setOf(Pending.Seed)), afterReset.phase)
+            Then("reset pending is preserved, and the old user's seed is no longer waited for") {
+                assertEquals(Phase.Pending(setOf(Pending.Reset)), afterReset.phase)
             }
             And("user is cleared") {
                 assertNull(afterReset.appUserId)

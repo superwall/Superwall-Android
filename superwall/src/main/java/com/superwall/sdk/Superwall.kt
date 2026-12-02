@@ -688,15 +688,19 @@ class Superwall(
         }
     }
 
-    /** Resets the identity, which clears the user's data first, or (during identify) only clears it. */
+    /**
+     * Coordinates reset through the identity actor. Presentation of paywalls is
+     * suspended until reset completes.
+     */
     internal fun reset(duringIdentify: Boolean = false) {
         withErrorTracking {
             if (!duringIdentify) {
-                // Public reset: the identity manager clears the user's data, then
-                // applies the new anonymous identity before it returns.
+                // Public reset — delegate to identity actor which coordinates
+                // dropping readiness, running cleanup, and restoring readiness.
                 dependencyContainer.identityManager.reset()
             } else {
-                // Cleanup only, without touching the identity.
+                // Called from identity actor's completeReset during identify
+                // or full reset — just do cleanup without touching identity.
                 dependencyContainer.sdkResetter.completeReset()
             }
         }

@@ -40,6 +40,8 @@ data class IdentityState(
     sealed class Pending {
         object Configuration : Pending()
         data class Identification(val id: String) : Pending()
+        object Attributes : Pending()
+        object Reset : Pending()
         object Seed : Pending()
         object Assignments : Pending()
     }
@@ -79,16 +81,11 @@ data class IdentityState(
         get() =
             pending.any { pending ->
                 pending is Pending.Identification ||
+                        pending is Pending.Attributes ||
+                        pending is Pending.Reset ||
                         pending is Pending.Seed ||
                         pending is Pending.Assignments
             }
-
-    /**
-     * A seed resolution for a user who has since been reset or replaced only stops waiting.
-     * While another user is logged in, that user's own resolution is still to come and
-     * resolves [Pending.Seed] itself.
-     */
-    internal fun resolveSeedOfReplacedUser(): IdentityState = if (appUserId == null) resolve(Pending.Seed) else this
 
     fun resolve(item: Pending): IdentityState {
         val current = (phase as? Phase.Pending)?.items ?: return this
@@ -144,14 +141,15 @@ data class IdentityState(
 
         /**
          * The seed derived from [userId]. It applies only while [userId] is still the logged-in
-         * user: a user who has since been reset or replaced keeps their own seed.
+         * user: a user who has since been reset or replaced keeps their own seed, and their
+         * [Pending.Seed] (if any) is resolved by their own resolution.
          */
         data class SeedResolved(
             val userId: String,
             val seed: Int,
         ) : Updates({ state ->
             if (state.appUserId != userId) {
-                state.resolveSeedOfReplacedUser()
+                state
             } else {
                 val merged =
                     IdentityLogic.mergeAttributes(
@@ -176,7 +174,7 @@ data class IdentityState(
             val userId: String,
         ) : Updates({ state ->
             if (state.appUserId != userId) {
-                state.resolveSeedOfReplacedUser()
+                state
             } else {
                 state.copy(seedAwaitsConfig = false).resolve(Pending.Seed)
             }
@@ -190,7 +188,7 @@ data class IdentityState(
         data class SeedSkipped(
             val userId: String,
         ) : Updates({ state ->
-            if (state.appUserId != userId) state.resolveSeedOfReplacedUser() else state.resolve(Pending.Seed)
+            if (state.appUserId != userId) state else state.resolve(Pending.Seed)
         })
 
         data class AttributesMerged(
@@ -228,6 +226,24 @@ data class IdentityState(
             state.resolve(Pending.Identification(id))
         })
 
+        object BeginAttributes : Updates({ state ->
+            val existing = (state.phase as? Phase.Pending)?.items ?: emptySet()
+            state.copy(phase = Phase.Pending(existing + Pending.Attributes))
+        })
+
+        object EndAttributes : Updates({ state ->
+            state.resolve(Pending.Attributes)
+        })
+
+        object BeginReset : Updates({ state ->
+            val existing = (state.phase as? Phase.Pending)?.items ?: emptySet()
+            state.copy(phase = Phase.Pending(existing + Pending.Reset))
+        })
+
+        object EndReset : Updates({ state ->
+            state.resolve(Pending.Reset)
+        })
+
         data class Configure(
             val needsAssignments: Boolean,
         ) : Updates({ state ->
@@ -257,7 +273,9 @@ data class IdentityState(
                     oldAttributes = emptyMap(),
                     appInstalledAtString = state.appInstalledAtString,
                 )
-            val existing = (state.phase as? Phase.Pending)?.items.orEmpty()
+            // The anonymous user has no seed to wait for. A resolution still on its way for the
+            // user being reset is ignored when it arrives (see SeedResolved).
+            val existing = (state.phase as? Phase.Pending)?.items.orEmpty() - Pending.Seed
             val nextPhase =
                 if (existing.isEmpty()) {
                     Phase.Ready
@@ -269,7 +287,6 @@ data class IdentityState(
                 phase = nextPhase,
             )
         })
-
     }
 
     internal sealed class Actions(
@@ -277,8 +294,6 @@ data class IdentityState(
     ) : TypedAction<IdentityContext> {
         data class Configure(
             val neverCalledStaticConfig: Boolean,
-            /** The user whose seed an earlier launch left waiting for a config, if any. */
-            val resumeSeedOf: String? = null,
         ) : Actions({
             val isFirstAppOpen = !(storage.read(DidTrackFirstSeen) ?: false)
             val needsAssignments =
@@ -291,28 +306,71 @@ data class IdentityState(
             if (needsAssignments) {
                 effect(FetchAssignments)
             }
-            // A seed an earlier launch left waiting for a config is asked for again, even if the
-            // user has been reset or replaced since: only that resolves its Pending.Seed.
-            resumeSeedOf?.let { effect(ResolveSeed(it)) }
+            // A seed an earlier launch left waiting for a config is asked for again.
+            // A reset or identify handled before this has already dealt with it: reset
+            // drops the wait, identify starts its own (a second one here is harmless).
+            val current = state.value
+            if (current.seedAwaitsConfig) {
+                current.appUserId?.let { effect(ResolveSeed(it)) }
+            }
         })
 
-        /** The side effects of an identify that changed the user, which [applyIdentify] has applied. */
+        data class Identify(
+            val userId: String,
+            val options: IdentityOptions?,
+        ) : Actions({
+            val sanitized = IdentityLogic.sanitize(userId)
+            if (sanitized.isNullOrEmpty()) {
+                Logger.debug(
+                    logLevel = LogLevel.error,
+                    scope = LogScope.identityManager,
+                    message = "The provided userId was null or empty.",
+                )
+            } else if (sanitized != state.value.appUserId) {
+                val wasLoggedIn = state.value.appUserId != null
+
+                // Reset other managers BEFORE updating state so storage.reset() doesn't wipe the new IDs
+                if (wasLoggedIn) {
+                    completeReset()
+                    immediate(Reset)
+                }
+
+                // Update state (pure) — persistence handled by interceptor.
+                // Adds Pending.Seed (and Pending.Assignments when restoring), so the identity
+                // is not ready until IdentityChanged's off-queue work reports back.
+                update(Updates.Identify(sanitized, options?.restorePaywallAssignments == true))
+
+                val newState = state.value
+                immediate(IdentityChanged(sanitized, newState.aliasId))
+            }
+        })
+
         data class IdentityChanged(
             val id: String,
             val alias: String,
         ) : Actions({
+            track(InternalSuperwallEvent.IdentityAlias())
+
+            // Track user_attributes after identity change.
+            // Old code did this via saveIds() → _mergeUserAttributes(shouldTrackMerge=true).
+            val current = state.value
+            track(
+                InternalSuperwallEvent.Attributes(
+                    appInstalledAtString = current.appInstalledAtString,
+                    audienceFilterParams = HashMap(current.userAttributes),
+                ),
+            )
+
             effect(ResolveSeed(id))
             effect(CheckWebEntitlements)
             sdkContext.reevaluateTestMode(id, alias)
-            // With restorePaywallAssignments, Updates.Identify has added Pending.Assignments,
-            // so the identity is not ready until they are fetched.
             effect(FetchAssignments)
         })
 
         /**
-         * Waits for the config outside the actor, then hands it back to [ApplyConfigToSeed].
-         * Waiting inside an action would hold up every identity change queued after it
-         * until the config arrived.
+         * Starts the wait for the config off the actor's queue; the result comes back as
+         * [ApplyConfigToSeed]. Waiting inside the action would hold up every action queued
+         * after it until the config arrived.
          */
         data class ResolveSeed(
             val userId: String,
@@ -334,47 +392,82 @@ data class IdentityState(
             val userId: String,
             val config: Config?,
         ) : Actions({
-            try {
-                if (config != null && config.featureFlags.enableUserIdSeed) {
-                    userId.sha256MappedToRange()?.let { mapped ->
-                        update(Updates.SeedResolved(userId, mapped))
+            val mapped =
+                if (config?.featureFlags?.enableUserIdSeed == true) {
+                    try {
+                        userId.sha256MappedToRange()
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else {
+                    null
+                }
+            when {
+                mapped != null -> {
+                    // False for a user since reset or replaced (the reducer ignores those too)
+                    // and for a second resolution of the same seed.
+                    val awaited = state.value.let { it.appUserId == userId && it.seedAwaitsConfig }
+                    update(Updates.SeedResolved(userId, mapped))
+                    if (awaited) {
                         // Track user_attributes after seed change.
                         // Old code did this via saveIds() → _mergeUserAttributes(shouldTrackMerge=true).
-                        // Only when the seed went to this user, not to one who replaced them.
                         val current = state.value
-                        if (current.appUserId == userId) {
-                            track(
-                                InternalSuperwallEvent.Attributes(
-                                    appInstalledAtString = current.appInstalledAtString,
-                                    audienceFilterParams = HashMap(current.userAttributes),
-                                ),
-                            )
-                        }
-                    } ?: update(Updates.SeedSkipped(userId))
-                } else if (config != null) {
-                    update(Updates.SeedNotDerived(userId))
-                } else {
-                    update(Updates.SeedSkipped(userId))
+                        track(
+                            InternalSuperwallEvent.Attributes(
+                                appInstalledAtString = current.appInstalledAtString,
+                                audienceFilterParams = HashMap(current.userAttributes),
+                            ),
+                        )
+                    }
                 }
-            } catch (_: Exception) {
-                update(Updates.SeedSkipped(userId))
+                config != null && !config.featureFlags.enableUserIdSeed -> update(Updates.SeedNotDerived(userId))
+                else -> update(Updates.SeedSkipped(userId))
             }
         })
 
-        /** Fetches assignments outside the actor, for the same reason as [ResolveSeed]. */
+        /**
+         * Starts the fetch off the actor's queue, for the same reason as [ResolveSeed];
+         * its end comes back as [AssignmentsFetched].
+         */
         object FetchAssignments : Actions({
             val userId = state.value.appUserId
             sideEffect {
                 try {
                     sdkContext.fetchAssignments()
                 } finally {
-                    update(Updates.AssignmentsCompleted(userId))
+                    effect(AssignmentsFetched(userId))
                 }
             }
         })
 
+        data class AssignmentsFetched(
+            val userId: String?,
+        ) : Actions({
+            update(Updates.AssignmentsCompleted(userId))
+        })
+
         object CheckWebEntitlements : Actions({
             webPaywallRedeemer().redeem(WebPaywallRedeemer.RedeemType.Existing)
+        })
+
+        data class MergeAttributes(
+            val attrs: Map<String, Any?>,
+            val shouldTrackMerge: Boolean = true,
+            val shouldNotify: Boolean = false,
+        ) : Actions({
+            update(Updates.AttributesMerged(attrs))
+            if (shouldTrackMerge) {
+                val current = state.value
+                track(
+                    InternalSuperwallEvent.Attributes(
+                        appInstalledAtString = current.appInstalledAtString,
+                        audienceFilterParams = HashMap(current.userAttributes),
+                    ),
+                )
+            }
+            if (shouldNotify) {
+                effect(NotifyUserChange(state.value.userAttributes))
+            }
         })
 
         data class NotifyUserChange(
@@ -383,76 +476,38 @@ data class IdentityState(
             notifyUserChange?.invoke(attributes)
         })
 
+        object Reset : Actions({
+            update(Updates.Reset)
+            installScopedAttributes().takeIf { it.isNotEmpty() }?.let { update(Updates.AttributesMerged(it)) }
+            // Track user_attributes with the intermediate reset state during re-identify.
+            // Old code did this via _reset() → saveIds() → _mergeUserAttributes(shouldTrackMerge=true).
+            val current = state.value
+            track(
+                InternalSuperwallEvent.Attributes(
+                    appInstalledAtString = current.appInstalledAtString,
+                    audienceFilterParams = HashMap(current.userAttributes),
+                ),
+            )
+        })
+
+        /** Matches iOS behavior where identitySubject is set to false during the reset window. */
+        object FullReset : Actions({
+            // Clean up storage, config and paywall cache BEFORE minting the new identity,
+            // otherwise the user-scope wipe in storage.reset() would erase the fresh IDs.
+            completeReset()
+            update(Updates.Reset)
+            installScopedAttributes().takeIf { it.isNotEmpty() }?.let { update(Updates.AttributesMerged(it)) }
+            // Track user_attributes with the new (reset) identity.
+            // Old code did this via _reset() → saveIds() → _mergeUserAttributes(shouldTrackMerge=true).
+            val current = state.value
+            track(
+                InternalSuperwallEvent.Attributes(
+                    appInstalledAtString = current.appInstalledAtString,
+                    audienceFilterParams = HashMap(current.userAttributes),
+                ),
+            )
+        })
     }
-}
-
-/*
- * identify(), reset() and setUserAttributes() change the identity before they return, as on iOS:
- * a read straight after sees the change, and it is handed to storage before they return.
- * Only their side effects (the seed, assignments, test mode, web entitlements) go through the
- * actor. IdentityManager calls these one at a time.
- */
-
-internal fun IdentityContext.applyIdentify(
-    userId: String,
-    options: IdentityOptions?,
-) {
-    val sanitized = IdentityLogic.sanitize(userId)
-    if (sanitized.isNullOrEmpty()) {
-        Logger.debug(
-            logLevel = LogLevel.error,
-            scope = LogScope.identityManager,
-            message = "The provided userId was null or empty.",
-        )
-        return
-    }
-    if (sanitized == state.value.appUserId) return
-
-    if (state.value.appUserId != null) {
-        // Reset other managers BEFORE updating state so storage.reset() doesn't wipe the new IDs
-        completeReset()
-        applyNewAnonymousIdentity()
-    }
-
-    // Update state (pure) — persistence handled by interceptor
-    update(IdentityState.Updates.Identify(sanitized, options?.restorePaywallAssignments == true))
-    track(InternalSuperwallEvent.IdentityAlias())
-    trackUserAttributes()
-    effect(IdentityState.Actions.IdentityChanged(sanitized, state.value.aliasId))
-}
-
-internal fun IdentityContext.applyReset() {
-    // Clean up storage, config and paywall cache BEFORE minting the new identity,
-    // otherwise the user-scope wipe in storage.reset() would erase the fresh IDs.
-    completeReset()
-    applyNewAnonymousIdentity()
-}
-
-internal fun IdentityContext.applyAttributes(
-    attrs: Map<String, Any?>,
-    shouldTrackMerge: Boolean,
-    shouldNotify: Boolean,
-) {
-    update(IdentityState.Updates.AttributesMerged(attrs))
-    if (shouldTrackMerge) trackUserAttributes()
-    if (shouldNotify) effect(IdentityState.Actions.NotifyUserChange(state.value.userAttributes))
-}
-
-private fun IdentityContext.applyNewAnonymousIdentity() {
-    update(IdentityState.Updates.Reset)
-    installScopedAttributes().takeIf { it.isNotEmpty() }?.let { update(IdentityState.Updates.AttributesMerged(it)) }
-    // Track user_attributes with the new (reset) identity.
-    trackUserAttributes()
-}
-
-private fun IdentityContext.trackUserAttributes() {
-    val current = state.value
-    track(
-        InternalSuperwallEvent.Attributes(
-            appInstalledAtString = current.appInstalledAtString,
-            audienceFilterParams = HashMap(current.userAttributes),
-        ),
-    )
 }
 
 /**
