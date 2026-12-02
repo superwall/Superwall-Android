@@ -60,6 +60,7 @@ import com.superwall.sdk.store.transactions.TransactionManager.PurchaseSource.*
 import com.superwall.sdk.utilities.withErrorTracking
 import com.superwall.sdk.web.WebPaywallRedeemer
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -426,7 +427,8 @@ class Superwall(
 
     val configurationStateListener: Flow<ConfigurationStatus>
         get() =
-            dependencyContainer.configManager.configState.map { it.toConfigurationStatus() }
+            // Distinct: a refresh starting or ending changes the state, not the status.
+            dependencyContainer.configManager.configState.map { it.toConfigurationStatus() }.distinctUntilChanged()
 
     companion object {
         /** A variable that is only `true` if ``instance`` is available for use.

@@ -35,6 +35,10 @@ sealed class ConfigState {
 
     data class Retrieved(
         val config: Config,
+        /** A refresh of [config] is in flight: another would race it and could apply the older answer last. */
+        internal val refreshing: Boolean = false,
+        /** A refresh asked for while one was in flight, run once it ends: null if none, else its `force`. */
+        internal val queuedRefresh: Boolean? = null,
     ) : ConfigState()
 
     data class Failed(
@@ -59,6 +63,14 @@ sealed class ConfigState {
         ) : Updates({ Failed(error, retryCount) })
 
         data class Set(val state: ConfigState) : Updates({ state })
+
+        object StartRefresh : Updates({ (it as? Retrieved)?.copy(refreshing = true) ?: it })
+
+        data class QueueRefresh(val force: Boolean) : Updates({
+            (it as? Retrieved)?.copy(queuedRefresh = (it.queuedRefresh ?: false) || force) ?: it
+        })
+
+        object EndRefresh : Updates({ (it as? Retrieved)?.copy(refreshing = false, queuedRefresh = null) ?: it })
     }
 
     internal sealed class Actions(
@@ -262,10 +274,11 @@ sealed class ConfigState {
 
             // One refresh at a time: a second one finishing first would have its newer config
             // replaced by this one's. One asked for meanwhile runs once this one ends.
-            if (!refreshInFlight.compareAndSet(false, true)) {
-                queuedRefresh.getAndUpdate { queued -> (queued ?: false) || force }
+            if ((state.value as? Retrieved)?.refreshing == true) {
+                update(Updates.QueueRefresh(force))
                 return@exec
             }
+            update(Updates.StartRefresh)
 
             // The request runs outside the actor: with retries it can take minutes, and the
             // actions queued after it (test mode, assignments, preloads) must not wait for it.
@@ -309,13 +322,15 @@ sealed class ConfigState {
             }
         })
 
-        object EndRefresh : Actions({ endRefresh() })
+        object EndRefresh : Actions({ endRefresh(queued = (state.value as? Retrieved)?.queuedRefresh) })
 
         data class ApplyRefreshedConfig(
             val newConfig: Config,
             val fetchDuration: Long,
             val retryCount: Int,
         ) : Actions({
+            // Before SetRetrieved replaces the state, and with it the refresh asked for meanwhile.
+            val queued = (state.value as? Retrieved)?.queuedRefresh
             try {
                 Either
                     .Success<Config, Throwable>(newConfig)
@@ -355,7 +370,7 @@ sealed class ConfigState {
                         },
                     )
             } finally {
-                endRefresh()
+                endRefresh(queued)
             }
         })
 
@@ -492,8 +507,8 @@ internal fun ConfigState.getConfig(): Config? =
         else -> null
     }
 
-/** Ends the refresh in flight, and starts the one asked for meanwhile, if any. */
-private fun ConfigContext.endRefresh() {
-    refreshInFlight.set(false)
-    queuedRefresh.getAndSet(null)?.let { force -> effect(ConfigState.Actions.RefreshConfig(force = force)) }
+/** Ends the refresh in flight, and starts the one asked for meanwhile ([queued]: its `force`), if any. */
+private fun ConfigContext.endRefresh(queued: Boolean?) {
+    update(ConfigState.Updates.EndRefresh)
+    queued?.let { force -> effect(ConfigState.Actions.RefreshConfig(force = force)) }
 }

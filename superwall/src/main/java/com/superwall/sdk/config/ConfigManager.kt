@@ -31,12 +31,11 @@ import com.superwall.sdk.store.testmode.TestMode
 import com.superwall.sdk.web.WebPaywallRedeemer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.take
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 open class ConfigManager(
     override val context: Context,
@@ -71,15 +70,11 @@ open class ConfigManager(
 
     override val scope: CoroutineScope get() = ioScope
 
-    override val refreshInFlight = AtomicBoolean(false)
-
-    override val queuedRefresh = AtomicReference<Boolean?>(null)
-
     internal val configState: StateFlow<ConfigState> get() = actor.state
 
     /** [configState] as the public [ConfigurationStatus]: configured, failed or still pending. */
     internal val configurationStatus: Flow<ConfigurationStatus>
-        get() = configState.map { it.toConfigurationStatus() }
+        get() = configState.map { it.toConfigurationStatus() }.distinctUntilChanged()
 
     // Reading it has no side effect: events and request headers read it, and a read while the
     // config is failed used to start another fetch, over and over. See [retryIfFailed].
