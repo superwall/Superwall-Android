@@ -93,7 +93,7 @@ class IdentityLogicEnhancedTest {
         }
 
     @Test
-    fun `mergeAttributes removes dollar signs from keys`() {
+    fun `mergeAttributes drops keys beginning with a dollar sign`() {
         val newAttributes = mapOf("\$customAttribute" to "value")
 
         val result =
@@ -103,8 +103,21 @@ class IdentityLogicEnhancedTest {
                 "2024-01-01",
             )
 
-        assertTrue(result.containsKey("customAttribute"))
+        assertFalse(result.containsKey("customAttribute"))
         assertFalse(result.containsKey("\$customAttribute"))
+    }
+
+    @Test
+    fun `mergeAttributes leaves the unprefixed key alone when a dollar key is set or removed`() {
+        val old = mapOf<String, Any>("name" to "a")
+
+        val overwritten = IdentityLogic.mergeAttributes(mapOf("\$name" to "b"), old, "2024-01-01")
+        val deleted = IdentityLogic.mergeAttributes(mapOf("\$name" to null), old, "2024-01-01")
+        val renamed = IdentityLogic.mergeAttributes(mapOf("\$a\$b" to "x", "\$" to "y"), old, "2024-01-01")
+
+        assertEquals("a", overwritten["name"])
+        assertEquals("a", deleted["name"])
+        assertEquals(setOf("name", "applicationInstalledAt"), renamed.keys)
     }
 
     @Test
