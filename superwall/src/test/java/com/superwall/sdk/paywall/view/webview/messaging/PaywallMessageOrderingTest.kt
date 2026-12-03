@@ -539,10 +539,156 @@ class PaywallMessageOrderingTest {
             assertEquals(1, delegate.evaluations.count { it.contains(TEMPLATE_VARIABLES) })
         }
 
+    @Test
+    fun aPageThatReloadsItselfWhileOpenIsToldItIsOpen() =
+        runTest {
+            Given("a paywall on screen whose page was told it is open") {
+                val delegate =
+                    RecordingDelegate(
+                        PaywallViewState(
+                            paywall = Paywall.stub().copy(paywalljsVersion = null),
+                            locale = "en-US",
+                            isPresented = true,
+                            lastOpen = Date(1),
+                        ),
+                    )
+                val handler = createHandler()
+                handler.messageHandler = delegate
+                handler.handle(PaywallMessage.PaywallOpen)
+                handler.handle(PaywallMessage.OnReady(paywallJsVersion = PAYWALL_JS_VERSION))
+                advanceUntilIdle()
+                assertEquals(1, delegate.evaluations.count { it.contains(PAYWALL_OPEN) })
+
+                When("the page reloads itself and pings again") {
+                    delegate.evaluations.clear()
+                    handler.handle(PaywallMessage.OnReady(paywallJsVersion = PAYWALL_JS_VERSION))
+                    advanceUntilIdle()
+
+                    Then("the new page is told the paywall is open, after its templates") {
+                        assertTemplatesPrecedeOpen(delegate.evaluations)
+                        assertEquals(1, delegate.evaluations.count { it.contains(PAYWALL_OPEN) })
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun aPageThatPingsBeforeTheOpenIsSentIsToldOnce() =
+        runTest {
+            Given("a paywall marked presented whose open has not been sent yet") {
+                val delegate =
+                    RecordingDelegate(
+                        PaywallViewState(
+                            paywall = Paywall.stub().copy(paywalljsVersion = null),
+                            locale = "en-US",
+                            isPresented = true,
+                        ),
+                    )
+                val handler = createHandler()
+                handler.messageHandler = delegate
+
+                When("the page pings first and the open follows") {
+                    handler.handle(PaywallMessage.OnReady(paywallJsVersion = PAYWALL_JS_VERSION))
+                    advanceUntilIdle()
+                    handler.handle(PaywallMessage.PaywallOpen)
+                    advanceUntilIdle()
+
+                    Then("the page is told paywall_open once") {
+                        assertEquals(1, delegate.evaluations.count { it.contains(PAYWALL_OPEN) })
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun aPaywallOpenedAndClosedBeforeThePageIsReadyTellsItNothing() =
+        runTest {
+            Given("a page that is still loading") {
+                val delegate =
+                    RecordingDelegate(
+                        PaywallViewState(
+                            paywall = Paywall.stub().copy(paywalljsVersion = null),
+                            locale = "en-US",
+                        ),
+                    )
+                val handler = createHandler()
+                handler.messageHandler = delegate
+
+                When("the paywall is presented and dismissed, and then the page pings") {
+                    delegate.updateState(PaywallViewState.Updates.SetPresentedAndFinished)
+                    delegate.updateState(PaywallViewState.Updates.SetLastOpen)
+                    handler.handle(PaywallMessage.PaywallOpen)
+                    delegate.updateState(PaywallViewState.Updates.CleanupAfterDestroy)
+                    handler.handle(PaywallMessage.PaywallClose)
+                    handler.handle(PaywallMessage.OnReady(paywallJsVersion = PAYWALL_JS_VERSION))
+                    advanceUntilIdle()
+
+                    Then("the page gets its templates and neither paywall_open nor paywall_close") {
+                        assertTrue(delegate.evaluations.indexOfMessage(TEMPLATE_VARIABLES) >= 0)
+                        assertEquals(-1, delegate.evaluations.indexOfMessage(PAYWALL_OPEN))
+                        assertEquals(-1, delegate.evaluations.indexOfMessage(PAYWALL_CLOSE))
+                    }
+                }
+            }
+        }
+
     private companion object {
         const val TEMPLATE_BUILD_MS = 500L
         const val PAYWALL_JS_VERSION = "3.0.0"
         const val TEMPLATE_VARIABLES = "template_variables"
         const val PAYWALL_OPEN = "paywall_open"
+        const val PAYWALL_CLOSE = "paywall_close"
     }
+
+    @Test
+    fun aPaywallDismissedWhileItsTemplatesBuildIsNotLeftOpen() =
+        runTest {
+            Given("a paywall presented before its page pinged") {
+                val state = PaywallViewState(paywall = Paywall.stub().copy(paywalljsVersion = null), locale = "en-US")
+                val delegate = RecordingDelegate(state)
+                val handler = createHandler()
+                handler.messageHandler = delegate
+                handler.handle(PaywallMessage.PaywallOpen)
+
+                When("the page pings and the paywall is dismissed while the templates build") {
+                    handler.handle(PaywallMessage.OnReady(paywallJsVersion = PAYWALL_JS_VERSION))
+                    handler.handle(PaywallMessage.PaywallClose)
+                    advanceUntilIdle()
+
+                    Then("the page gets its templates and is never told the paywall is open") {
+                        assertTrue(delegate.evaluations.indexOfMessage(TEMPLATE_VARIABLES) >= 0)
+                        assertTrue(
+                            "the dismissed page was told it is open: ${delegate.evaluations}",
+                            delegate.evaluations.indexOfMessage(PAYWALL_OPEN) < 0,
+                        )
+                        assertTrue(delegate.evaluations.indexOfMessage(PAYWALL_CLOSE) < 0)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun aCloseSentWhileItsOpenWaitsForTheTemplatesFollowsIt() =
+        runTest {
+            Given("a ready page whose templates are still being built") {
+                val state = PaywallViewState(paywall = Paywall.stub().copy(paywalljsVersion = null), locale = "en-US")
+                val delegate = RecordingDelegate(state)
+                val handler = createHandler()
+                handler.messageHandler = delegate
+                handler.handle(PaywallMessage.OnReady(paywallJsVersion = PAYWALL_JS_VERSION))
+
+                When("the paywall is opened and closed before they are in") {
+                    handler.handle(PaywallMessage.PaywallOpen)
+                    handler.handle(PaywallMessage.PaywallClose)
+                    advanceUntilIdle()
+
+                    Then("the page is told open, then close") {
+                        val open = delegate.evaluations.indexOfMessage(PAYWALL_OPEN)
+                        val close = delegate.evaluations.indexOfMessage(PAYWALL_CLOSE)
+                        assertTemplatesPrecedeOpen(delegate.evaluations)
+                        assertTrue("paywall_close (index $close) did not follow paywall_open (index $open)", open < close)
+                    }
+                }
+            }
+        }
 }

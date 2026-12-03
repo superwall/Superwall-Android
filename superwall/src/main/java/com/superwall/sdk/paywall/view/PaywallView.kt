@@ -888,6 +888,7 @@ class PaywallView internal constructor(
     }
 
     private suspend fun trackClose() {
+        webView.messageHandler.handle(PaywallMessage.PaywallClose)
         val trackedEvent =
             InternalSuperwallEvent.PaywallClose(
                 info,

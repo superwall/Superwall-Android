@@ -22,7 +22,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import org.threeten.bp.LocalDateTime
 import org.threeten.bp.ZoneOffset
-import com.superwall.sdk.utilities.isoString
+import com.superwall.sdk.utilities.isoUtcString
 import java.net.URI
 import java.net.URL
 import java.util.*
@@ -182,8 +182,8 @@ sealed class TrackingLogic {
                     is Map<*, *> -> value
                     is String, is Double, is Float, is Int, is Long, is Boolean -> value
                     is JsonElement -> value.convertFromJsonElement()
-                    is Date -> value.isoString()
-                    is LocalDateTime -> Date(value.atZone(ZoneOffset.UTC).toInstant().toEpochMilli()).isoString()
+                    is Date -> value.isoUtcString()
+                    is LocalDateTime -> Date(value.atZone(ZoneOffset.UTC).toInstant().toEpochMilli()).isoUtcString()
                     is URI -> value.toASCIIString()
                     is URL -> value.toUriOrNull()?.toASCIIString() ?: value.toString()
                     else ->
@@ -211,7 +211,7 @@ sealed class TrackingLogic {
                         (value as java.time.LocalDateTime).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
                     else -> return null
                 }
-            return Date(epochMillis).isoString()
+            return Date(epochMillis).isoUtcString()
         }
 
         private fun URL.toUriOrNull(): URI? =

@@ -1,6 +1,6 @@
 package com.superwall.sdk.models.serialization
 
-import com.superwall.sdk.utilities.isoString
+import com.superwall.sdk.utilities.isoUtcString
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -22,7 +22,7 @@ internal object UtcDateSerializer : KSerializer<Date> {
         encoder: Encoder,
         value: Date,
     ) {
-        encoder.encodeString(value.isoString())
+        encoder.encodeString(value.isoUtcString())
     }
 
     override fun deserialize(decoder: Decoder): Date = DateSerializer.deserialize(decoder)
