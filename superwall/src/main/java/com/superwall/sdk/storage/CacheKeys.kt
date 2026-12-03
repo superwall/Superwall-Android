@@ -8,6 +8,7 @@ import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.models.internal.WebRedemptionResponse
 import com.superwall.sdk.models.serialization.AnySerializer
+import com.superwall.sdk.models.serialization.UserAttributesSerializer
 import com.superwall.sdk.models.triggers.Experiment
 import com.superwall.sdk.models.triggers.ExperimentID
 import com.superwall.sdk.notifications.NotificationTokenLastSent
@@ -268,7 +269,7 @@ object UserAttributes : Storable<
         get() = SearchPathDirectory.USER_SPECIFIC_DOCUMENTS
 
     override val serializer: KSerializer<Map<String, Any>>
-        get() = MapSerializer(String.serializer(), AnySerializer)
+        get() = UserAttributesSerializer
 }
 
 object IntegrationAttributes : Storable<Map<com.superwall.sdk.models.attribution.AttributionProvider, String>> {
