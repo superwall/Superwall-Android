@@ -17,7 +17,7 @@ import org.junit.Test
 
 /**
  * Responses the Superwall services really sent when signing through emulated KMS (AWS Emulator and
- * moto), recorded in superwall/paywall-next `packages/response-signing/vectors/live-kms.json`.
+ * moto), recorded in superwall/paywall-next `packages/response-signing/testdata/live-kms.json`.
  * Copy that file into `src/test/resources/response-signing/`; don't edit it by hand.
  */
 class LiveResponseVectorsTest {
