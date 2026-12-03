@@ -188,6 +188,18 @@ class SuperwallOptions() {
     // Enables experimental device variables. These are subject to change. Defaults to `false`.
     var enableExperimentalDeviceVariables: Boolean = false
 
+    /**
+     * Derives `user.seed` from the ID passed to `identify(userId:)`. Defaults to `false`.
+     *
+     * When `false`, the seed is only derived from the user ID if Superwall has turned this on
+     * for your app. Set this before configuring the SDK.
+     *
+     * ID-derived seeds are numbers from 0 to 99, and the same ID always gets the same seed, on
+     * Android and iOS. Anonymous users keep their random seed until identified. Identifying the
+     * user who is already identified doesn't change their seed.
+     */
+    var enableUserIdSeed: Boolean = false
+
     // Configuration for printing to the console.
     class Logging() {
         constructor(definition: Logging.() -> Unit) : this() {
@@ -244,6 +256,7 @@ internal fun SuperwallOptions.toMap(): Map<String, Any> =
         "is_ad_consent_set" to isAdConsentSet,
         localeIdentifier?.let { "locale_identifier" to it },
         "is_game_controller_enabled" to isGameControllerEnabled,
+        "enable_user_id_seed" to enableUserIdSeed,
         "logging" to logging.toMap(),
         "test_mode_behavior" to testModeBehavior.name,
     ).toMap()

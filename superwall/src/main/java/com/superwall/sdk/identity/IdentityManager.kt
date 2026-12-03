@@ -37,6 +37,8 @@ class IdentityManager internal constructor(
 ) : IdentityContext {
     override val scope: CoroutineScope get() = ioScope
 
+    override val derivesSeedFromUserId: () -> Boolean = { options().enableUserIdSeed }
+
     private val identity get() = actor.state.value
 
     val appUserId: String? get() = identity.appUserId
