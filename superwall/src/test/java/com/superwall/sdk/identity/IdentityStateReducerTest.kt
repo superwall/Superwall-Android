@@ -93,6 +93,39 @@ class IdentityStateReducerTest {
         }
 
     @Test
+    fun `Identify - with a seed from the options takes it and waits for no config`() =
+        Given("an anonymous ready state") {
+            val state = readyState(seed = 42)
+
+            val result = When("Identify is applied with a seed") {
+                Updates.Identify("user-1", restoreAssignments = false, seed = 7).reduce(state)
+            }
+
+            Then("the seed is applied, in the attributes too") {
+                assertEquals(7, result.seed)
+                assertEquals(7, result.userAttributes[Keys.SEED])
+            }
+            And("nothing waits for the config") {
+                assertEquals(Phase.Ready, result.phase)
+                assertEquals(false, result.seedAwaitsConfig)
+            }
+        }
+
+    @Test
+    fun `Identify - with a seed from the options still waits for restored assignments`() =
+        Given("an anonymous ready state") {
+            val state = readyState()
+
+            val result = When("Identify is applied with a seed and restoreAssignments = true") {
+                Updates.Identify("user-1", restoreAssignments = true, seed = 7).reduce(state)
+            }
+
+            Then("only Assignments is pending") {
+                assertEquals(Phase.Pending(setOf(Pending.Assignments)), result.phase)
+            }
+        }
+
+    @Test
     fun `Identify - same userId is a no-op`() =
         Given("a logged-in state") {
             val state = readyState(appUserId = "user-1")
