@@ -148,7 +148,7 @@ class ConfigManagerTests {
                 val preload =
                     mockk<PaywallPreload> {
                         coEvery { preloadAllPaywalls(any(), any(), any()) } just Runs
-                        coEvery { preloadPaywallsByNames(any(), any(), any()) } just Runs
+                        coEvery { preloadPaywallsByNames(any(), any()) } just Runs
                         coEvery { removeUnusedPaywallVCsFromCache(any(), any()) } just Runs
                         every { invalidatePreloadFingerprint() } just Runs
                     }
@@ -191,7 +191,7 @@ class ConfigManagerTests {
                 val preload =
                     mockk<PaywallPreload> {
                         coEvery { preloadAllPaywalls(any(), any(), any()) } just Runs
-                        coEvery { preloadPaywallsByNames(any(), any(), any()) } just Runs
+                        coEvery { preloadPaywallsByNames(any(), any()) } just Runs
                         coEvery { removeUnusedPaywallVCsFromCache(any(), any()) } just Runs
                         every { invalidatePreloadFingerprint() } just Runs
                     }
