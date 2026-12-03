@@ -25,22 +25,17 @@ object IdentityLogic {
     ): MutableMap<String, Any> {
         val mergedAttributes = oldAttributes.toMutableMap()
 
-        for (entry in newAttributes.entries) {
-            val key = entry.key
-            if (key == "\$is_standard_event" || key == "\$application_installed_at") {
+        for ((key, value) in newAttributes) {
+            // Keys beginning with `$` are reserved for Superwall and dropped, as
+            // `setUserAttributes` documents and as on iOS. They used to be renamed without the `$`,
+            // so a paywall setting `$name` overwrote, or with a null value deleted, `name`.
+            if (key.startsWith("\$")) {
                 continue
             }
-
-            var transformedKey = key
-            if (transformedKey.startsWith("\$")) { // replace dollar signs
-                transformedKey = transformedKey.replace("\$", "")
-            }
-
-            val value = entry.value
             if (value != null) {
-                mergedAttributes[transformedKey] = value
+                mergedAttributes[key] = value
             } else {
-                mergedAttributes.remove(transformedKey)
+                mergedAttributes.remove(key)
             }
         }
 
@@ -76,17 +71,33 @@ object IdentityLogic {
     }
 
     /**
-     * Removes white spaces and new lines
+     * The characters trimmed from both ends of a user id: the same set as iOS's
+     * `CharacterSet.whitespacesAndNewlines` (Unicode `Zs`, `Zl` and `Zp`, U+0009 to U+000D, U+0085
+     * and U+200B), so the same id sanitizes to the same `appUserId` on both platforms.
+     */
+    private val userIdTrimmedCharacters: Set<Char> =
+        buildSet {
+            ('\u0009'..'\u000D').forEach(::add)
+            add('\u0020')
+            add('\u0085')
+            add('\u00A0')
+            add('\u1680')
+            ('\u2000'..'\u200B').forEach(::add)
+            add('\u2028')
+            add('\u2029')
+            add('\u202F')
+            add('\u205F')
+            add('\u3000')
+        }
+
+    /**
+     * Removes white spaces and new lines from both ends.
      *
      * - Returns: An optional `String` of the trimmed `userId`. This is `null`
      * if the `userId` is empty.
      */
     fun sanitize(userId: String): String? {
-        val userId = userId.trim()
-        return if (userId.isEmpty()) {
-            null
-        } else {
-            userId
-        }
+        val trimmed = userId.trim { it in userIdTrimmedCharacters }
+        return trimmed.ifEmpty { null }
     }
 }
