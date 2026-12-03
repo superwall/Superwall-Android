@@ -120,6 +120,13 @@ class PaywallMessageHandler(
     private val inFlightTemplateSends = mutableSetOf<Job>()
     private val queue: Queue<PendingLifecycle> = ConcurrentLinkedQueue()
 
+    // Whether the paywall was last opened and not closed since (guarded by lifecycleLock):
+    // a page that pings meanwhile, e.g. after reloading itself, is told it is open.
+    private var isPaywallOpen = false
+
+    // The last open or close on its way to the page (guarded by lifecycleLock).
+    private var lastLifecycleSend: Job? = null
+
     private fun launchTemplateSend(block: suspend () -> Unit) {
         synchronized(lifecycleLock) {
             launchTemplateSendLocked(block)
@@ -162,27 +169,37 @@ class PaywallMessageHandler(
 
     private fun sendLifecycleWhenReady(pending: PendingLifecycle) {
         synchronized(lifecycleLock) {
+            val isClose = pending.message is PaywallMessage.PaywallClose
+            // An open still queued was never sent, so the page doesn't know the paywall is open:
+            // a close takes that open back, and tells the page nothing. Sending both would also
+            // let the close go first, as the open only leaves the queue once the templates are in.
+            val tookBackOpen = isClose && queue.removeAll { it.message is PaywallMessage.PaywallOpen }
             if (messageHandler?.state?.paywall?.paywalljsVersion == null) {
-                queue.offer(pending)
+                if (!isClose) queue.offer(pending)
                 return
             }
-        }
-        ioScope.launch {
-            awaitInFlightTemplates()
-            if (!pending.shouldSend()) return@launch
-            // Reload nulls the version; an open that was already in flight must not
-            // land on the replacement document before it is ready.
-            val paywall = messageHandler?.state?.paywall ?: return@launch
-            if (paywall.paywalljsVersion == null) return@launch
-            if (pending.message is PaywallMessage.PaywallOpen) {
-                pass(
-                    eventName = SuperwallEvents.PaywallOpen.rawName,
-                    paywall = paywall,
-                    payload = presentationPayload(),
-                )
-            } else {
-                pass(eventName = SuperwallEvents.PaywallClose.rawName, paywall = paywall)
-            }
+            if (tookBackOpen) return
+            // Each send waits for the one before it, so a close can't overtake its open.
+            val previous = lastLifecycleSend
+            lastLifecycleSend =
+                ioScope.launch {
+                    previous?.join()
+                    awaitInFlightTemplates()
+                    if (!pending.shouldSend()) return@launch
+                    // Reload nulls the version; an open that was already in flight must not
+                    // land on the replacement document before it is ready.
+                    val paywall = messageHandler?.state?.paywall ?: return@launch
+                    if (paywall.paywalljsVersion == null) return@launch
+                    if (pending.message is PaywallMessage.PaywallOpen) {
+                        pass(
+                            eventName = SuperwallEvents.PaywallOpen.rawName,
+                            paywall = paywall,
+                            payload = presentationPayload(),
+                        )
+                    } else {
+                        pass(eventName = SuperwallEvents.PaywallClose.rawName, paywall = paywall)
+                    }
+                }
         }
     }
 
@@ -206,19 +223,25 @@ class PaywallMessageHandler(
             inFlightTemplateSends.toList().forEach { it.cancel() }
             inFlightTemplateSends.clear()
             queue.clear()
-            val state = messageHandler?.state
             messageHandler?.updateState(PaywallViewState.Updates.SetPaywallJsVersion(null))
-            if (state?.isPresented == true && !state.closedForBackground) {
-                val lastOpen = state.lastOpen
-                queue.offer(
-                    PendingLifecycle(PaywallMessage.PaywallOpen) {
-                        val current = messageHandler?.state
-                        current?.isPresented == true &&
-                            !current.closedForBackground &&
-                            current.lastOpen === lastOpen
-                    },
-                )
-            }
+            queueOpenIfPresentedLocked()
+        }
+    }
+
+    // Caller holds lifecycleLock. Queues paywall_open for the next ready page while
+    // the presentation is up, to be sent only if that presentation still is.
+    private fun queueOpenIfPresentedLocked() {
+        val state = messageHandler?.state
+        if (state?.isPresented == true && !state.closedForBackground) {
+            val lastOpen = state.lastOpen
+            queue.offer(
+                PendingLifecycle(PaywallMessage.PaywallOpen) {
+                    val current = messageHandler?.state
+                    current?.isPresented == true &&
+                        !current.closedForBackground &&
+                        current.lastOpen === lastOpen
+                },
+            )
         }
     }
 
@@ -273,27 +296,12 @@ class PaywallMessageHandler(
                     "!! PaywallMessageHandler: Ready !!",
                 )
                 synchronized(lifecycleLock) {
-                    val state = messageHandler?.state
-                    // A page that pings again reloaded itself (location.reload(), a live reload).
-                    // It forgot the paywall is open, so it's told again once its templates are in.
-                    // A reload the SDK starts goes through resetForWebViewReload instead.
-                    val reloadedWhileOpen =
-                        state?.paywall?.paywalljsVersion != null &&
-                            state.isPresented &&
-                            !state.closedForBackground
                     messageHandler?.updateState(
                         PaywallViewState.Updates.SetPaywallJsVersion(message.paywallJsVersion),
                     )
-                    if (reloadedWhileOpen && queue.none { it.message is PaywallMessage.PaywallOpen }) {
-                        val lastOpen = state?.lastOpen
-                        queue.offer(
-                            PendingLifecycle(PaywallMessage.PaywallOpen) {
-                                val current = messageHandler?.state
-                                current?.isPresented == true &&
-                                    !current.closedForBackground &&
-                                    current.lastOpen === lastOpen
-                            },
-                        )
+                    // A page that reloaded itself pings again: tell it the paywall is open.
+                    if (isPaywallOpen && queue.none { it.message is PaywallMessage.PaywallOpen }) {
+                        queueOpenIfPresentedLocked()
                     }
                     launchTemplateSendLocked {
                         didLoadWebView(paywall, loadedAt)
@@ -373,7 +381,14 @@ class PaywallMessageHandler(
 
             is PaywallMessage.PaywallOpen,
             is PaywallMessage.PaywallClose,
-            -> sendLifecycleWhenReady(PendingLifecycle(message))
+            -> {
+                // One critical section: a ping handled between the two would see the paywall
+                // open with no open queued, queue one, and the page would be told twice.
+                synchronized(lifecycleLock) {
+                    isPaywallOpen = message is PaywallMessage.PaywallOpen
+                    sendLifecycleWhenReady(PendingLifecycle(message))
+                }
+            }
 
             is PaywallMessage.BackButtonPressed ->
                 ioScope.launch {

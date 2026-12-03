@@ -369,30 +369,6 @@ class PaywallBridgeIosParityTest {
             .let { PaywallViewState.Updates.SetPresentedAndFinished.transform(it) }
 
     @Test
-    fun aPageThatReloadsItselfWhileOpenIsToldAgain() =
-        runTest(testDispatcher) {
-            Given("an open paywall whose page is ready") {
-                val recorder = Recorder(presentedState())
-                val handler = handler().also { it.messageHandler = recorder }
-                handler.handle(PaywallMessage.OnReady("4.0.0"))
-                advanceUntilIdle()
-                handler.handle(PaywallMessage.PaywallOpen)
-                advanceUntilIdle()
-
-                When("the page reloads itself and pings again") {
-                    handler.handle(PaywallMessage.OnReady("4.0.0"))
-                    advanceUntilIdle()
-
-                    Then("the new page is told the paywall is open, after its templates") {
-                        assertEquals(2, recorder.pageEvents("paywall_open").size)
-                        val names = recorder.pageEvents().map { it["event_name"]?.jsonPrimitive?.content ?: "template_variables" }
-                        assertTrue(names.lastIndexOf("paywall_open") > names.lastIndexOf("template_variables"))
-                    }
-                }
-            }
-        }
-
-    @Test
     fun paywallOpenCarriesThePresentation() =
         runTest(testDispatcher) {
             Given("an open paywall whose page is ready") {

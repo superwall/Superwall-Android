@@ -732,7 +732,20 @@ class SWWebView internal constructor(
         code: String,
         resultCallback: ((String?) -> Unit)?,
     ) {
-        evaluateJavascript(code, resultCallback)
+        // Messages are posted from coroutines, so one can arrive after the view is destroyed
+        // (paywall_close is sent while the paywall is being torn down) or after its renderer died.
+        // Neither may take the app down with it.
+        if (viewDestroyed) return
+        try {
+            evaluateJavascript(code, resultCallback)
+        } catch (e: Throwable) {
+            Logger.debug(
+                LogLevel.error,
+                LogScope.paywallView,
+                "Could not evaluate JS in the paywall's webview",
+                error = e,
+            )
+        }
     }
 
     override fun setup(

@@ -888,7 +888,6 @@ class PaywallView internal constructor(
     }
 
     private suspend fun trackClose() {
-        // Tells the page, so it can end a checkout or teleport it started, as on iOS.
         webView.messageHandler.handle(PaywallMessage.PaywallClose)
         val trackedEvent =
             InternalSuperwallEvent.PaywallClose(
