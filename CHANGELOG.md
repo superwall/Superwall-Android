@@ -5,6 +5,9 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 ## 2.11.1
 
 ## Fixes
+- Fixes the paywall page never being told that the paywall closed. The SDK advertises `paywall_close` to the page but never sent it, so the page's close handling, such as ending a custom store checkout, never ran on Android. The page is now told `paywall_close` when the paywall is dismissed or the app goes to the background, as it is told `paywall_open` when it shows again.
+- Fixes a paywall page that reloads itself while the paywall is on screen, for example with `location.reload()`, treating the paywall as not open. The page is now told `paywall_open` again once it is ready, as on iOS.
+- A paywall that is presented and dismissed before its page has loaded no longer tells the page it opened when the page finishes loading.
 - Fixes a paywall assignment counting as confirmed before the server had it. When the confirmation request failed, for example offline, the user was never counted in the experiment on the server, and the request was never sent again. An assignment is now confirmed only once the request succeeds, and is sent again the next time the paywall is shown. So `Superwall.getAssignments()` read straight after `confirmAllAssignments()` lists an assignment only once its confirmation has reached the server.
 - Fixes users being given a different variant of an experiment each time the config was fetched or the app restarted, until their assignment was confirmed. The variant a user is first given is now kept, and saved across launches, as on iOS.
 - Subscribed users with a config saved by an earlier launch now start from it straight away, whatever its `enableConfigRefresh` flag, and the SDK refreshes it in the background, as on iOS. They waited for the network, and offline had no config at all, so `register` couldn't show paywalls.
