@@ -19,4 +19,7 @@ interface IdentityContext : BaseContext<IdentityState, IdentityContext> {
     /** Install-scoped attributes (MMP `acquisition_*`) that every new identity keeps after a reset. */
     val installScopedAttributes: () -> Map<String, Any?>
     val notifyUserChange: ((Map<String, Any>) -> Unit)?
+
+    /** `SuperwallOptions.enableUserIdSeed`: seeds come from user ids whatever the config says. */
+    val derivesSeedFromUserId: () -> Boolean
 }

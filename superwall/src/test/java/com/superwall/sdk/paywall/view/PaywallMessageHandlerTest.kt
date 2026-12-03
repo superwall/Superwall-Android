@@ -224,7 +224,7 @@ class PaywallMessageHandlerTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun handler_paywallClose_queuesWhenNotReady() =
+    fun handler_paywallClose_beforeReady_isNotSentToThePage() =
         runTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
@@ -243,7 +243,7 @@ class PaywallMessageHandlerTest {
                         harness.handler.handle(PaywallMessage.PaywallClose)
                         advanceUntilIdle()
 
-                        Then("message is queued and not evaluated yet") {
+                        Then("it is not evaluated") {
                             assertTrue(harness.webUI.evaluateCalls.none { it.contains("paywall_close") })
                         }
                     }
@@ -252,10 +252,10 @@ class PaywallMessageHandlerTest {
                         harness.handler.handle(PaywallMessage.OnReady("3.2.1"))
                         advanceUntilIdle()
 
-                        Then("queued PaywallClose message is flushed") {
+                        Then("the page, never told the paywall is open, is not told it closed") {
                             assertTrue(
-                                "Expected paywall_close in evaluate calls: ${harness.webUI.evaluateCalls}",
-                                harness.webUI.evaluateCalls.any { it.contains("paywall_close") },
+                                "Expected no paywall_close in evaluate calls: ${harness.webUI.evaluateCalls}",
+                                harness.webUI.evaluateCalls.none { it.contains("paywall_close") },
                             )
                         }
                     }
