@@ -152,7 +152,7 @@ class ConfigManagerTest {
         val preload =
             mockk<PaywallPreload> {
                 coEvery { preloadAllPaywalls(any(), any(), any()) } just Runs
-                coEvery { preloadPaywallsByNames(any(), any(), any()) } just Runs
+                coEvery { preloadPaywallsByNames(any(), any()) } just Runs
                 coEvery { removeUnusedPaywallVCsFromCache(any(), any()) } just Runs
                 every { invalidatePreloadFingerprint() } just Runs
                 every { lastFingerprint } returns java.util.concurrent.atomic.AtomicReference(null)
@@ -567,7 +567,7 @@ class ConfigManagerTest {
             s.manager.preloadPaywallsByNames(setOf("evt"))
             advanceUntilIdle()
 
-            coVerify(exactly = 1) { s.preload.preloadPaywallsByNames(any(), eq(setOf("evt")), any()) }
+            coVerify(exactly = 1) { s.preload.preloadPaywallsByNames(any(), eq(setOf("evt"))) }
         }
 
     @Test
@@ -873,7 +873,7 @@ class ConfigManagerTest {
             // Reset the mock so we only count post-assignment preloads.
             io.mockk.clearMocks(s.preload, answers = false)
             coEvery { s.preload.preloadAllPaywalls(any(), any(), any()) } just Runs
-            coEvery { s.preload.preloadPaywallsByNames(any(), any(), any()) } just Runs
+            coEvery { s.preload.preloadPaywallsByNames(any(), any()) } just Runs
             coEvery { s.preload.removeUnusedPaywallVCsFromCache(any(), any()) } just Runs
             every { s.preload.invalidatePreloadFingerprint() } just Runs
 
@@ -1186,14 +1186,14 @@ class ConfigManagerTest {
             val names = setOf("evt")
             val job = launch { s.manager.preloadPaywallsByNames(names) }
             delay(50)
-            coVerify(exactly = 0) { s.preload.preloadPaywallsByNames(any(), any(), any()) }
+            coVerify(exactly = 0) { s.preload.preloadPaywallsByNames(any(), any()) }
 
             val cfg = Config.stub().copy(buildId = "preload-named")
             s.manager.applyRetrievedConfigForTesting(cfg)
             job.join()
             advanceUntilIdle()
 
-            coVerify(exactly = 1) { s.preload.preloadPaywallsByNames(eq(cfg), eq(names), any()) }
+            coVerify(exactly = 1) { s.preload.preloadPaywallsByNames(eq(cfg), eq(names)) }
         }
 
     @Test
@@ -1674,7 +1674,7 @@ class ConfigManagerTest {
                 },
                 preload = mockk(relaxed = true) {
                     coEvery { preloadAllPaywalls(any(), any(), any()) } just Runs
-                    coEvery { preloadPaywallsByNames(any(), any(), any()) } just Runs
+                    coEvery { preloadPaywallsByNames(any(), any()) } just Runs
                     coEvery { removeUnusedPaywallVCsFromCache(any(), any()) } just Runs
                 },
                 webRedeemer = mockk(relaxed = true),

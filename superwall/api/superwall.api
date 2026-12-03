@@ -2763,6 +2763,8 @@ public final class com/superwall/sdk/config/ConfigState$Retrying : com/superwall
 public final class com/superwall/sdk/config/PaywallPreload {
 	public static final field Companion Lcom/superwall/sdk/config/PaywallPreload$Companion;
 	public fun <init> (Lcom/superwall/sdk/config/PaywallPreload$Factory;Lcom/superwall/sdk/misc/IOScope;Lcom/superwall/sdk/storage/LocalStorage;Lcom/superwall/sdk/config/Assignments;Lcom/superwall/sdk/paywall/manager/PaywallManager;Lkotlin/jvm/functions/Function2;)V
+	public fun <init> (Lcom/superwall/sdk/config/PaywallPreload$Factory;Lcom/superwall/sdk/misc/IOScope;Lcom/superwall/sdk/storage/LocalStorage;Lcom/superwall/sdk/config/Assignments;Lcom/superwall/sdk/paywall/manager/PaywallManager;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lcom/superwall/sdk/config/PaywallPreload$Factory;Lcom/superwall/sdk/misc/IOScope;Lcom/superwall/sdk/storage/LocalStorage;Lcom/superwall/sdk/config/Assignments;Lcom/superwall/sdk/paywall/manager/PaywallManager;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAssignments ()Lcom/superwall/sdk/config/Assignments;
 	public final fun getFactory ()Lcom/superwall/sdk/config/PaywallPreload$Factory;
 	public final fun getPaywallManager ()Lcom/superwall/sdk/paywall/manager/PaywallManager;
@@ -2770,7 +2772,6 @@ public final class com/superwall/sdk/config/PaywallPreload {
 	public final fun getStorage ()Lcom/superwall/sdk/storage/LocalStorage;
 	public final fun preloadAllPaywalls (Lcom/superwall/sdk/models/config/Config;Landroid/content/Context;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun preloadAllPaywalls$default (Lcom/superwall/sdk/config/PaywallPreload;Lcom/superwall/sdk/models/config/Config;Landroid/content/Context;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public final fun preloadPaywallsByNames (Lcom/superwall/sdk/models/config/Config;Ljava/util/Set;Landroid/content/Context;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun preloadPaywallsByNames (Lcom/superwall/sdk/models/config/Config;Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

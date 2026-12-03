@@ -372,10 +372,11 @@ class PaywallPreloadTest {
                         assignments = assignments,
                         paywallManager = paywallManager,
                         track = {},
+                        ruleEvaluator = { mockk(relaxed = true) },
                     )
 
                 When("the placement's paywalls are preloaded") {
-                    preload.preloadPaywallsByNames(config, setOf("placement"), mockk())
+                    preload.preloadPaywallsByNames(config, setOf("placement"))
                     testDispatcher.scheduler.advanceUntilIdle()
 
                     Then("only the ALWAYS audience's paywall that isn't on screen is preloaded") {

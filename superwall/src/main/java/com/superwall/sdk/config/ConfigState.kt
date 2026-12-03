@@ -474,7 +474,7 @@ sealed class ConfigState {
             val eventNames: Set<String>,
         ) : Actions(exec@{
             val config = state.value.getConfig() ?: return@exec
-            paywallPreload.preloadPaywallsByNames(config, eventNames, context)
+            paywallPreload.preloadPaywallsByNames(config, eventNames)
         })
 
         object GetAssignments : Actions(exec@{

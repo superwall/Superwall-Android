@@ -11,6 +11,7 @@ import com.superwall.sdk.models.paywall.CacheKey
 import com.superwall.sdk.models.paywall.PaywallIdentifier
 import com.superwall.sdk.models.triggers.Trigger
 import com.superwall.sdk.paywall.manager.PaywallManager
+import com.superwall.sdk.paywall.presentation.rule_logic.expression_evaluator.ExpressionEvaluating
 import com.superwall.sdk.paywall.presentation.rule_logic.javascript.RuleEvaluator
 import com.superwall.sdk.paywall.request.ResponseIdentifiers
 import com.superwall.sdk.paywall.view.webview.WebviewChecker
@@ -22,14 +23,22 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicReference
 
-class PaywallPreload(
-    val factory: Factory,
-    val scope: IOScope,
-    val storage: LocalStorage,
-    val assignments: Assignments,
-    val paywallManager: PaywallManager,
-    private val track: suspend (InternalSuperwallEvent) -> Unit,
-) {
+class PaywallPreload
+    @JvmOverloads
+    constructor(
+        val factory: Factory,
+        val scope: IOScope,
+        val storage: LocalStorage,
+        val assignments: Assignments,
+        val paywallManager: PaywallManager,
+        private val track: suspend (InternalSuperwallEvent) -> Unit,
+        /**
+         * Evaluates audience filters when preloading by placement name, which has no `Context` to
+         * ask [Factory] for an evaluator with. Without one, each audience's preload behavior
+         * isn't applied there.
+         */
+        private val ruleEvaluator: (suspend () -> ExpressionEvaluating)? = null,
+    ) {
     interface Factory :
         RequestFactory,
         RuleAttributesFactory,
@@ -119,35 +128,14 @@ class PaywallPreload(
     suspend fun preloadPaywallsByNames(
         config: Config,
         eventNames: Set<String>,
-        context: Context,
     ) {
         val triggersToPreload = config.triggers.filter { eventNames.contains(it.eventName) }
         val triggerPaywallIdentifiers =
             getTreatmentPaywallIds(
                 config,
                 triggersToPreload.toSet(),
-                context,
             )
         preloadPaywalls(withoutPresentedPaywall(triggerPaywallIdentifiers))
-    }
-
-    @Deprecated(
-        "Pass a Context so each audience's preload behavior is applied.",
-        ReplaceWith("preloadPaywallsByNames(config, eventNames, context)"),
-    )
-    suspend fun preloadPaywallsByNames(
-        config: Config,
-        eventNames: Set<String>,
-    ) {
-        val triggersToPreload = config.triggers.filter { eventNames.contains(it.eventName) }.toSet()
-        val preloadableTriggers = ConfigLogic.filterTriggers(triggersToPreload, config.preloadingDisabled)
-        val paywallIds =
-            ConfigLogic.getActiveTreatmentPaywallIds(
-                preloadableTriggers,
-                storage.getConfirmedAssignments(),
-                assignments.unconfirmedAssignments,
-            )
-        preloadPaywalls(withoutPresentedPaywall(paywallIds))
     }
 
     // The paywall on screen is never preloaded again, which would rebuild its view (as on iOS).
@@ -222,16 +210,22 @@ class PaywallPreload(
     private suspend fun getTreatmentPaywallIds(
         config: Config,
         triggers: Set<Trigger>,
-        context: Context,
     ): Set<String> {
         val preloadableTriggers = ConfigLogic.filterTriggers(triggers, config.preloadingDisabled)
         if (preloadableTriggers.isEmpty()) return emptySet()
         val confirmedAssignments = storage.getConfirmedAssignments()
+        val expressionEvaluator =
+            ruleEvaluator?.invoke()
+                ?: return ConfigLogic.getActiveTreatmentPaywallIds(
+                    preloadableTriggers,
+                    confirmedAssignments,
+                    assignments.unconfirmedAssignments,
+                )
         return ConfigLogic.getAllActiveTreatmentPaywallIds(
             triggers = preloadableTriggers,
             confirmedAssignments = confirmedAssignments,
             unconfirmedAssignments = assignments.unconfirmedAssignments,
-            expressionEvaluator = factory.provideRuleEvaluator(context),
+            expressionEvaluator = expressionEvaluator,
         )
     }
 

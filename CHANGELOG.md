@@ -44,9 +44,6 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Fixes `PaywallInfo.localNotifications` listing notifications of a type the SDK can't schedule.
 - Fixes a product with a `null` composite ID getting the ID `"null"` instead of its store product ID.
 
-## Deprecations
-- `PaywallPreload.preloadPaywallsByNames(config, eventNames)` is deprecated. Use the overload that takes a `Context`, which applies each audience's preload behavior.
-
 ## 2.11.0
 
 ## Enhancements
