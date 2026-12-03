@@ -326,8 +326,12 @@ class PaywallMessageHandler(
             is PaywallMessage.PaywallOpen,
             is PaywallMessage.PaywallClose,
             -> {
-                synchronized(lifecycleLock) { isPaywallOpen = message is PaywallMessage.PaywallOpen }
-                sendLifecycleWhenReady(PendingLifecycle(message))
+                // One critical section: a ping handled between the two would see the paywall
+                // open with no open queued, queue one, and the page would be told twice.
+                synchronized(lifecycleLock) {
+                    isPaywallOpen = message is PaywallMessage.PaywallOpen
+                    sendLifecycleWhenReady(PendingLifecycle(message))
+                }
             }
 
             is PaywallMessage.BackButtonPressed ->
