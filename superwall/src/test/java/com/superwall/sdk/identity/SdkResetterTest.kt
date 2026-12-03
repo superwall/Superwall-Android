@@ -18,6 +18,7 @@ class SdkResetterTest {
     private fun resetter(clearStorage: () -> Unit = { steps += "storage" }) =
         SdkResetter(
             scope = IOScope(Dispatchers.Unconfined),
+            resetAssignments = { steps += "assignments" },
             clearStorage = clearStorage,
             clearPaywallCache = { steps += "paywallCache" },
             clearPresentationItems = { steps += "presentationItems" },
@@ -31,9 +32,9 @@ class SdkResetterTest {
         Given("a resetter") {
             When("the reset completes") {
                 resetter().completeReset()
-                Then("storage, paywall cache, presentation items, config and redemptions are cleared in order") {
+                Then("assignments, storage, paywall cache, presentation items, config and redemptions are cleared in order") {
                     assertEquals(
-                        listOf("storage", "paywallCache", "presentationItems", "config", "redemptions"),
+                        listOf("assignments", "storage", "paywallCache", "presentationItems", "config", "redemptions"),
                         steps,
                     )
                 }
@@ -49,7 +50,7 @@ class SdkResetterTest {
             When("the reset completes") {
                 resetter(clearStorage = { throw IllegalStateException("disk") }).completeReset()
                 Then("nothing after it runs and nothing is tracked, as before the move") {
-                    assertEquals(emptyList<String>(), steps)
+                    assertEquals(listOf("assignments"), steps)
                     assertEquals(emptyList<Trackable>(), tracked)
                 }
             }

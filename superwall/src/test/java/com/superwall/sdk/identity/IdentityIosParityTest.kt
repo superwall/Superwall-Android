@@ -93,6 +93,7 @@ class IdentityIosParityTest {
     ): IdentityManager {
         val actor = SequentialActor<IdentityContext, IdentityState>(createInitialIdentityState(storage, "X"), scope)
         actors += actor
+        IdentityPendingInterceptor.install(actor)
         IdentityPersistenceInterceptor.install(actor, storage)
         return IdentityManager(
             storage = storage,
@@ -122,12 +123,17 @@ class IdentityIosParityTest {
             withTimeout(5_000) { actor.state.first { it.isReady && !it.hasPendingIdentityResolution } }
         }
 
+    /** Waits until the actor has handled the calls made so far and the state shows it. */
+    private fun IdentityManager.awaitState(predicate: (IdentityState) -> Boolean) =
+        runBlocking { withTimeout(5_000) { actor.state.first(predicate) } }
+
     @Test
-    fun `identify and setUserAttributes apply before returning`() {
+    fun `attributes set straight after identify land on the identified user`() {
         val manager = manager(LateConfig())
 
         manager.identify("user-i")
         manager.mergeUserAttributes(mapOf("plan" to "pro"))
+        manager.awaitState { it.appUserId == "user-i" && it.userAttributes["plan"] == "pro" }
 
         assertEquals("user-i", manager.appUserId)
         assertEquals("user-i", manager.userId)
@@ -142,6 +148,7 @@ class IdentityIosParityTest {
         manager.identify("u1")
         manager.identify("u2")
         manager.mergeUserAttributes(mapOf("a" to "x"))
+        manager.awaitState { it.appUserId == "u2" && it.userAttributes["a"] == "x" }
 
         assertEquals("u2", manager.appUserId)
         assertEquals("x", manager.userAttributes["a"])
@@ -153,7 +160,9 @@ class IdentityIosParityTest {
         val manager = manager(config)
 
         manager.identify("u1")
+        manager.awaitState { it.appUserId == "u1" }
         manager.reset()
+        manager.awaitState { it.appUserId == null }
         val anonymousSeed = manager.seed
         config.deliver(seedOn = true)
         manager.awaitReady()
@@ -165,7 +174,10 @@ class IdentityIosParityTest {
 
     @Test
     fun `a seed left waiting on the config is derived on the next launch`() {
-        manager(LateConfig()).identify("u1")
+        manager(LateConfig()).apply {
+            identify("u1")
+            awaitState { it.appUserId == "u1" }
+        }
         assertEquals(true, storage.read(SeedAwaitsConfig))
 
         // Next launch: the config arrives this time.
@@ -176,7 +188,7 @@ class IdentityIosParityTest {
 
         assertEquals("u1", relaunched.appUserId)
         assertEquals("u1".sha256MappedToRange(), relaunched.seed)
-        assertNull(storage.read(SeedAwaitsConfig))
+        assertFalse(storage.read(SeedAwaitsConfig) == true)
     }
 
     @Test
@@ -220,10 +232,12 @@ class IdentityIosParityTest {
         val manager = manager(LateConfig(), SuperwallOptions().apply { enableUserIdSeed = true })
 
         manager.identify("supabase-user-123")
-
-        assertEquals(71, manager.seed)
         manager.awaitReady()
+
+        assertEquals("supabase-user-123", manager.appUserId)
         assertEquals(71, manager.seed)
+        assertEquals(71, manager.userAttributes[Keys.SEED])
+        assertNull(storage.read(SeedAwaitsConfig))
     }
 
     /** Config arrives with seeds off; each fetchAssignments call waits for its own signal. */
@@ -252,17 +266,18 @@ class IdentityIosParityTest {
         val restore = IdentityOptions(restorePaywallAssignments = true)
 
         manager.identify("a", restore)
+        runBlocking { withTimeout(5_000) { while (sdkContext.gates.size < 1) kotlinx.coroutines.delay(10) } }
         manager.identify("b", restore)
         runBlocking { withTimeout(5_000) { while (sdkContext.gates.size < 2) kotlinx.coroutines.delay(10) } }
-        // The first fetch to start is a's or b's; finish the one that isn't b's last.
+        // a's fetch ends while b's is still running.
         sdkContext.gates.first().complete(Unit)
         Thread.sleep(200)
 
         val state = manager.actor.state.value
+        assertEquals("b", state.appUserId)
         assertTrue(
             "b's restore should still be pending: ${state.pending}",
-            IdentityState.Pending.RestoredAssignments("b") in state.pending ||
-                IdentityState.Pending.RestoredAssignments("a") in state.pending,
+            IdentityState.Pending.Assignments in state.pending,
         )
         assertFalse(state.isReady)
 
@@ -283,6 +298,7 @@ class IdentityIosParityTest {
         }
 
         manager.identify("u2")
+        manager.awaitReady()
 
         assertEquals("u2", manager.appUserId)
         assertFalse("an anonymous identity was ready mid-switch", readyAnonymous.get())

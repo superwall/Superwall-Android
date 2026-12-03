@@ -62,6 +62,7 @@ import com.superwall.sdk.delegate.subscription_controller.PurchaseController
 import com.superwall.sdk.identity.IdentityContext
 import com.superwall.sdk.identity.IdentityInfo
 import com.superwall.sdk.identity.IdentityManager
+import com.superwall.sdk.identity.IdentityPendingInterceptor
 import com.superwall.sdk.identity.IdentityPersistenceInterceptor
 import com.superwall.sdk.identity.IdentityState
 import com.superwall.sdk.identity.createInitialIdentityState
@@ -471,6 +472,7 @@ class DependencyContainer internal constructor(
     internal val sdkResetter: SdkResetter by lazy {
         SdkResetter(
             scope = ioScope,
+            resetAssignments = { assignments.reset() },
             clearStorage = { storage.reset() },
             clearPaywallCache = { paywallManager.resetCache() },
             clearPresentationItems = { presentationCoordinator.presentationItems.reset() },
@@ -821,6 +823,7 @@ class DependencyContainer internal constructor(
         val identityActor = SequentialActor<IdentityContext, IdentityState>(initialIdentity)
 
         // DebugInterceptor.install(identityActor, name = "Identity")
+        IdentityPendingInterceptor.install(identityActor)
         IdentityPersistenceInterceptor.install(identityActor, storage)
 
         val sdkContext: SdkContext =
@@ -929,6 +932,7 @@ class DependencyContainer internal constructor(
                 backgroundScope = ioScope,
                 track = { trackEvent(it) },
                 republishAdConsentIfChanged = { adConsentPublisher.republishIfChanged() },
+                flushEvents = { eventsQueue.flushInternal() },
             )
 
         debugManager =
