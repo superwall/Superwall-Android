@@ -176,7 +176,7 @@ import com.superwall.sdk.store.transactions.TransactionDependencies
 import com.superwall.sdk.store.transactions.TransactionManager
 import com.superwall.sdk.store.transactions.notifications.TrialReminderLogic
 import com.superwall.sdk.utilities.ErrorTracker
-import com.superwall.sdk.utilities.isoTimestampUtc
+import com.superwall.sdk.utilities.isoUtcString
 import com.superwall.sdk.utilities.trackError
 import com.superwall.sdk.web.DeepLinkReferrer
 import com.superwall.sdk.web.WebPaywallRedeemer
@@ -1244,7 +1244,7 @@ class DependencyContainer internal constructor(
                 "X-Entitlement-Status" to entitlements.status.value.headerValue,
                 "X-Entitlements" to entitlements.active.joinToString(",") { it.id },
                 "Content-Type" to "application/json",
-                "X-Current-Time" to isoTimestampUtc(),
+                "X-Current-Time" to Date().isoUtcString(),
                 "X-Retry-Count" to configManager.configRetryCount.get().toString(),
                 "X-Static-Config-Build-Id" to (configManager.config?.buildId ?: ""),
             )

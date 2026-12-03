@@ -10,7 +10,7 @@ import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.models.entitlements.headerValue
 import com.superwall.sdk.network.device.identifier
 import com.superwall.sdk.network.session.CustomHttpUrlConnection
-import com.superwall.sdk.utilities.isoTimestampUtc
+import com.superwall.sdk.utilities.isoUtcString
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -76,7 +76,7 @@ class RequestConstructionTest {
         try {
             for (zone in listOf("UTC", "America/Los_Angeles", "Asia/Kolkata")) {
                 TimeZone.setDefault(TimeZone.getTimeZone(zone))
-                assertEquals(zone, "2025-11-30T12:00:00.000Z", isoTimestampUtc(instant))
+                assertEquals(zone, "2025-11-30T12:00:00.000Z", instant.isoUtcString())
             }
         } finally {
             TimeZone.setDefault(previous)

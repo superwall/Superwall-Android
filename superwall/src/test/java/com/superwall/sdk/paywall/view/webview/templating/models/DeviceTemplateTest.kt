@@ -5,6 +5,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.UUID
@@ -91,7 +93,21 @@ class DeviceTemplateTest {
         assertEquals("Pixel 6", dictionary["deviceModel"])
         assertEquals(-480.0, dictionary["timezoneOffset"])
         assertEquals(false, dictionary["isLowPowerModeEnabled"])
-        assertEquals(listOf("feature1", "feature2"), dictionary["capabilities"])
+        assertEquals("feature1,feature2", dictionary["capabilities"])
+    }
+
+    @Test
+    fun `template keys match iOS, with the old Android keys kept for one release`() {
+        val dictionary = createSampleDeviceTemplate().toDictionary(json)
+
+        for (key in listOf("platformWrapper", "platformWrapperVersion", "capabilitiesConfig", "totalReviewRequests", "activeEntitlementObjects")) {
+            assertTrue("missing $key", dictionary.containsKey(key))
+        }
+        assertEquals(dictionary["platformWrapper"], dictionary["platform_wrapper"])
+        assertEquals(dictionary["platformWrapperVersion"], dictionary["platform_wrapper_version"])
+        assertEquals(dictionary["capabilitiesConfig"], dictionary["capabilities_config"])
+        assertEquals(dictionary["totalReviewRequests"], dictionary["reviewRequestCount"])
+        assertFalse("null values are left out", dictionary.values.any { it == null })
     }
 
     @Test
@@ -174,6 +190,6 @@ class DeviceTemplateTest {
                 json.encodeToString(DeviceTemplate.serializer(), template),
             )
 
-        assertEquals(legacyRoundTrip, direct)
+        assertEquals(legacyRoundTrip.filterValues { it != null }, direct.filterKeys { it in legacyRoundTrip })
     }
 }

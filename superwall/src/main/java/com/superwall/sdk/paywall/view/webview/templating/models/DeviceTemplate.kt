@@ -1,6 +1,13 @@
 package com.superwall.sdk.paywall.view.webview.templating.models
 
+import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.storage.core_data.toNullableTypedMap
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -49,6 +56,7 @@ data class DeviceTemplate(
     val localDateTime: String,
     val isSandbox: String,
     val activeEntitlements: List<String>,
+    /** Deprecated key, kept for one release: use [activeEntitlementObjects]. */
     val activeEntitlementsObject: List<Map<String, String>>,
     val subscriptionStatus: String?,
     val activeProducts: List<String>,
@@ -58,17 +66,60 @@ data class DeviceTemplate(
     val appBuildString: String,
     val appBuildStringNumber: Int?,
     val interfaceStyleMode: String,
-    @SerialName("capabilities") val capabilities: List<String>,
-    @SerialName("capabilities_config") val capabilitiesConfig: JsonElement,
-    @SerialName("platform_wrapper") val platformWrapper: String,
-    @SerialName("platform_wrapper_version") val platformWrapperVersion: String,
+    /** Sent as a comma-separated string, as on iOS. */
+    @SerialName("capabilities")
+    @Serializable(with = CommaSeparatedListSerializer::class)
+    val capabilities: List<String>,
+    @SerialName("capabilitiesConfig") val capabilitiesConfig: JsonElement,
+    @SerialName("platformWrapper") val platformWrapper: String,
+    @SerialName("platformWrapperVersion") val platformWrapperVersion: String,
     val deviceTier: String,
-    val reviewRequestCount: Int,
+    @SerialName("totalReviewRequests") val reviewRequestCount: Int,
     val kotlinVersion: String,
     val storeFrontCountryCode: String? = null,
     @SerialName("adUserDataConsent") val adUserDataConsent: String = "granted",
     @SerialName("adPersonalizationConsent") val adPersonalizationConsent: String = "granted",
     @SerialName("adConsentSource") val adConsentSource: String = "default",
+    /** The active entitlements in full, as iOS's `activeEntitlementObjects`. */
+    val activeEntitlementObjects: List<Entitlement> = emptyList(),
+    /** The kind of device (`phone`, `tablet`, `tv`, `car`, `watch` or `vr`). */
+    val interfaceType: String? = null,
 ) {
-    fun toDictionary(json: Json): Map<String, Any> = json.encodeToJsonElement(serializer(), this).jsonObject.toNullableTypedMap()
+    /**
+     * The template as the paywall reads it. The keys match iOS. A `null` value is left out, as on
+     * iOS. Until the next major release the snake_case keys Android used to send are sent too.
+     */
+    fun toDictionary(json: Json): Map<String, Any> {
+        val dictionary =
+            json
+                .encodeToJsonElement(serializer(), this)
+                .jsonObject
+                .toNullableTypedMap()
+                .filterValues { it != null }
+        val legacy =
+            mapOf(
+                "platform_wrapper" to dictionary["platformWrapper"],
+                "platform_wrapper_version" to dictionary["platformWrapperVersion"],
+                "capabilities_config" to dictionary["capabilitiesConfig"],
+                "reviewRequestCount" to dictionary["totalReviewRequests"],
+            ).filterValues { it != null }
+        @Suppress("UNCHECKED_CAST")
+        return (dictionary + legacy) as Map<String, Any>
+    }
+}
+
+/** A list of strings sent as one comma-separated string. */
+internal object CommaSeparatedListSerializer : KSerializer<List<String>> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("CommaSeparatedList", PrimitiveKind.STRING)
+
+    override fun serialize(
+        encoder: Encoder,
+        value: List<String>,
+    ) {
+        encoder.encodeString(value.joinToString(","))
+    }
+
+    override fun deserialize(decoder: Decoder): List<String> =
+        decoder.decodeString().split(",").filter { it.isNotEmpty() }
 }

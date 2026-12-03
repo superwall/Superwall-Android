@@ -64,6 +64,7 @@ import com.superwall.sdk.storage.TotalPaywallViews
 import com.superwall.sdk.storage.core_data.convertToJsonElement
 import com.superwall.sdk.utilities.DateUtils
 import com.superwall.sdk.utilities.dateFormat
+import com.superwall.sdk.utilities.isoUtcString
 import com.superwall.sdk.utilities.withErrorTracking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
@@ -400,8 +401,9 @@ class DeviceHelper internal constructor(
     val urlScheme: String
         get() = context.packageName
 
+    /** ISO 8601 in UTC with milliseconds, for example `2023-11-14T22:13:20.123Z`, as on iOS. */
     val appInstalledAtString: String
-        get() = dateFormat(DateUtils.SIMPLE).format(appInstallDate)
+        get() = appInstallDate.isoUtcString()
 
     val appInstalledAtMillis: Long
         get() = appInstallDate.time
@@ -492,6 +494,7 @@ class DeviceHelper internal constructor(
         val dateFormatter = dateFormat(DateUtils.yyyy_MM_dd)
         val timeFormatter = dateFormat(DateUtils.HH_mm_ss)
         val dateTimeFormatter = dateFormat(DateUtils.ISO_SECONDS)
+        val utcDateTimeFormatter = dateFormat(DateUtils.ISO_SECONDS_TIMEZONE)
 
         fun SimpleDateFormat.formatIn(timeZone: TimeZone): String {
             this.timeZone = timeZone
@@ -505,7 +508,7 @@ class DeviceHelper internal constructor(
             localDate = dateFormatter.formatIn(localTimeZone),
             utcTime = timeFormatter.formatIn(utcTimeZone),
             localTime = timeFormatter.formatIn(localTimeZone),
-            utcDateTime = dateTimeFormatter.formatIn(utcTimeZone),
+            utcDateTime = utcDateTimeFormatter.formatIn(utcTimeZone),
             localDateTime = dateTimeFormatter.formatIn(localTimeZone),
             daysSinceInstall = daysSinceInstall,
             minutesSinceInstall = minutesSinceInstall,
@@ -653,16 +656,19 @@ class DeviceHelper internal constructor(
             identityInfo.appUserId ?: "",
             identityInfo.aliasId,
             locale,
-            ((TimeZone.getDefault().rawOffset) / 1000).toString(),
+            preferredLocaleIdentifier,
+            // The current offset, so a daylight saving change rebuilds the template.
+            timezoneOffsetSeconds.toString(),
             radioType,
             interfaceStyle,
             if (interfaceStyleOverride == null) "automatic" else "manual",
             fontSize.toString(),
             fontScale.toString(),
             isLowPowerModeEnabled,
+            // Every field, since activeEntitlementObjects carries renewal and expiry details.
             factory.activeEntitlements()
                 .sortedBy { it.id }
-                .joinToString(",") { "${it.id}:${it.type.raw}" },
+                .joinToString(",") { it.toString() },
             subscriptionStatusString ?: "null",
             factory.activeProductIds().sorted().joinToString(","),
             isFirstAppOpen.toString(),
@@ -693,14 +699,14 @@ class DeviceHelper internal constructor(
             osVersion = osVersion,
             deviceModel = model,
             deviceLocale = locale,
-            preferredLocale = locale,
+            preferredLocale = preferredLocaleIdentifier,
             deviceLanguageCode = languageCode,
-            preferredLanguageCode = languageCode,
+            preferredLanguageCode = preferredLanguageCode,
             regionCode = regionCode,
-            preferredRegionCode = regionCode,
+            preferredRegionCode = preferredRegionCode,
             deviceCurrencyCode = currencyCode,
             deviceCurrencySymbol = currencySymbol,
-            timezoneOffset = (TimeZone.getDefault().rawOffset) / 1000,
+            timezoneOffset = timezoneOffsetSeconds,
             radioType = radioType,
             interfaceStyle = interfaceStyle,
             fontSize = fontSize,
@@ -747,6 +753,8 @@ class DeviceHelper internal constructor(
             adUserDataConsent = adConsent.consent.adUserData.raw,
             adPersonalizationConsent = adConsent.consent.adPersonalization.raw,
             adConsentSource = adConsent.source.raw,
+            activeEntitlementObjects = factory.activeEntitlements().toList(),
+            interfaceType = interfaceType,
         )
     }
 
@@ -766,8 +774,9 @@ class DeviceHelper internal constructor(
                         .also { templateCache.set(CachedTemplate(fingerprint, it)) }
                 }
 
+            // A null value is left out, as on iOS.
             @Suppress("UNCHECKED_CAST")
-            (base + volatileFields.asOverlay()) as Map<String, Any>
+            (base + volatileFields.asOverlay()).filterValues { it != null } as Map<String, Any>
         }.toResult()
             .map {
                 val enriched =
@@ -900,8 +909,13 @@ class DeviceHelper internal constructor(
     }
 }
 
+/**
+ * Pads each number in a version to three digits, for example `1.2.3-beta.4` to
+ * `001.002.003-beta.004`, as iOS does: empty components are skipped (`1..2` is `001.002`), and a
+ * component that isn't a whole number in ASCII digits, or doesn't fit in 64 bits, is `000`.
+ */
 internal fun String.asPadded(): String {
-    val components = split("-")
+    val components = split("-").filter { it.isNotEmpty() }
     if (components.isEmpty()) {
         return ""
     }
@@ -912,36 +926,28 @@ internal fun String.asPadded(): String {
     // If there is a "beta" part...
     if (components.size > 1) {
         // Separate out the number from the name, e.g. beta.1 -> [beta, 1]
-        val appendixComponents = components[1].split(".")
-        appendix = "-" + appendixComponents[0]
+        val appendixComponents = components[1].split(".").filter { it.isNotEmpty() }
+        appendixComponents.firstOrNull()?.let { name ->
+            appendix = "-$name"
 
-        var appendixVersion = ""
-
-        // Pad beta number and add to appendix
-        if (appendixComponents.size > 1) {
-            appendixVersion =
-                String.format(Locale.US, "%03d", appendixComponents[1].toIntOrNull() ?: 0)
-            appendix += ".$appendixVersion"
+            // Pad beta number and add to appendix
+            if (appendixComponents.size > 1) {
+                appendix += "." + appendixComponents[1].paddedVersionNumber()
+            }
         }
     }
 
     // Separate out the version numbers.
-    val versionComponents = versionNumber.split(".")
-    var newVersion = ""
-    if (versionComponents.isNotEmpty()) {
-        val major = String.format(Locale.US, "%03d", versionComponents[0].toIntOrNull() ?: 0)
-        newVersion += major
-    }
-    if (versionComponents.size > 1) {
-        val minor = String.format(Locale.US, "%03d", versionComponents[1].toIntOrNull() ?: 0)
-        newVersion += ".$minor"
-    }
-    if (versionComponents.size > 2) {
-        val patch = String.format(Locale.US, "%03d", versionComponents[2].toIntOrNull() ?: 0)
-        newVersion += ".$patch"
-    }
+    val versionComponents = versionNumber.split(".").filter { it.isNotEmpty() }
+    return versionComponents
+        .take(3)
+        .joinToString(".") { it.paddedVersionNumber() } + appendix
+}
 
-    newVersion += appendix
-
-    return newVersion
+/** The component as a number padded to three digits, or `000` if it isn't one. */
+private fun String.paddedVersionNumber(): String {
+    val digits = removePrefix("+")
+    val number =
+        if (digits.isNotEmpty() && digits.all { it in '0'..'9' }) digits.toLongOrNull() else null
+    return String.format(Locale.US, "%03d", number ?: 0L)
 }
