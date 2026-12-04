@@ -9,8 +9,15 @@ import com.superwall.sdk.store.abstractions.product.receipt.LatestPeriodType
 import com.superwall.sdk.store.abstractions.product.receipt.LatestSubscriptionState
 import kotlinx.serialization.Contextual
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import java.util.*
 
 /**
@@ -122,7 +129,9 @@ data class Entitlement(
     @SerialName("store")
     val store: Store? = null,
 ) {
-    @Serializable
+    // Not coerced to a default: a product granting an entitlement of a type this SDK doesn't
+    // know is dropped, as on iOS.
+    @Serializable(with = TypeSerializer::class)
     enum class Type(
         val raw: String,
     ) {
@@ -131,6 +140,22 @@ data class Entitlement(
          */
         @SerialName("SERVICE_LEVEL")
         SERVICE_LEVEL("SERVICE_LEVEL"),
+    }
+
+    internal object TypeSerializer : KSerializer<Type> {
+        override val descriptor: SerialDescriptor =
+            PrimitiveSerialDescriptor("com.superwall.sdk.models.entitlements.Entitlement.Type", PrimitiveKind.STRING)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: Type,
+        ) = encoder.encodeString(value.raw)
+
+        override fun deserialize(decoder: Decoder): Type {
+            val raw = decoder.decodeString()
+            return Type.values().firstOrNull { it.raw == raw }
+                ?: throw SerializationException("Unsupported entitlement type $raw")
+        }
     }
 
     /**

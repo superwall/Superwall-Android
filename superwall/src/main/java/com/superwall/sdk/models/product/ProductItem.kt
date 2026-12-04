@@ -4,6 +4,7 @@ import com.superwall.sdk.logger.LogLevel
 import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.models.entitlements.Entitlement
+import com.superwall.sdk.models.serialization.decodeEachOrDrop
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -18,11 +19,15 @@ import kotlinx.serialization.descriptors.listSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonEncoder
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
@@ -226,7 +231,7 @@ object PlayStoreProductSerializer : KSerializer<PlayStoreProduct> {
         val store =
             try {
                 Store.fromValue(
-                    jsonObject["store"]?.jsonPrimitive?.content
+                    jsonObject["store"].stringOrNull()
                         ?: throw SerializationException("Store is missing"),
                 )
             } catch (throwable: Throwable) {
@@ -234,18 +239,14 @@ object PlayStoreProductSerializer : KSerializer<PlayStoreProduct> {
                 Store.PLAY_STORE
             }
         val productIdentifier =
-            jsonObject["product_identifier"]?.jsonPrimitive?.content
-                ?: jsonObject["product"]
-                    ?.jsonObject
-                    ?.get("product_identifier")
-                    ?.jsonPrimitive
-                    ?.content
+            jsonObject["product_identifier"].stringOrNull()
+                ?: (jsonObject["product"] as? JsonObject)?.get("product_identifier").stringOrNull()
                 ?: throw SerializationException("product_identifier is missing")
         val basePlanIdentifier =
-            jsonObject["base_plan_identifier"]?.jsonPrimitive?.content ?: ""
+            jsonObject["base_plan_identifier"].stringOrNull() ?: ""
         val offerJsonObject =
             jsonObject["offer"] as? JsonObject
-        val type = offerJsonObject?.get("type")?.jsonPrimitive?.content
+        val type = offerJsonObject?.get("type").stringOrNull()
 
         val offer =
             when (type) {
@@ -253,7 +254,7 @@ object PlayStoreProductSerializer : KSerializer<PlayStoreProduct> {
                 "NO_OFFER" -> Offer.NoOffer
                 "SPECIFIED" -> {
                     val offerIdentifier =
-                        offerJsonObject["offer_identifier"]?.jsonPrimitive?.content
+                        offerJsonObject?.get("offer_identifier").stringOrNull()
                             ?: throw SerializationException("offer_identifier is missing")
                     Offer.Specified(offerIdentifier = offerIdentifier)
                 }
@@ -317,20 +318,17 @@ object StoreProductSerializer : KSerializer<ProductItem.StoreProductType> {
                 ?: throw SerializationException("This class can be loaded only by Json")
         val jsonObject = jsonDecoder.decodeJsonElement().jsonObject
         val storeValue =
-            jsonObject["store"]?.jsonPrimitive?.content
-                ?: jsonObject["product"]
-                    ?.jsonObject
-                    ?.get("store")
-                    ?.jsonPrimitive
-                    ?.content
+            jsonObject["store"].stringOrNull()
+                ?: (jsonObject["product"] as? JsonObject)?.get("store").stringOrNull()
                 ?: throw SerializationException("Store is missing")
-        val store =
-            try {
-                Store.fromValue(storeValue)
-            } catch (throwable: Throwable) {
-                Store.PLAY_STORE
-            }
+        val store = Store.fromValue(storeValue)
         val json = jsonDecoder.json
+        if (store == Store.OTHER && storeValue != Store.OTHER.name) {
+            // A store this SDK doesn't know (not the literal OTHER, which the backend sends for
+            // custom store products) can't be bought, so it never becomes a Custom product.
+            val product = json.decodeFromJsonElement(UnknownStoreProduct.serializer(), jsonObject)
+            return ProductItem.StoreProductType.Other(product)
+        }
         return when (store) {
             Store.PLAY_STORE -> {
                 val product = json.decodeFromJsonElement(PlayStoreProductSerializer, jsonObject)
@@ -483,23 +481,18 @@ object ProductItemSerializer : KSerializer<ProductItem> {
 
         // API responses use reference_name; serialized cache entries use product.
         val name =
-            jsonObject["reference_name"]?.jsonPrimitive?.content
-                ?: jsonObject["product"]?.jsonPrimitive?.content
+            jsonObject["reference_name"].stringOrNull()
+                ?: jsonObject["product"].stringOrNull()
                 ?: ""
         val storeProductJsonObject =
-            jsonObject["store_product"]?.jsonObject
+            jsonObject["store_product"] as? JsonObject
                 ?: throw SerializationException("Missing store_product")
-        val entitlements =
-            jsonObject["entitlements"]
-                ?.jsonArray
-                ?.map {
-                    Json.decodeFromJsonElement<Entitlement>(it)
-                }?.toSet() ?: emptySet()
+        val entitlements = jsonInput.json.decodeEntitlements(jsonObject["entitlements"]).toSet()
 
         val storeProductType =
             jsonInput.json.decodeFromJsonElement(StoreProductSerializer, storeProductJsonObject)
 
-        val compositeIdFromJson = jsonObject["sw_composite_product_id"]?.jsonPrimitive?.content
+        val compositeIdFromJson = jsonObject["sw_composite_product_id"].stringOrNull()
         val compositeId =
             compositeIdFromJson
                 ?: when (storeProductType) {
@@ -520,6 +513,28 @@ object ProductItemSerializer : KSerializer<ProductItem> {
     }
 }
 
+/**
+ * The string content of a JSON primitive, or `null` for a missing value, JSON `null` or a
+ * non-primitive (`jsonPrimitive.content` turns JSON `null` into the string "null").
+ */
+internal fun JsonElement?.stringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
+
+/**
+ * Decodes a product's entitlements with the decoding [Json] (so unknown keys are ignored). A
+ * missing or `null` list is empty. An entitlement that can't be decoded, such as one with a type
+ * this SDK doesn't know, fails the product, which the product list then drops, as iOS does: a
+ * product shouldn't be offered with only some of the entitlements it grants.
+ */
+internal fun Json.decodeEntitlements(element: JsonElement?): List<Entitlement> =
+    when (element) {
+        null, is JsonNull -> emptyList()
+        is JsonArray -> element.map { decodeFromJsonElement(Entitlement.serializer(), it) }
+        else -> throw SerializationException("Expected a list of entitlements, got $element")
+    }
+
+/**
+ * Decodes a list of products, dropping the ones that can't be decoded.
+ */
 object ProductItemsDeserializer : KSerializer<List<ProductItem>> {
     override val descriptor: SerialDescriptor =
         listSerialDescriptor(ProductItem.serializer().descriptor)
@@ -535,23 +550,10 @@ object ProductItemsDeserializer : KSerializer<List<ProductItem>> {
         // Ensure we're working with JsonDecoder and thus can navigate the JSON structure
         require(decoder is JsonDecoder) // This line ensures we have a JsonDecoder
 
-        // Decode the entire document as JsonElement
-        val productsV2Element = decoder.decodeJsonElement().jsonArray
-
-        // Use a mutable list to collect valid ProductItem instances
-        val validProducts = mutableListOf<ProductItem>()
-
-        // Process each product in the array
-        for (productElement in productsV2Element) {
-            try {
-                val product = Json.decodeFromJsonElement<ProductItem>(productElement)
-                validProducts.add(product)
-            } catch (e: SerializationException) {
-                // Catch and ignore items that cannot be deserialized due to unknown store types or other issues
-                // Log the error or handle it as needed
-            }
+        return when (val element = decoder.decodeJsonElement()) {
+            is JsonNull -> emptyList()
+            is JsonArray -> decoder.json.decodeEachOrDrop(ProductItem.serializer(), element)
+            else -> throw SerializationException("Expected a list of products, got $element")
         }
-
-        return validProducts
     }
 }

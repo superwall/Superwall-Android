@@ -816,6 +816,7 @@ class DependencyContainer internal constructor(
                 track = {
                     trackEvent(it)
                 },
+                ruleEvaluator = { evaluator },
             )
 
         // Identity actor setup
