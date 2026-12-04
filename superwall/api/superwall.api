@@ -2631,6 +2631,7 @@ public final class com/superwall/sdk/config/ConfigLogic {
 	public final fun chooseAssignments (Ljava/util/Set;Ljava/util/Map;)Lcom/superwall/sdk/config/ConfigLogic$AssignmentOutcome;
 	public final fun chooseVariant (Ljava/util/List;Lkotlin/jvm/functions/Function1;)Lcom/superwall/sdk/models/triggers/Experiment$Variant;
 	public static synthetic fun chooseVariant$default (Lcom/superwall/sdk/config/ConfigLogic;Ljava/util/List;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/superwall/sdk/models/triggers/Experiment$Variant;
+	public final fun extractAllEntitlementsByProductId (Lcom/superwall/sdk/models/config/Config;)Ljava/util/Map;
 	public final fun extractEntitlementsByProductId (Ljava/util/List;)Ljava/util/Map;
 	public final fun extractEntitlementsByProductIdFromCrossplatform (Ljava/util/List;)Ljava/util/Map;
 	public final fun filterTriggers (Ljava/util/Set;Lcom/superwall/sdk/models/config/PreloadingDisabled;)Ljava/util/Set;
@@ -2762,6 +2763,8 @@ public final class com/superwall/sdk/config/ConfigState$Retrying : com/superwall
 public final class com/superwall/sdk/config/PaywallPreload {
 	public static final field Companion Lcom/superwall/sdk/config/PaywallPreload$Companion;
 	public fun <init> (Lcom/superwall/sdk/config/PaywallPreload$Factory;Lcom/superwall/sdk/misc/IOScope;Lcom/superwall/sdk/storage/LocalStorage;Lcom/superwall/sdk/config/Assignments;Lcom/superwall/sdk/paywall/manager/PaywallManager;Lkotlin/jvm/functions/Function2;)V
+	public fun <init> (Lcom/superwall/sdk/config/PaywallPreload$Factory;Lcom/superwall/sdk/misc/IOScope;Lcom/superwall/sdk/storage/LocalStorage;Lcom/superwall/sdk/config/Assignments;Lcom/superwall/sdk/paywall/manager/PaywallManager;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lcom/superwall/sdk/config/PaywallPreload$Factory;Lcom/superwall/sdk/misc/IOScope;Lcom/superwall/sdk/storage/LocalStorage;Lcom/superwall/sdk/config/Assignments;Lcom/superwall/sdk/paywall/manager/PaywallManager;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAssignments ()Lcom/superwall/sdk/config/Assignments;
 	public final fun getFactory ()Lcom/superwall/sdk/config/PaywallPreload$Factory;
 	public final fun getPaywallManager ()Lcom/superwall/sdk/paywall/manager/PaywallManager;
@@ -5545,6 +5548,7 @@ public final class com/superwall/sdk/models/config/PaywallConfig$ProductConfig$C
 public final class com/superwall/sdk/models/config/PreloadingDisabled {
 	public static final field Companion Lcom/superwall/sdk/models/config/PreloadingDisabled$Companion;
 	public fun <init> (ZLjava/util/Set;)V
+	public synthetic fun <init> (ZLjava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
 	public final fun component2 ()Ljava/util/Set;
 	public final fun copy (ZLjava/util/Set;)Lcom/superwall/sdk/models/config/PreloadingDisabled;
@@ -7520,6 +7524,7 @@ public final class com/superwall/sdk/models/postback/PostbackProductIdentifier$C
 
 public final class com/superwall/sdk/models/postback/PostbackRequest {
 	public static final field Companion Lcom/superwall/sdk/models/postback/PostbackRequest$Companion;
+	public fun <init> ()V
 	public fun <init> (Ljava/util/List;Ljava/lang/Integer;)V
 	public synthetic fun <init> (Ljava/util/List;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/List;

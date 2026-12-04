@@ -1,5 +1,6 @@
 package com.superwall.sdk.models.triggers
 
+import com.superwall.sdk.models.serialization.IntegralIntSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -12,6 +13,7 @@ data class VariantOption(
     @SerialName("variant_id")
     var id: String,
     @SerialName("percentage")
+    @Serializable(with = IntegralIntSerializer::class)
     var percentage: Int,
     @SerialName("paywall_identifier")
     var paywallId: String? = null,
