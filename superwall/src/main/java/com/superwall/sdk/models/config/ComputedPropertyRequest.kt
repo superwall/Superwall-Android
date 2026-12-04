@@ -1,5 +1,6 @@
 package com.superwall.sdk.models.config
 
+import com.superwall.sdk.models.serialization.LenientListSerializer
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -114,3 +115,11 @@ data class ComputedPropertyRequest(
         }
     }
 }
+
+/**
+ * Decodes computed property requests, dropping the ones that can't be decoded (such as one with a
+ * type this SDK doesn't know), as iOS does. A `null` list is empty.
+ */
+internal object ComputedPropertyRequestsSerializer : LenientListSerializer<ComputedPropertyRequest>(
+    ComputedPropertyRequest.serializer(),
+)

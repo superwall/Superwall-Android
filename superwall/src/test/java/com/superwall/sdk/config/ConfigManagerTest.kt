@@ -16,6 +16,9 @@ import com.superwall.sdk.models.config.RawFeatureFlag
 import com.superwall.sdk.models.enrichment.Enrichment
 import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
+import com.superwall.sdk.models.product.AppStoreProduct
+import com.superwall.sdk.models.product.CrossplatformProduct
+import com.superwall.sdk.models.product.ProductItem
 import com.superwall.sdk.models.triggers.Trigger
 import com.superwall.sdk.models.triggers.TriggerPreloadBehavior
 import com.superwall.sdk.models.triggers.TriggerRule
@@ -672,72 +675,56 @@ class ConfigManagerTest {
         }
 
     @Test
-    fun `applyConfig populates entitlements from products and productsV3`() =
+    fun `applyConfig replaces product entitlements with the union of products and productsV3`() =
         runTest(timeout = 30.seconds) {
-            val productMap = mapOf("p1" to setOf<com.superwall.sdk.models.entitlements.Entitlement>())
-            val crossplatformMap = mapOf("p2" to setOf<com.superwall.sdk.models.entitlements.Entitlement>())
-            io.mockk.mockkObject(ConfigLogic)
-            try {
-                every { ConfigLogic.extractEntitlementsByProductId(any()) } returns productMap
-                every { ConfigLogic.extractEntitlementsByProductIdFromCrossplatform(any()) } returns crossplatformMap
-                every { ConfigLogic.getTriggersByEventName(any()) } returns emptyMap()
+            val e1 = Entitlement("e1")
+            val e2 = Entitlement("e2")
+            val e3 = Entitlement("e3")
+            val legacy =
+                ProductItem(
+                    compositeId = "p1",
+                    name = "",
+                    type =
+                        ProductItem.StoreProductType.AppStore(
+                            AppStoreProduct(productIdentifier = "p1"),
+                        ),
+                    entitlements = setOf(e1),
+                )
 
-                val entitlements = mockk<Entitlements>(relaxed = true).also {
+            fun v3(
+                id: String,
+                entitlement: Entitlement,
+            ) = CrossplatformProduct(
+                compositeId = id,
+                storeProduct = CrossplatformProduct.StoreProduct.AppStore(id),
+                entitlements = listOf(entitlement),
+                name = "",
+            )
+            val entitlements =
+                mockk<Entitlements>(relaxed = true).also {
                     every { it.status } returns kotlinx.coroutines.flow.MutableStateFlow(SubscriptionStatus.Unknown)
                     every { it.entitlementsByProductId } returns emptyMap()
                 }
-                val configWithV3 =
-                    Config.stub().copy(productsV3 = listOf(mockk(relaxed = true)))
-                val s =
-                    setup(
-                        backgroundScope,
-                        networkConfig = Either.Success(configWithV3),
-                        entitlementsOverride = entitlements,
-                    )
+            val config =
+                Config.stub().copy(
+                    products = listOf(legacy),
+                    productsV3 = listOf(v3("p1", e2), v3("p2", e3), v3("p2", e1)),
+                )
+            val s =
+                setup(
+                    backgroundScope,
+                    networkConfig = Either.Success(config),
+                    entitlementsOverride = entitlements,
+                )
 
-                s.manager.fetchConfiguration()
-                s.manager.configState.first { it is ConfigState.Retrieved }
-                advanceUntilIdle()
+            s.manager.fetchConfiguration()
+            s.manager.configState.first { it is ConfigState.Retrieved }
+            advanceUntilIdle()
 
-                verify(exactly = 1) { entitlements.addEntitlementsByProductId(productMap) }
-                verify(exactly = 1) { entitlements.addEntitlementsByProductId(crossplatformMap) }
-            } finally {
-                io.mockk.unmockkObject(ConfigLogic)
+            verify(exactly = 1) {
+                entitlements.setEntitlementsByProductId(mapOf("p1" to setOf(e1, e2), "p2" to setOf(e3, e1)))
             }
-        }
-
-    @Test
-    fun `applyConfig skips crossplatform entitlements when productsV3 is null`() =
-        runTest(timeout = 30.seconds) {
-            io.mockk.mockkObject(ConfigLogic)
-            try {
-                val productMap = mapOf("p1" to setOf<com.superwall.sdk.models.entitlements.Entitlement>())
-                every { ConfigLogic.extractEntitlementsByProductId(any()) } returns productMap
-                every { ConfigLogic.extractEntitlementsByProductIdFromCrossplatform(any()) } returns emptyMap()
-                every { ConfigLogic.getTriggersByEventName(any()) } returns emptyMap()
-
-                val entitlements = mockk<Entitlements>(relaxed = true).also {
-                    every { it.status } returns kotlinx.coroutines.flow.MutableStateFlow(SubscriptionStatus.Unknown)
-                    every { it.entitlementsByProductId } returns emptyMap()
-                }
-                val s =
-                    setup(
-                        backgroundScope,
-                        networkConfig = Either.Success(Config.stub().copy(productsV3 = null)),
-                        entitlementsOverride = entitlements,
-                    )
-
-                s.manager.fetchConfiguration()
-                s.manager.configState.first { it is ConfigState.Retrieved }
-                advanceUntilIdle()
-
-                verify(exactly = 1) { entitlements.addEntitlementsByProductId(productMap) }
-                verify(exactly = 0) {
-                    ConfigLogic.extractEntitlementsByProductIdFromCrossplatform(any())
-                }
-            } finally {
-                io.mockk.unmockkObject(ConfigLogic)
-            }
+            verify(exactly = 0) { entitlements.addEntitlementsByProductId(any()) }
         }
 
     @Test

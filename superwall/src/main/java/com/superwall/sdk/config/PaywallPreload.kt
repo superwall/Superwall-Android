@@ -11,6 +11,7 @@ import com.superwall.sdk.models.paywall.CacheKey
 import com.superwall.sdk.models.paywall.PaywallIdentifier
 import com.superwall.sdk.models.triggers.Trigger
 import com.superwall.sdk.paywall.manager.PaywallManager
+import com.superwall.sdk.paywall.presentation.rule_logic.expression_evaluator.ExpressionEvaluating
 import com.superwall.sdk.paywall.presentation.rule_logic.javascript.RuleEvaluator
 import com.superwall.sdk.paywall.request.ResponseIdentifiers
 import com.superwall.sdk.paywall.view.webview.WebviewChecker
@@ -22,14 +23,22 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicReference
 
-class PaywallPreload(
-    val factory: Factory,
-    val scope: IOScope,
-    val storage: LocalStorage,
-    val assignments: Assignments,
-    val paywallManager: PaywallManager,
-    private val track: suspend (InternalSuperwallEvent) -> Unit,
-) {
+class PaywallPreload
+    @JvmOverloads
+    constructor(
+        val factory: Factory,
+        val scope: IOScope,
+        val storage: LocalStorage,
+        val assignments: Assignments,
+        val paywallManager: PaywallManager,
+        private val track: suspend (InternalSuperwallEvent) -> Unit,
+        /**
+         * Evaluates audience filters when preloading by placement name, which has no `Context` to
+         * ask [Factory] for an evaluator with. Without one, each audience's preload behavior
+         * isn't applied there.
+         */
+        private val ruleEvaluator: (suspend () -> ExpressionEvaluating)? = null,
+    ) {
     interface Factory :
         RequestFactory,
         RuleAttributesFactory,
@@ -92,7 +101,7 @@ class PaywallPreload(
                                 unconfirmedAssignments = assignments.unconfirmedAssignments,
                                 expressionEvaluator = expressionEvaluator,
                             )
-                        preloadPaywalls(paywallIdentifiers = prioritizedIds)
+                        preloadPaywalls(paywallIdentifiers = withoutPresentedPaywall(prioritizedIds))
                         remainingTriggers = triggers - prioritizedTriggers
 
                         // Delay before preloading the rest to avoid resource contention.
@@ -109,12 +118,13 @@ class PaywallPreload(
                         expressionEvaluator = expressionEvaluator,
                     )
 
-                preloadPaywalls(paywallIdentifiers = paywallIds)
+                preloadPaywalls(paywallIdentifiers = withoutPresentedPaywall(paywallIds))
                 currentPreloadingTask = null
             }
     }
 
-    // Preloads paywalls referenced by the provided triggers.
+    // Preloads paywalls referenced by the provided triggers, applying each audience's preload
+    // behavior as preloadAllPaywalls does.
     suspend fun preloadPaywallsByNames(
         config: Config,
         eventNames: Set<String>,
@@ -125,8 +135,20 @@ class PaywallPreload(
                 config,
                 triggersToPreload.toSet(),
             )
-        preloadPaywalls(triggerPaywallIdentifiers)
+        preloadPaywalls(withoutPresentedPaywall(triggerPaywallIdentifiers))
     }
+
+    // The paywall on screen is never preloaded again, which would rebuild its view (as on iOS).
+    private fun withoutPresentedPaywall(paywallIds: Set<String>): Set<String> {
+        val presented = presentedPaywallId() ?: return paywallIds
+        return paywallIds - presented
+    }
+
+    private fun presentedPaywallId(): PaywallIdentifier? =
+        paywallManager.currentView
+            ?.state
+            ?.paywall
+            ?.identifier
 
     // Preloads paywalls referenced by triggers.
     private suspend fun preloadPaywalls(paywallIdentifiers: Set<String>) {
@@ -185,17 +207,25 @@ class PaywallPreload(
         }
     }
 
-    private fun getTreatmentPaywallIds(
+    private suspend fun getTreatmentPaywallIds(
         config: Config,
         triggers: Set<Trigger>,
     ): Set<String> {
         val preloadableTriggers = ConfigLogic.filterTriggers(triggers, config.preloadingDisabled)
         if (preloadableTriggers.isEmpty()) return emptySet()
         val confirmedAssignments = storage.getConfirmedAssignments()
-        return ConfigLogic.getActiveTreatmentPaywallIds(
-            preloadableTriggers,
-            confirmedAssignments,
-            assignments.unconfirmedAssignments,
+        val expressionEvaluator =
+            ruleEvaluator?.invoke()
+                ?: return ConfigLogic.getActiveTreatmentPaywallIds(
+                    preloadableTriggers,
+                    confirmedAssignments,
+                    assignments.unconfirmedAssignments,
+                )
+        return ConfigLogic.getAllActiveTreatmentPaywallIds(
+            triggers = preloadableTriggers,
+            confirmedAssignments = confirmedAssignments,
+            unconfirmedAssignments = assignments.unconfirmedAssignments,
+            expressionEvaluator = expressionEvaluator,
         )
     }
 
@@ -207,11 +237,7 @@ class PaywallPreload(
         oldConfig: Config,
         newConfig: Config,
     ) {
-        val presentedPaywallId =
-            paywallManager.currentView
-                ?.state
-                ?.paywall
-                ?.identifier
+        val presentedPaywallId = presentedPaywallId()
 
         val toRemove =
             (changedPaywallIds(oldConfig, newConfig) - presentedPaywallId).filterNotNull()
