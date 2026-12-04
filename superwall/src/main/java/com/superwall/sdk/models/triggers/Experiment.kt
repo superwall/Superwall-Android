@@ -1,5 +1,6 @@
 package com.superwall.sdk.models.triggers
 
+import com.superwall.sdk.models.serialization.FallbackEnumSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -21,7 +22,7 @@ data class Experiment(
         @SerialName("paywall_identifier")
         val paywallId: String?,
     ) {
-        @Serializable
+        @Serializable(with = VariantTypeSerializer::class)
         enum class VariantType {
             @SerialName("TREATMENT")
             TREATMENT,
@@ -30,6 +31,13 @@ data class Experiment(
             HOLDOUT,
         }
     }
+
+    // A variant type this SDK doesn't know is a treatment, as on iOS.
+    internal object VariantTypeSerializer : FallbackEnumSerializer<Variant.VariantType>(
+        serialName = "com.superwall.sdk.models.triggers.Experiment.Variant.VariantType",
+        values = Variant.VariantType.values(),
+        fallback = Variant.VariantType.TREATMENT,
+    )
 
     companion object {
         fun presentById(id: String) =

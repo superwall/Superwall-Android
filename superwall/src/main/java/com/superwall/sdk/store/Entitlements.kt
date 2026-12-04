@@ -147,4 +147,12 @@ class Entitlements(
         update(EntitlementsState.Updates.AddProductEntitlements(idToEntitlements))
         persist(StoredEntitlementsByProductId, snapshot.entitlementsByProduct)
     }
+
+    /**
+     * Replaces the entitlements associated with product IDs with the config's, and persists them.
+     */
+    internal fun setEntitlementsByProductId(idToEntitlements: Map<String, Set<Entitlement>>) {
+        update(EntitlementsState.Updates.ConfigProductEntitlementsReceived(idToEntitlements))
+        persist(StoredEntitlementsByProductId, snapshot.entitlementsByProduct)
+    }
 }

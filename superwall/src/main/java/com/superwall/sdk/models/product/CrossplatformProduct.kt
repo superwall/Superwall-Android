@@ -4,6 +4,7 @@ import com.superwall.sdk.logger.LogLevel
 import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.models.entitlements.Entitlement
+import com.superwall.sdk.models.serialization.LenientListSerializer
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -20,7 +21,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -206,16 +206,12 @@ object PlayStoreSerializer : KSerializer<CrossplatformProduct.StoreProduct.PlayS
         val jsonObject = jsonDecoder.decodeJsonElement() as JsonObject
 
         val productIdentifier =
-            jsonObject["product_identifier"]?.jsonPrimitive?.content
-                ?: jsonObject["product"]
-                    ?.jsonObject
-                    ?.get("product_identifier")
-                    ?.jsonPrimitive
-                    ?.content
+            jsonObject["product_identifier"].stringOrNull()
+                ?: (jsonObject["product"] as? JsonObject)?.get("product_identifier").stringOrNull()
                 ?: throw SerializationException("product_identifier is missing")
-        val basePlanIdentifier = jsonObject["base_plan_identifier"]?.jsonPrimitive?.content ?: ""
+        val basePlanIdentifier = jsonObject["base_plan_identifier"].stringOrNull() ?: ""
         val offerJsonObject = jsonObject["offer"] as? JsonObject
-        val type = offerJsonObject?.get("type")?.jsonPrimitive?.content
+        val type = offerJsonObject?.get("type").stringOrNull()
 
         val offer =
             when (type) {
@@ -223,7 +219,7 @@ object PlayStoreSerializer : KSerializer<CrossplatformProduct.StoreProduct.PlayS
                 "NO_OFFER" -> Offer.NoOffer
                 "SPECIFIED" -> {
                     val offerIdentifier =
-                        offerJsonObject["offer_identifier"]?.jsonPrimitive?.content
+                        offerJsonObject?.get("offer_identifier").stringOrNull()
                             ?: throw SerializationException("offer_identifier is missing")
                     Offer.Specified(offerIdentifier = offerIdentifier)
                 }
@@ -258,7 +254,7 @@ object AppStoreSerializer : KSerializer<CrossplatformProduct.StoreProduct.AppSto
                 ?: throw SerializationException("This class can be loaded only by Json")
         val jsonObject = jsonDecoder.decodeJsonElement() as JsonObject
 
-        val productIdentifier = jsonObject["product_identifier"]?.jsonPrimitive?.content ?: ""
+        val productIdentifier = jsonObject["product_identifier"].stringOrNull() ?: ""
 
         return CrossplatformProduct.StoreProduct.AppStore(productIdentifier)
     }
@@ -292,12 +288,12 @@ object StripeSerializer : KSerializer<CrossplatformProduct.StoreProduct.Stripe> 
         val jsonObject = jsonDecoder.decodeJsonElement() as JsonObject
 
         val environment =
-            jsonObject["environment"]?.jsonPrimitive?.content
+            jsonObject["environment"].stringOrNull()
                 ?: throw SerializationException("environment is missing")
         val productId =
-            jsonObject["product_identifier"]?.jsonPrimitive?.content
+            jsonObject["product_identifier"].stringOrNull()
                 ?: throw SerializationException("product_identifier is missing")
-        val trialDays = jsonObject["trial_days"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+        val trialDays = jsonObject["trial_days"].stringOrNull()?.toIntOrNull() ?: 0
         val meta = jsonObject["meta"] as? JsonObject ?: JsonObject(emptyMap())
 
         return CrossplatformProduct.StoreProduct.Stripe(environment, productId, trialDays, meta)
@@ -332,12 +328,12 @@ object PaddleSerializer : KSerializer<CrossplatformProduct.StoreProduct.Paddle> 
         val jsonObject = jsonDecoder.decodeJsonElement() as JsonObject
 
         val environment =
-            jsonObject["environment"]?.jsonPrimitive?.content
+            jsonObject["environment"].stringOrNull()
                 ?: throw SerializationException("environment is missing")
         val productId =
-            jsonObject["product_identifier"]?.jsonPrimitive?.content
+            jsonObject["product_identifier"].stringOrNull()
                 ?: throw SerializationException("product_identifier is missing")
-        val trialDays = jsonObject["trial_days"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+        val trialDays = jsonObject["trial_days"].stringOrNull()?.toIntOrNull() ?: 0
         val meta = jsonObject["meta"] as? JsonObject ?: JsonObject(emptyMap())
 
         return CrossplatformProduct.StoreProduct.Paddle(environment, productId, trialDays, meta)
@@ -369,7 +365,7 @@ object CustomSerializer : KSerializer<CrossplatformProduct.StoreProduct.Custom> 
         val jsonObject = jsonDecoder.decodeJsonElement() as JsonObject
 
         val productId =
-            jsonObject["product_identifier"]?.jsonPrimitive?.content
+            jsonObject["product_identifier"].stringOrNull()
                 ?: throw SerializationException("product_identifier is missing")
 
         return CrossplatformProduct.StoreProduct.Custom(productId)
@@ -400,8 +396,8 @@ object OtherSerializer : KSerializer<CrossplatformProduct.StoreProduct.Other> {
                 ?: throw SerializationException("This class can be loaded only by Json")
         val jsonObject = jsonDecoder.decodeJsonElement() as JsonObject
 
-        val storeType = jsonObject["store"]?.jsonPrimitive?.content ?: "OTHER"
-        val productId = jsonObject["product_identifier"]?.jsonPrimitive?.content ?: "unknown"
+        val storeType = jsonObject["store"].stringOrNull() ?: "OTHER"
+        val productId = jsonObject["product_identifier"].stringOrNull() ?: "unknown"
 
         return CrossplatformProduct.StoreProduct.Other(storeType, productId)
     }
@@ -433,20 +429,15 @@ object CrossplatformProductSerializer : KSerializer<CrossplatformProduct> {
         val jsonObject = jsonInput.decodeJsonElement().jsonObject
 
         val compositeId =
-            jsonObject["sw_composite_product_id"]?.jsonPrimitive?.content ?: ""
+            jsonObject["sw_composite_product_id"].stringOrNull() ?: ""
         val storeProductJsonObject =
-            jsonObject["store_product"]?.jsonObject
+            jsonObject["store_product"] as? JsonObject
                 ?: throw SerializationException("Missing store_product")
-        val entitlements =
-            jsonObject["entitlements"]
-                ?.jsonArray
-                ?.map {
-                    decoder.json.decodeFromJsonElement<Entitlement>(it)
-                } ?: emptyList()
+        val entitlements = decoder.json.decodeEntitlements(jsonObject["entitlements"])
 
         val storeProduct =
             try {
-                val storeType = storeProductJsonObject["store"]?.jsonPrimitive?.content
+                val storeType = storeProductJsonObject["store"].stringOrNull()
                 when (storeType) {
                     "PLAY_STORE" -> decoder.json.decodeFromJsonElement<CrossplatformProduct.StoreProduct.PlayStore>(storeProductJsonObject)
                     "APP_STORE" -> decoder.json.decodeFromJsonElement<CrossplatformProduct.StoreProduct.AppStore>(storeProductJsonObject)
@@ -466,7 +457,7 @@ object CrossplatformProductSerializer : KSerializer<CrossplatformProduct> {
                     else ->
                         CrossplatformProduct.StoreProduct.Other(
                             storeType ?: "OTHER",
-                            storeProductJsonObject["product_identifier"]?.jsonPrimitive?.content ?: "unknown",
+                            storeProductJsonObject["product_identifier"].stringOrNull() ?: "unknown",
                         )
                 }
             } catch (e: SerializationException) {
@@ -477,7 +468,7 @@ object CrossplatformProductSerializer : KSerializer<CrossplatformProduct> {
                     jsonObject,
                     e,
                 )
-                val id = storeProductJsonObject["store"]?.jsonPrimitive?.content
+                val id = storeProductJsonObject["store"].stringOrNull()
                 // Fallback to Other if deserialization fails
                 CrossplatformProduct.StoreProduct.Other("OTHER", id ?: "unknown")
             }
@@ -490,3 +481,8 @@ object CrossplatformProductSerializer : KSerializer<CrossplatformProduct> {
         )
     }
 }
+
+/** Decodes a list of products, dropping the ones that can't be decoded, as iOS does. */
+internal object CrossplatformProductsSerializer : LenientListSerializer<CrossplatformProduct>(
+    CrossplatformProduct.serializer(),
+)
