@@ -3,8 +3,10 @@ package com.superwall.sdk.config
 import com.superwall.sdk.models.assignment.Assignment
 import com.superwall.sdk.models.config.Config
 import com.superwall.sdk.models.config.PreloadingDisabled
+import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.events.EventData
 import com.superwall.sdk.models.paywall.Paywall
+import com.superwall.sdk.models.product.CrossplatformProduct
 import com.superwall.sdk.models.triggers.*
 import com.superwall.sdk.paywall.presentation.rule_logic.expression_evaluator.ExpressionEvaluating
 import kotlinx.coroutines.test.runTest
@@ -1634,4 +1636,55 @@ internal class ConfigLogicTest {
                 )
             assertEquals(setOf("prioritized_paywall"), ids)
         }
+
+    @Test
+    fun test_extractEntitlementsByProductId_unionsDuplicateProductIds() {
+        // Golden vector shared with iOS (ConfigLogicTests.extractEntitlements_unionsDuplicates):
+        // the same product listed twice grants the entitlements of both listings.
+        fun product(entitlement: String) =
+            CrossplatformProduct(
+                compositeId = "com.app.annual",
+                storeProduct = CrossplatformProduct.StoreProduct.AppStore("com.app.annual"),
+                entitlements = listOf(Entitlement(entitlement)),
+                name = "",
+            )
+        val result =
+            ConfigLogic.extractEntitlementsByProductIdFromCrossplatform(listOf(product("pro"), product("plus")))
+        assertEquals(setOf("pro", "plus"), result.getValue("com.app.annual").map { it.id }.toSet())
+
+        val legacy =
+            ConfigLogic.extractEntitlementsByProductId(
+                listOf(product("pro"), product("plus")).map { CrossplatformProduct.toProductItem(it) },
+            )
+        assertEquals(setOf("pro", "plus"), legacy.getValue("com.app.annual").map { it.id }.toSet())
+    }
+
+    @Test
+    fun test_getStaticPaywall_emptyDeviceLocale_returnsNull() {
+        // As on iOS, an empty locale has no short locale, so the paywall is fetched by locale.
+        val paywallId = "abc"
+        val config: Config =
+            Config.stub().apply {
+                this.locales = setOf()
+                this.paywalls = listOf(Paywall.stub().apply { this.identifier = paywallId })
+            }
+
+        assertNull(ConfigLogic.getStaticPaywall(withId = paywallId, config = config, deviceLocale = ""))
+        assertEquals(
+            config.paywalls.first(),
+            ConfigLogic.getStaticPaywall(withId = paywallId, config = config, deviceLocale = "_US"),
+        )
+    }
+
+    @Test
+    fun test_chooseVariant_negativeSum_choosesARandomVariant() {
+        // Golden vector shared with iOS (chooseVariant_negativeSum_choosesARandomVariant).
+        val variants =
+            listOf(
+                VariantOption.stub().copy(id = "a", percentage = -10),
+                VariantOption.stub().copy(id = "b", percentage = 5),
+            )
+        val variant = ConfigLogic.chooseVariant(variants) { range -> range.last }
+        assertEquals("b", variant.id)
+    }
 }

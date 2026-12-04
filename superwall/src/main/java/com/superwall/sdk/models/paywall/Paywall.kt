@@ -4,19 +4,25 @@ import android.annotation.SuppressLint
 import android.graphics.Color
 import com.superwall.sdk.config.models.OnDeviceCaching
 import com.superwall.sdk.config.models.Survey
+import com.superwall.sdk.config.models.SurveysSerializer
 import com.superwall.sdk.logger.LogLevel
 import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.models.SerializableEntity
 import com.superwall.sdk.models.config.ComputedPropertyRequest
+import com.superwall.sdk.models.config.ComputedPropertyRequestsSerializer
 import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.models.events.EventData
 import com.superwall.sdk.models.product.CrossplatformProduct
+import com.superwall.sdk.models.product.CrossplatformProductsSerializer
 import com.superwall.sdk.models.product.Offer.*
 import com.superwall.sdk.models.product.ProductItem
 import com.superwall.sdk.models.product.ProductItem.StoreProductType.*
+import com.superwall.sdk.models.product.ProductItemsDeserializer
 import com.superwall.sdk.models.product.ProductVariable
 import com.superwall.sdk.models.serialization.DateSerializer
+import com.superwall.sdk.models.serialization.FallbackEnumSerializer
+import com.superwall.sdk.models.serialization.IntegralLongSerializer
 import com.superwall.sdk.models.triggers.Experiment
 import com.superwall.sdk.paywall.presentation.PaywallCloseReason
 import com.superwall.sdk.paywall.presentation.PaywallInfo
@@ -51,13 +57,16 @@ data class Paywall(
     @SerialName("paywalljs_event")
     val htmlSubstitutions: String,
     @SerialName("presentation_style_v2")
-    private val presentationStyle: String?,
+    private val presentationStyle: String? = null,
     @SerialName("presentation_style_v3")
+    @Serializable(with = LenientPaywallPresentationStyleSerializer::class)
     private val expandedPresentationStyle: PaywallPresentationStyle?,
     @SerialName("presentation_delay")
+    @Serializable(with = IntegralLongSerializer::class)
     private val presentationDelay: Long,
+    // Deprecated by the backend and unused; optional so removing it can't fail the paywall.
     @SerialName("presentation_condition")
-    private val presentationCondition: String,
+    private val presentationCondition: String = "",
     @kotlinx.serialization.Transient()
     var presentation: PaywallPresentationInfo =
         PaywallPresentationInfo(
@@ -80,8 +89,10 @@ data class Paywall(
     @kotlinx.serialization.Transient()
     private var _products: List<ProductItem> = emptyList(),
     @SerialName("products_v3")
+    @Serializable(with = CrossplatformProductsSerializer::class)
     internal var _productItemsV3: List<CrossplatformProduct> = emptyList(),
     @SerialName("products_v2")
+    @Serializable(with = ProductItemsDeserializer::class)
     internal var _productItems: List<ProductItem> = emptyList(),
     @kotlinx.serialization.Transient()
     var productIds: List<String> =
@@ -105,8 +116,10 @@ data class Paywall(
     @SerialName("feature_gating")
     var featureGating: FeatureGatingBehavior = FeatureGatingBehavior.NonGated,
     @SerialName("computed_properties")
+    @Serializable(with = ComputedPropertyRequestsSerializer::class)
     var computedPropertyRequests: List<ComputedPropertyRequest> = emptyList(),
     @SerialName("local_notifications")
+    @Serializable(with = LocalNotificationsSerializer::class)
     var localNotifications: List<LocalNotification> = emptyList(),
     /**
      * Indicates whether the caching of the paywall is enabled or not.
@@ -140,12 +153,15 @@ data class Paywall(
      Surveys to potentially show when an action happens in the paywall.
      */
     @SerialName("surveys")
+    @Serializable(with = SurveysSerializer::class)
     var surveys: List<Survey> = emptyList(),
     @SerialName("is_scroll_enabled")
     val isScrollEnabled: Boolean? = true,
     @SerialName("reroute_back_button")
     val rerouteBackButton: ToggleMode? = null,
-    @SerialName("intro_offer_eligibility")
+    // Earlier versions read (and cached) `intro_offer_eligibility`, which the backend never
+    // sent, so their cached paywalls are all AUTOMATIC, the default.
+    @SerialName("introductory_offer_eligibility")
     val introOfferEligibility: IntroOfferEligibility = IntroOfferEligibility.AUTOMATIC,
 ) : SerializableEntity {
     val playStoreProducts: List<CrossplatformProduct>
@@ -329,7 +345,7 @@ data class Paywall(
             )
     }
 
-    @Serializable
+    @Serializable(with = ToggleModeSerializer::class)
     enum class ToggleMode {
         @SerialName("ENABLED")
         ENABLED,
@@ -337,4 +353,11 @@ data class Paywall(
         @SerialName("DISABLED")
         DISABLED,
     }
+
+    // A value this SDK doesn't know turns the setting off.
+    internal object ToggleModeSerializer : FallbackEnumSerializer<ToggleMode>(
+        serialName = "com.superwall.sdk.models.paywall.Paywall.ToggleMode",
+        values = ToggleMode.values(),
+        fallback = ToggleMode.DISABLED,
+    )
 }
