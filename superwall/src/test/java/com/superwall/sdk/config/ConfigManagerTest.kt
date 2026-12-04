@@ -248,6 +248,78 @@ class ConfigManagerTest {
         }
 
     @Test
+    fun `fetchConfigurationIfFailed fetches a failed config again, keeping the automatic retry bounded`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val s =
+                setup(
+                    backgroundScope,
+                    networkConfigAnswer = {
+                        when (calls.incrementAndGet()) {
+                            1, 2, 3 -> Either.Failure(NetworkError.Unknown())
+                            else -> Either.Success(Config.stub())
+                        }
+                    },
+                )
+
+            s.manager.fetchConfiguration()
+            advanceUntilIdle()
+            assertEquals("Cold-start = initial + 1 retry", 2, calls.get())
+            assertTrue(s.manager.configState.value is ConfigState.Failed)
+
+            // The fetch it starts fails too: no automatic retry follows, the budget is spent.
+            assertTrue(s.manager.fetchConfigurationIfFailed())
+            advanceUntilIdle()
+            assertEquals(3, calls.get())
+            assertTrue(s.manager.configState.value is ConfigState.Failed)
+
+            assertTrue(s.manager.fetchConfigurationIfFailed())
+            advanceUntilIdle()
+            assertEquals(4, calls.get())
+            assertTrue(s.manager.configState.value is ConfigState.Retrieved)
+
+            assertFalse("Only a failed fetch is fetched again", s.manager.fetchConfigurationIfFailed())
+            advanceUntilIdle()
+            assertEquals(4, calls.get())
+        }
+
+    @Test
+    fun `fetchConfigurationIfFailed is Retrieving before it returns`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val gate = CompletableDeferred<Unit>()
+            val s =
+                setup(
+                    backgroundScope,
+                    networkConfigAnswer = {
+                        if (calls.incrementAndGet() <= 2) {
+                            Either.Failure(NetworkError.Unknown())
+                        } else {
+                            gate.await()
+                            Either.Success(Config.stub())
+                        }
+                    },
+                )
+            s.manager.fetchConfiguration()
+            advanceUntilIdle()
+            assertTrue(s.manager.configState.value is ConfigState.Failed)
+
+            // A register straight after must wait for the new fetch, not see Failed.
+            assertTrue(s.manager.fetchConfigurationIfFailed())
+            val state = s.manager.configState.value
+            assertTrue("Expected Retrieving, got $state", state is ConfigState.Retrieving)
+            assertFalse("A second call doesn't start another fetch", s.manager.fetchConfigurationIfFailed())
+            // Nor does a read of the config, or a new session.
+            assertEquals(null, s.manager.config)
+            s.manager.refreshConfiguration()
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(3, calls.get())
+            assertTrue(s.manager.configState.value is ConfigState.Retrieved)
+        }
+
+    @Test
     fun `a failed fetch is tried again by the next session, and tracks no device attributes meanwhile`() =
         runTest(timeout = 30.seconds) {
             val calls = AtomicInteger(0)
@@ -590,6 +662,11 @@ class ConfigManagerTest {
 
             val deviceAttrs = s.tracked.filterIsInstance<InternalSuperwallEvent.DeviceAttributes>()
             assertTrue("Expected at least one DeviceAttributes event", deviceAttrs.isNotEmpty())
+            // As on iOS: config_refresh comes first, tracked in order rather than launched.
+            assertTrue(
+                "Expected ConfigRefresh before DeviceAttributes, got ${s.tracked}",
+                s.tracked.indexOf(refresh.last()) < s.tracked.indexOf(deviceAttrs.first()),
+            )
         }
 
     @Test
@@ -1465,6 +1542,40 @@ class ConfigManagerTest {
 
             verify { s.storage.write(LatestConfig, fresh) }
             verify { s.storage.write(DisableVerboseEvents, any()) }
+        }
+
+    @Test
+    fun `a config that puts the user in test mode isn't saved`() =
+        runTest(timeout = 30.seconds) {
+            val testModeConfig =
+                config(buildId = "test-mode").copy(
+                    testModeUserIds =
+                        listOf(
+                            com.superwall.sdk.store.testmode.models.TestStoreUser(
+                                com.superwall.sdk.store.testmode.models.TestStoreUserType.UserId,
+                                "tester",
+                            ),
+                        ),
+                )
+            val testMode =
+                spyk(TestMode(storage = mockk(relaxed = true), isTestEnvironment = false, showModal = noTestModeModal))
+            coEvery { testMode.activate(any(), any()) } just Runs
+            val identity = mockk<IdentityManager>(relaxed = true) { every { appUserId } returns "tester" }
+            val s =
+                setup(
+                    backgroundScope,
+                    networkConfig = Either.Success(testModeConfig),
+                    testModeBehavior = TestModeBehavior.WHEN_ENABLED_FOR_USER,
+                    injectedTestMode = testMode,
+                    identityManager = identity,
+                )
+
+            s.manager.fetchConfiguration()
+            s.manager.configState.first { it is ConfigState.Retrieved }
+            advanceUntilIdle()
+
+            verify(exactly = 0) { s.storage.write(LatestConfig, any()) }
+            verify(atLeast = 1) { s.storage.delete(LatestConfig) }
         }
 
     @Test

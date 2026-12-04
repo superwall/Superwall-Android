@@ -17,12 +17,13 @@ import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.storage.DisableVerboseEvents
 import com.superwall.sdk.storage.LatestConfig
 import com.superwall.sdk.storage.LatestEnrichment
+import com.superwall.sdk.store.testmode.TestModeLogic
+import com.superwall.sdk.store.testmode.TestModeReason
 import com.superwall.sdk.web.WebPaywallRedeemer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -84,173 +85,19 @@ sealed class ConfigState {
             val priorRetries = (current as? Failed)?.retryCount ?: 0
 
             update(Updates.SetRetrieving)
+            fetchConfig(priorRetries)
+        })
 
-            val oldConfig = storage.read(LatestConfig)
-            val status = entitlements.status.value
-            val cacheLimit =
-                if (status is SubscriptionStatus.Active) 500.milliseconds else 1.seconds
-
-            // A subscriber with a saved config starts from it at once and refreshes it in the
-            // background, whatever its enableConfigRefresh flag.
-            val startsFromSavedConfig = oldConfig != null && status is SubscriptionStatus.Active
-
-            var isConfigFromCache = false
-            var isEnrichmentFromCache = false
-            val configRetryCount = AtomicInteger(0)
-            var configDuration = 0L
-
-            val configDeferred =
-                scope.async {
-                    val start = System.currentTimeMillis()
-                    (
-                        if (startsFromSavedConfig) {
-                            isConfigFromCache = true
-                            Either.Success(oldConfig!!)
-                        } else if (oldConfig?.featureFlags?.enableConfigRefresh == true) {
-                            // Race the request against the deadline rather than cancelling it:
-                            // the request blocks a thread, so a cancelled call would still keep
-                            // this waiting for the server to answer.
-                            val call =
-                                scope.async {
-                                    network.getConfig {
-                                        update(Updates.SetRetrying)
-                                        configRetryCount.incrementAndGet()
-                                        awaitUtilNetwork()
-                                    }
-                                }
-                            val result =
-                                try {
-                                    withTimeoutOrNull(cacheLimit) { call.await() }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Throwable) {
-                                    e.printStackTrace()
-                                    null
-                                } finally {
-                                    if (!call.isCompleted) call.cancel()
-                                }
-                            if (result is Either.Success) {
-                                result
-                            } else {
-                                isConfigFromCache = true
-                                Either.Success(oldConfig)
-                            }
-                        } else {
-                            network.getConfig {
-                                update(Updates.SetRetrying)
-                                configRetryCount.incrementAndGet()
-                                awaitUtilNetwork()
-                            }
-                        }
-                    ).also {
-                        configDuration = System.currentTimeMillis() - start
-                    }
-                }
-
-            val enrichmentDeferred =
-                scope.async {
-                    val cached = storage.read(LatestEnrichment)
-                    if (startsFromSavedConfig && cached != null) {
-                        // Nothing to wait for: the saved enrichment is used now, and a fresh
-                        // one is fetched in the background below.
-                        deviceHelper.setEnrichment(cached)
-                        isEnrichmentFromCache = true
-                        Either.Success(cached)
-                    } else if (startsFromSavedConfig || oldConfig?.featureFlags?.enableConfigRefresh == true) {
-                        val res =
-                            deviceHelper
-                                .getEnrichment(0, cacheLimit)
-                                .then { storage.write(LatestEnrichment, it) }
-                        if (res.getSuccess() == null) {
-                            cached?.let {
-                                deviceHelper.setEnrichment(cached)
-                                isEnrichmentFromCache = true
-                                Either.Success(it)
-                            } ?: res
-                        } else {
-                            res
-                        }
-                    } else {
-                        deviceHelper.getEnrichment(0, 1.seconds)
-                    }
-                }
-
-            val attributesDeferred = scope.async { factory.makeSessionDeviceAttributes() }
-
-            @Suppress("UNCHECKED_CAST")
-            val configResult = configDeferred.await() as Either<Config, Throwable>
-            val attributes = attributesDeferred.await()
-
-            configResult
-                .then {
-                    // Only with a config: device attributes carry what it enriches them with.
-                    scope.launch {
-                        @Suppress("UNCHECKED_CAST")
-                        track(InternalSuperwallEvent.DeviceAttributes(attributes as HashMap<String, Any>))
-                    }
-                }.then { config ->
-                    // A subscriber's saved config is tracked when its refresh lands.
-                    if (!startsFromSavedConfig) {
-                        track(
-                            InternalSuperwallEvent.ConfigRefresh(
-                                isCached = isConfigFromCache,
-                                buildId = config.buildId,
-                                fetchDuration = configDuration,
-                                retryCount = configRetryCount.get(),
-                            ),
-                        )
-                    }
-                }.then { config -> immediate(ApplyConfig(config)) }
-                .then { config ->
-                    // Fresh installs have no stored enrichment fallback, so give the
-                    // in-flight enrichment a bounded window to land before publishing
-                    // Retrieved; await() is idempotent, the retry launch below reuses it.
-                    withTimeoutOrNull(1.seconds) { enrichmentDeferred.await() }
-                    update(Updates.SetRetrieved(config))
-                }.thenIf(testMode?.isTestMode != true) {
-                        sideEffect {
-                            webPaywallRedeemer().redeem(WebPaywallRedeemer.RedeemType.Existing)
-                        }
-                }.then { config ->
-                    if (testMode?.isTestMode != true &&
-                        options.computedShouldPreload(deviceHelper.deviceTier)
-                    ) {
-                        // Pure cache warm — StoreManager caches products and fetches
-                        // per-paywall on demand, so this must not gate Retrieved.
-                        val productIds = config.paywalls.flatMap { it.productIds }.toSet()
-                        scope.launch {
-                            try {
-                                storeManager.products(productIds)
-                            } catch (e: Throwable) {
-                                Logger.debug(
-                                    logLevel = LogLevel.error,
-                                    scope = LogScope.productsManager,
-                                    message = "Failed to preload products",
-                                    error = e,
-                                )
-                            }
-                        }
-                    }
-                }.then {
-                    scope.launch {
-                        val enrichmentResult = enrichmentDeferred.await()
-                        if (isEnrichmentFromCache || enrichmentResult.getThrowable() != null) {
-                            deviceHelper.getEnrichment(6, 1.seconds)
-                        }
-                    }
-                }.fold(
-                    onSuccess = {
-                        // Preload before refresh — cached boot serves cached paywalls fast.
-                        effect(PreloadIfEnabled)
-                        if (isConfigFromCache) {
-                            // The refresh skips the flag check for a subscriber's saved config.
-                            effect(RefreshConfig(force = startsFromSavedConfig))
-                        }
-                    },
-                    onFailure = { e ->
-                        immediate(HandleFetchFailure(e, priorRetries, isConfigFromCache))
-                    },
-                )
+        /**
+         * Fetches the config again after a failed fetch. [ConfigManager.fetchConfigurationIfFailed]
+         * has already moved the state from [Failed] to [Retrieving], so that a `register` waiting
+         * on it waits for this fetch rather than failing straight away. [priorRetries] is the
+         * failed state's count, so the automatic retry in [HandleFetchFailure] stays bounded.
+         */
+        data class RetryFetchConfig(val priorRetries: Int) : Actions(exec@{
+            // Another fetch got there first (the claim raced one already on its way).
+            if (state.value !is Retrieving) return@exec
+            fetchConfig(priorRetries)
         })
 
         /**
@@ -303,11 +150,11 @@ sealed class ConfigState {
                 // would otherwise fetch again from the config this one is about to replace.
                 var handedOver = false
                 try {
-                    val retryCount = AtomicInteger(0)
+                    configRetryCount.set(0)
                     val startTime = System.currentTimeMillis()
                     network
                         .getConfig {
-                            retryCount.incrementAndGet()
+                            configRetryCount.incrementAndGet()
                             awaitUtilNetwork()
                         }.fold(
                             onSuccess = { newConfig ->
@@ -315,7 +162,7 @@ sealed class ConfigState {
                                     ApplyRefreshedConfig(
                                         newConfig,
                                         fetchDuration = System.currentTimeMillis() - startTime,
-                                        retryCount = retryCount.get(),
+                                        retryCount = configRetryCount.get(),
                                     ),
                                 )
                                 handedOver = true
@@ -428,8 +275,15 @@ sealed class ConfigState {
                 }
             }
             // Every config is saved, last, so that one this SDK failed to apply isn't: the next
-            // launch may start from it, and must not start from an older one.
-            storage.write(LatestConfig, config)
+            // launch may start from it, and must not start from an older one. A config that put
+            // this launch in test mode isn't saved, and the one saved before it is deleted, as on
+            // iOS: starting the next launch from it would show real products until the refresh
+            // turned test mode back on.
+            if (manager?.testModeReason.comesFromConfig) {
+                delete(LatestConfig)
+            } else {
+                storage.write(LatestConfig, config)
+            }
         })
 
         data class ReevaluateTestMode(
@@ -522,4 +376,207 @@ internal fun ConfigState.getConfig(): Config? =
 private fun ConfigContext.endRefresh(queued: Boolean?) {
     update(ConfigState.Updates.EndRefresh)
     queued?.let { force -> effect(ConfigState.Actions.RefreshConfig(force = force)) }
+}
+
+/**
+ * The config the previous launch saved, unless it would put this launch in test mode. Test
+ * mode is only entered from a config fetched during the current launch, as on iOS, so a saved
+ * config that turned it on is deleted.
+ */
+private fun ConfigContext.cachedConfigForLaunch(): Config? {
+    val cached = storage.read(LatestConfig) ?: return null
+    val manager = testMode
+    if (manager != null) {
+        val reason =
+            TestModeLogic.evaluate(
+                config = cached,
+                bundleId = deviceHelper.bundleId,
+                appUserId = identityManager?.invoke()?.appUserId,
+                aliasId = identityManager?.invoke()?.aliasId,
+                behavior = options.testModeBehavior,
+                isTestEnvironment = manager.isTestEnvironment,
+            )
+        if (reason.comesFromConfig) {
+            delete(LatestConfig)
+            return null
+        }
+    }
+    return cached
+}
+
+/** Whether test mode was turned on by the config, rather than by `SuperwallOptions`. */
+internal val TestModeReason?.comesFromConfig: Boolean
+    get() = this is TestModeReason.ConfigMatch || this is TestModeReason.ApplicationIdMismatch
+
+/**
+ * Fetches the config and applies it, with the state already set to [ConfigState.Retrieving].
+ * [priorRetries] is how many fetches in a row have failed before this one.
+ */
+private suspend fun ConfigContext.fetchConfig(priorRetries: Int) {
+    val oldConfig = cachedConfigForLaunch()
+    val status = entitlements.status.value
+    val cacheLimit =
+        if (status is SubscriptionStatus.Active) 500.milliseconds else 1.seconds
+
+    // A subscriber with a saved config starts from it at once and refreshes it in the
+    // background, whatever its enableConfigRefresh flag.
+    val startsFromSavedConfig = oldConfig != null && status is SubscriptionStatus.Active
+
+    var isConfigFromCache = false
+    var isEnrichmentFromCache = false
+    configRetryCount.set(0)
+    var configDuration = 0L
+
+    val configDeferred =
+        scope.async {
+            val start = System.currentTimeMillis()
+            (
+                if (startsFromSavedConfig) {
+                    isConfigFromCache = true
+                    Either.Success(oldConfig!!)
+                } else if (oldConfig?.featureFlags?.enableConfigRefresh == true) {
+                    // Race the request against the deadline, and cancel it when the deadline
+                    // wins: cancelling disconnects the connection (RequestExecutor), so a
+                    // server that never answers doesn't hold this up.
+                    val call =
+                        scope.async {
+                            network.getConfig {
+                                update(ConfigState.Updates.SetRetrying)
+                                configRetryCount.incrementAndGet()
+                                awaitUtilNetwork()
+                            }
+                        }
+                    val result =
+                        try {
+                            withTimeoutOrNull(cacheLimit) { call.await() }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            e.printStackTrace()
+                            null
+                        } finally {
+                            if (!call.isCompleted) call.cancel()
+                        }
+                    if (result is Either.Success) {
+                        result
+                    } else {
+                        isConfigFromCache = true
+                        Either.Success(oldConfig)
+                    }
+                } else {
+                    network.getConfig {
+                        update(ConfigState.Updates.SetRetrying)
+                        configRetryCount.incrementAndGet()
+                        awaitUtilNetwork()
+                    }
+                }
+            ).also {
+                configDuration = System.currentTimeMillis() - start
+            }
+        }
+
+    val enrichmentDeferred =
+        scope.async {
+            val cached = storage.read(LatestEnrichment)
+            if (startsFromSavedConfig && cached != null) {
+                // Nothing to wait for: the saved enrichment is used now, and a fresh
+                // one is fetched in the background below.
+                deviceHelper.setEnrichment(cached)
+                isEnrichmentFromCache = true
+                Either.Success(cached)
+            } else if (startsFromSavedConfig || oldConfig?.featureFlags?.enableConfigRefresh == true) {
+                val res =
+                    deviceHelper
+                        .getEnrichment(0, cacheLimit)
+                        .then { storage.write(LatestEnrichment, it) }
+                if (res.getSuccess() == null) {
+                    cached?.let {
+                        deviceHelper.setEnrichment(cached)
+                        isEnrichmentFromCache = true
+                        Either.Success(it)
+                    } ?: res
+                } else {
+                    res
+                }
+            } else {
+                deviceHelper.getEnrichment(0, 1.seconds)
+            }
+        }
+
+    val attributesDeferred = scope.async { factory.makeSessionDeviceAttributes() }
+
+    @Suppress("UNCHECKED_CAST")
+    val configResult = configDeferred.await() as Either<Config, Throwable>
+
+    configResult
+        .then { config ->
+            // A subscriber's saved config is tracked when its refresh lands.
+            if (!startsFromSavedConfig) {
+                // Tracked in order, before device_attributes and the config being applied, as on iOS.
+                tracker(
+                    InternalSuperwallEvent.ConfigRefresh(
+                        isCached = isConfigFromCache,
+                        buildId = config.buildId,
+                        fetchDuration = configDuration,
+                        retryCount = configRetryCount.get(),
+                    ),
+                )
+            }
+        }.then {
+            // Only with a config: device attributes carry what it enriches them with.
+            val attributes = attributesDeferred.await()
+            @Suppress("UNCHECKED_CAST")
+            tracker(InternalSuperwallEvent.DeviceAttributes(attributes as HashMap<String, Any>))
+        }.then { config -> immediate(ConfigState.Actions.ApplyConfig(config)) }
+        .then { config ->
+            // Fresh installs have no stored enrichment fallback, so give the
+            // in-flight enrichment a bounded window to land before publishing
+            // Retrieved; await() is idempotent, the retry launch below reuses it.
+            withTimeoutOrNull(1.seconds) { enrichmentDeferred.await() }
+            update(ConfigState.Updates.SetRetrieved(config))
+        }.thenIf(testMode?.isTestMode != true) {
+                sideEffect {
+                    webPaywallRedeemer().redeem(WebPaywallRedeemer.RedeemType.Existing)
+                }
+        }.then { config ->
+            if (testMode?.isTestMode != true &&
+                options.computedShouldPreload(deviceHelper.deviceTier)
+            ) {
+                // Pure cache warm — StoreManager caches products and fetches
+                // per-paywall on demand, so this must not gate Retrieved.
+                val productIds = config.paywalls.flatMap { it.productIds }.toSet()
+                scope.launch {
+                    try {
+                        storeManager.products(productIds)
+                    } catch (e: Throwable) {
+                        Logger.debug(
+                            logLevel = LogLevel.error,
+                            scope = LogScope.productsManager,
+                            message = "Failed to preload products",
+                            error = e,
+                        )
+                    }
+                }
+            }
+        }.then {
+            scope.launch {
+                val enrichmentResult = enrichmentDeferred.await()
+                if (isEnrichmentFromCache || enrichmentResult.getThrowable() != null) {
+                    deviceHelper.getEnrichment(6, 1.seconds)
+                }
+            }
+        }.fold(
+            onSuccess = {
+                // Preload before refresh — cached boot serves cached paywalls fast.
+                effect(ConfigState.Actions.PreloadIfEnabled)
+                if (isConfigFromCache) {
+                    // The refresh skips the flag check for a subscriber's saved config.
+                    effect(ConfigState.Actions.RefreshConfig(force = startsFromSavedConfig))
+                }
+            },
+            onFailure = { e ->
+                attributesDeferred.cancel()
+                immediate(ConfigState.Actions.HandleFetchFailure(e, priorRetries, isConfigFromCache))
+            },
+        )
 }

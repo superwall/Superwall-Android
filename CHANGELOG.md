@@ -8,6 +8,7 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Adds `SuperwallOptions.enableUserIdSeed`, which derives `user.seed` from the ID passed to `identify`, as on iOS. Users who are already identified keep their current seed.
 - A `Date` passed to `setUserAttributes` is stored as an ISO 8601 string in UTC, and a URL (`java.net.URL`, `java.net.URI` or `android.net.Uri`) as a string, as on iOS. Other values that can't be represented as JSON, and numbers that aren't finite, are dropped.
 - Paywall device variables now have the same names as on iOS: `platformWrapper`, `platformWrapperVersion`, `capabilitiesConfig`, `totalReviewRequests` and `activeEntitlementObjects` (the active entitlements in full), and `interfaceType` is added. `capabilities` is now a comma-separated string, as on iOS. The old names `platform_wrapper`, `platform_wrapper_version`, `capabilities_config`, `reviewRequestCount` and `activeEntitlementsObject` are deprecated and still sent until the next major release. Device variables with no value, such as `daysSinceLastPaywallView` before the first paywall view, are now left out instead of being sent as `null`.
+- Adds `SuperwallOptions.maxConfigRetryCount`, the number of times the SDK retries fetching its configuration after a network failure, as on iOS. It defaults to 6. Lower it if you want `register`'s `onError` handler to be called sooner when the configuration can't be fetched.
 
 ## Fixes
 - Fixes the paywall page never being told that the paywall closed. The SDK advertises `paywall_close` to the page but never sent it, so the page's close handling, such as ending a custom store checkout, never ran on Android. The page is now told `paywall_close` when the paywall is dismissed or the app goes to the background, as it is told `paywall_open` when it shows again.
@@ -43,6 +44,14 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Fixes an occurrence limit in minutes with no number of minutes never applying. It now applies for all time, as on iOS.
 - Fixes `PaywallInfo.localNotifications` listing notifications of a type the SDK can't schedule.
 - Fixes a product with a `null` composite ID getting the ID `"null"` instead of its store product ID.
+- Fixes requests that can never succeed, such as those with an invalid API key or a response the SDK can't read, being retried for up to a minute, and the configuration fetch for several minutes, before failing. Only server errors, timeouts, rate limits and connection failures are retried now, as on iOS. Failed requests now report their HTTP status code.
+- Fixes a cancelled request, such as the configuration request abandoned at its deadline, holding its connection and a thread until the server answered or the socket timed out. Cancelling a request now disconnects it.
+- Fixes user and device IDs containing characters such as `#`, `?`, `%`, spaces or non-ASCII letters changing the request they were sent in. For example, web entitlements for the user `a#b` were fetched for the user `a`. IDs are now percent-encoded as on iOS.
+- A configuration that failed to load is now also fetched again when the app returns to the foreground, and `register` waits for that fetch instead of failing straight away, as on iOS.
+- Fixes the `X-Current-Time` request header using the device's time zone without saying which. It's now sent in UTC.
+- Fixes paywall requests being sent without the API key in their `Authorization` header.
+- The `X-Device-Locale` header and paywall locale now use the same form as iOS, such as `zh-Hans_CN` rather than `zh_CN_#Hans`, and `he` and `id` rather than the old codes `iw` and `in`, so paywalls localized for a locale with a script, or for Hebrew or Indonesian, are found. An empty `SuperwallOptions.localeIdentifier` now means the device's locale.
+- Release candidate builds now send enrichment and web entitlement requests to the production hosts, as on iOS. A custom network environment's scheme and port are now used.
 
 ## 2.11.0
 

@@ -17,7 +17,7 @@ class NetworkRequestData<Response>(
     var requestId: String = UUID.randomUUID().toString(),
     var isForDebugging: Boolean = false,
     val factory: suspend (isForDebugging: Boolean, requestId: String) -> Map<String, String>,
-    val timeout: Duration?
+    val timeout: Duration?,
 ) where Response : @Serializable Any {
     enum class HttpMethod(
         val method: String,
@@ -29,6 +29,7 @@ class NetworkRequestData<Response>(
     data class Components(
         var scheme: String? = Api.scheme,
         val host: String? = null,
+        val port: Int? = null,
         val path: String,
         var queryItems: List<URLQueryItem>? = null,
         var bodyData: ByteArray? = null,
@@ -43,6 +44,7 @@ class NetworkRequestData<Response>(
                     components.copy(
                         scheme = newUrl.scheme,
                         host = newUrl.host,
+                        port = newUrl.port.takeIf { it != -1 },
                         path = newUrl.path,
                         queryItems = components.queryItems,
                         bodyData = components.bodyData,
@@ -53,6 +55,6 @@ class NetworkRequestData<Response>(
             requestId = requestId,
             isForDebugging = isForDebugging,
             factory = factory,
-            timeout = timeout
+            timeout = timeout,
         )
 }

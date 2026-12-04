@@ -42,3 +42,15 @@ sealed class SubscriptionStatus {
         val entitlements: Set<Entitlement>,
     ) : SubscriptionStatus()
 }
+
+/**
+ * The status as the `X-Entitlement-Status` request header sends it: `Active`, `Inactive` or
+ * `Unknown`. The entitlements themselves go in `X-Entitlements`.
+ */
+internal val SubscriptionStatus.headerValue: String
+    get() =
+        when (this) {
+            is SubscriptionStatus.Active -> "Active"
+            SubscriptionStatus.Inactive -> "Inactive"
+            SubscriptionStatus.Unknown -> "Unknown"
+        }

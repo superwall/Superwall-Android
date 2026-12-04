@@ -12,19 +12,42 @@ import com.superwall.sdk.network.NetworkRequestData
 import com.superwall.sdk.network.RequestExecutor
 import com.superwall.sdk.network.RequestResult
 import com.superwall.sdk.network.authHeader
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.time.Duration
 
 class CustomHttpUrlConnection(
     val json: Json,
     val requestExecutor: RequestExecutor,
     val interceptors: List<(RequestResult) -> RequestResult> = emptyList(),
 ) {
+    /**
+     * Sends the request, retrying it up to [retryCount] times.
+     *
+     * [timeout] is a deadline over every attempt and the waits between them, as on iOS. When it
+     * passes, the request in flight is disconnected and [NetworkError.Timeout] is returned.
+     */
     @Throws(NetworkError::class)
     suspend inline fun <reified Response : @Serializable Any> request(
         crossinline buildRequestData: suspend () -> NetworkRequestData<Response>,
         retryCount: Int,
         noinline isRetryingCallback: (suspend () -> Unit)? = null,
+        timeout: Duration? = null,
+    ): Either<Response, NetworkError> {
+        if (timeout == null) {
+            return requestWithRetries(buildRequestData, retryCount, isRetryingCallback)
+        }
+        return withTimeoutOrNull(timeout) {
+            requestWithRetries(buildRequestData, retryCount, isRetryingCallback)
+        } ?: Either.Failure(NetworkError.Timeout)
+    }
+
+    @PublishedApi
+    internal suspend inline fun <reified Response : @Serializable Any> requestWithRetries(
+        crossinline buildRequestData: suspend () -> NetworkRequestData<Response>,
+        retryCount: Int,
+        noinline isRetryingCallback: (suspend () -> Unit)?,
     ): Either<Response, NetworkError> =
         retrying(
             maxRetryCount = retryCount,
@@ -43,7 +66,9 @@ class CustomHttpUrlConnection(
                     try {
                         Either.Success(
                             this.json.decodeFromString<Response>(
-                                it.responseMessage,
+                                // A UTF-8 byte order mark is valid before JSON, and iOS's
+                                // decoder accepts one, but kotlinx.serialization doesn't.
+                                it.responseMessage.removePrefix("\uFEFF"),
                             ),
                         )
                     } catch (e: Throwable) {

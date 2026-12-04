@@ -13,6 +13,7 @@ import com.superwall.sdk.store.Entitlements
 import com.superwall.sdk.store.StoreManager
 import com.superwall.sdk.store.testmode.TestMode
 import com.superwall.sdk.web.WebPaywallRedeemer
+import java.util.concurrent.atomic.AtomicInteger
 
 interface ConfigContext : BaseContext<ConfigState, ConfigContext> {
     val context: Context
@@ -30,6 +31,9 @@ interface ConfigContext : BaseContext<ConfigState, ConfigContext> {
     val identityManager: (() -> IdentityManager)?
     val setSubscriptionStatus: ((SubscriptionStatus) -> Unit)?
     val awaitUtilNetwork: suspend () -> Unit
+
+    /** How many times the last config request was retried. Sent as `X-Retry-Count`. */
+    val configRetryCount: AtomicInteger
 
     fun setTriggers(triggers: Map<String, Trigger>)
 }
