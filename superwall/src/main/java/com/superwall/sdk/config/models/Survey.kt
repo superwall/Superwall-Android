@@ -1,5 +1,6 @@
 package com.superwall.sdk.config.models
 
+import com.superwall.sdk.models.serialization.LenientListSerializer
 import com.superwall.sdk.storage.LocalStorage
 import com.superwall.sdk.storage.SurveyAssignmentKey
 import kotlinx.serialization.Serializable
@@ -37,3 +38,6 @@ data class Survey(
         return existingAssignmentKey == assignmentKey
     }
 }
+
+/** Decodes a paywall's surveys, dropping the ones that can't be decoded, as iOS does. */
+internal object SurveysSerializer : LenientListSerializer<Survey>(Survey.serializer())
