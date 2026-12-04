@@ -415,7 +415,8 @@ class ReceiptManager internal constructor(
                         .flatten()
                         .distinctBy { it.id }
                         .toList(),
-                isPlaceholder = subscriptions.isEmpty() && nonSubscriptions.isEmpty(),
+                // Purchases have loaded, so this is real data even when the user owns nothing.
+                isPlaceholder = false,
             )
 
         // Store device CustomerInfo

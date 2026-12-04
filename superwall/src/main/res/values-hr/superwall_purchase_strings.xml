@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Došlo je do pogreške</string>
+    <string name="superwall_purchase_pending_title">Čeka se odobrenje</string>
+    <string name="superwall_purchase_pending_message">Hvala! Ova kupnja čeka odobrenje vašeg roditelja. Molimo pokušajte ponovno nakon što bude odobrena.</string>
+    <string name="superwall_restore_web_has_subs_title">Vratiti putem weba?</string>
+    <string name="superwall_restore_web_has_subs_message">Vaše pretplate iz Play Storea su vraćene. Želite li provjeriti još na webu?</string>
+    <string name="superwall_restore_web_no_subs_title">Pretplata nije pronađena</string>
+    <string name="superwall_restore_web_no_subs_message">Pretplata iz Play Storea nije pronađena. Želite li provjeriti na webu?</string>
+    <string name="superwall_restore_web_action_yes">Da</string>
+    <string name="superwall_restore_web_action_cancel">Odustani</string>
+</resources>

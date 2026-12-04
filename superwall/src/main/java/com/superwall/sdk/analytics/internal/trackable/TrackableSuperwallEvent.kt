@@ -314,6 +314,15 @@ sealed class InternalSuperwallEvent(
     ) : InternalSuperwallEvent(SuperwallEvent.SubscriptionStatusDidChange()) {
         override suspend fun getSuperwallParameters(): HashMap<String, Any> =
             hashMapOf<String, Any>(
+                // The same key and values as iOS: ACTIVE only when an entitlement is active.
+                "status" to
+                    when {
+                        subscriptionStatus.isActive -> "ACTIVE"
+                        subscriptionStatus is SubscriptionStatus.Unknown -> "UNKNOWN"
+                        else -> "INACTIVE"
+                    },
+                // Android's earlier key, kept for a release so dashboards and audience filters
+                // reading it can move to `status`.
                 "subscription_status" to
                     when (subscriptionStatus) {
                         is SubscriptionStatus.Active -> "active"

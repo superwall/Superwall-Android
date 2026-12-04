@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Đã xảy ra lỗi</string>
+    <string name="superwall_purchase_pending_title">Đang chờ phê duyệt</string>
+    <string name="superwall_purchase_pending_message">Cảm ơn bạn! Giao dịch mua này đang chờ phê duyệt từ phụ huynh của bạn. Vui lòng thử lại sau khi được phê duyệt.</string>
+    <string name="superwall_restore_web_has_subs_title">Khôi phục qua web?</string>
+    <string name="superwall_restore_web_has_subs_message">Các gói đăng ký Play Store của bạn đã được khôi phục. Bạn có muốn kiểm tra thêm trên web không?</string>
+    <string name="superwall_restore_web_no_subs_title">Không tìm thấy gói đăng ký</string>
+    <string name="superwall_restore_web_no_subs_message">Không tìm thấy gói đăng ký Play Store. Bạn có muốn kiểm tra trên web không?</string>
+    <string name="superwall_restore_web_action_yes">Có</string>
+    <string name="superwall_restore_web_action_cancel">Hủy</string>
+</resources>

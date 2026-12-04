@@ -12,11 +12,14 @@ import java.util.Date
  *
  * Priority order (highest to lowest):
  * 1. Active entitlements (isActive = true)
- * 2. Has transaction history (startsAt != null)
+ * 2. Has transaction history (latestProductId != null or store == SUPERWALL)
  * 3. Lifetime entitlements (isLifetime = true)
- * 4. Latest expiry time (furthest future expiresAt)
- * 5. Will renew vs won't renew (willRenew = true)
- * 6. Subscription state quality (SUBSCRIBED > GRACE_PERIOD > BILLING_RETRY > EXPIRED)
+ * 4. Non-revoked entitlements
+ * 5. Latest expiry time; when only one has an expiry, that one
+ * 6. Known willRenew over null, then willRenew = true
+ * 7. Known state over null, then not in a grace period
+ *
+ * These are iOS's rules (`Entitlement.shouldTakePriorityOver`).
  */
 class EntitlementPriorityComparatorTest {
     private val comparator = EntitlementPriorityComparator
@@ -119,7 +122,7 @@ class EntitlementPriorityComparatorTest {
             Entitlement(
                 id = "premium",
                 isActive = false,
-                startsAt = Date(1000),
+                latestProductId = "monthly",
             )
         val noTransactionHistory =
             Entitlement(
@@ -138,7 +141,7 @@ class EntitlementPriorityComparatorTest {
             Entitlement(
                 id = "premium",
                 isActive = true,
-                startsAt = Date(1000),
+                latestProductId = "monthly",
             )
         val noTransactionHistory =
             Entitlement(
@@ -379,7 +382,7 @@ class EntitlementPriorityComparatorTest {
     }
 
     @Test
-    fun `grace period takes priority over billing retry`() {
+    fun `not being in a grace period takes priority, even over billing retry`() {
         val date = Date(System.currentTimeMillis() + 3600_000)
         val gracePeriod =
             Entitlement(
@@ -398,12 +401,12 @@ class EntitlementPriorityComparatorTest {
                 state = LatestSubscriptionState.BILLING_RETRY,
             )
 
-        assertTrue(takesPriorityOver(gracePeriod, billingRetry))
-        assertTrue(!takesPriorityOver(billingRetry, gracePeriod))
+        assertTrue(takesPriorityOver(billingRetry, gracePeriod))
+        assertTrue(!takesPriorityOver(gracePeriod, billingRetry))
     }
 
     @Test
-    fun `billing retry takes priority over expired`() {
+    fun `billing retry and expired have no preference`() {
         val date = Date(System.currentTimeMillis() + 3600_000)
         val billingRetry =
             Entitlement(
@@ -422,8 +425,7 @@ class EntitlementPriorityComparatorTest {
                 state = LatestSubscriptionState.EXPIRED,
             )
 
-        assertTrue(takesPriorityOver(billingRetry, expired))
-        assertTrue(!takesPriorityOver(expired, billingRetry))
+        assertEquals(0, comparator.compare(billingRetry, expired))
     }
 
     @Test
@@ -838,5 +840,64 @@ class EntitlementPriorityComparatorTest {
         assertEquals(true, result.isLifetime)
         // All productIds should be merged
         assertEquals(setOf("product_a", "product_b", "product_c"), result.productIds)
+    }
+
+    // MARK: - Rules shared with iOS
+
+    @Test
+    fun `start date alone is not transaction history, but a Superwall grant is`() {
+        val started = Entitlement(id = "premium", isActive = true, startsAt = Date(1000))
+        val bare = Entitlement(id = "premium", isActive = true)
+        val granted = Entitlement(id = "premium", isActive = true, store = com.superwall.sdk.models.product.Store.SUPERWALL)
+
+        assertEquals(0, comparator.compare(started, bare))
+        assertTrue(takesPriorityOver(granted, started))
+    }
+
+    @Test
+    fun `a revoked entitlement loses to one that is not`() {
+        val revoked = Entitlement(id = "premium", isActive = false, latestProductId = "p", state = LatestSubscriptionState.REVOKED)
+        val expired = Entitlement(id = "premium", isActive = false, latestProductId = "p", state = LatestSubscriptionState.EXPIRED)
+
+        assertEquals(true, revoked.isRevoked)
+        assertEquals(false, expired.isRevoked)
+        assertEquals(null, Entitlement(id = "premium").isRevoked)
+        assertTrue(takesPriorityOver(expired, revoked))
+    }
+
+    @Test
+    fun `an entitlement with an expiry beats one without`() {
+        val expiring = Entitlement(id = "premium", isActive = true, expiresAt = Date(2_000_000_000_000))
+        val noExpiry = Entitlement(id = "premium", isActive = true)
+
+        assertTrue(takesPriorityOver(expiring, noExpiry))
+    }
+
+    @Test
+    fun `a known willRenew beats an unknown one, even when false`() {
+        val wontRenew = Entitlement(id = "premium", isActive = true, willRenew = false)
+        val unknown = Entitlement(id = "premium", isActive = true)
+
+        assertTrue(takesPriorityOver(wontRenew, unknown))
+    }
+
+    @Test
+    fun `merging keeps iOS's record for the audit's examples`() {
+        fun merged(vararg e: Entitlement) = mergeEntitlementsPrioritized(e.toList()).single()
+
+        val withExpiry = Entitlement(id = "pro", isActive = true, latestProductId = "p1", expiresAt = Date(2_000_000_000_000))
+        assertEquals(withExpiry, merged(Entitlement(id = "pro", isActive = true, latestProductId = "p1"), withExpiry))
+
+        val withProduct = Entitlement(id = "pro", isActive = true, latestProductId = "p1")
+        assertEquals(
+            withProduct,
+            merged(
+                withProduct,
+                Entitlement(id = "pro", isActive = true, store = com.superwall.sdk.models.product.Store.SUPERWALL, startsAt = Date(1000)),
+            ),
+        )
+
+        val revokedWithHistory = Entitlement(id = "gold", isActive = false, latestProductId = "p3", state = LatestSubscriptionState.REVOKED)
+        assertEquals(revokedWithHistory, merged(Entitlement(id = "gold", isActive = false), revokedWithHistory))
     }
 }

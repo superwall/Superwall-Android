@@ -76,6 +76,8 @@ class ObserverModeTrackerTest {
                     setSubscriptionStatus = null,
                     activeDeviceEntitlements = { emptySet() },
                     openRestoreOnWeb = {},
+                    notifyPaywall = { _, _ -> },
+                    localizedString = { "string:$it" },
                 ),
             settle = { product, source, outcome -> settled += Triple(product.fullIdentifier, source, outcome) },
             restored = { product, _ -> restored += product.fullIdentifier },
