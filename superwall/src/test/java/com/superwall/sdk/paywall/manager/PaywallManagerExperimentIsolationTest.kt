@@ -9,6 +9,7 @@ import com.superwall.sdk.analytics.internal.TrackingResult
 import com.superwall.sdk.config.options.SuperwallOptions
 import com.superwall.sdk.misc.Either
 import com.superwall.sdk.misc.MainScope
+import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.models.events.EventData
 import com.superwall.sdk.models.paywall.Paywall
 import com.superwall.sdk.models.paywall.PaywallURL
@@ -239,6 +240,56 @@ class PaywallManagerExperimentIsolationTest {
                         assertEquals("session_start", infoB.presentedByEventWithName)
                         assertEquals(experimentB.id, infoB.experiment?.id)
                         assertEquals("implicit", infoB.presentationSourceType)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a result check doesn't change the gating an exit offer took from the paywall it replaced`() =
+        runTest {
+            Given("a non-gated exit offer presented with the Gated gating of the paywall it replaced") {
+                val base = Paywall.stub().copy(identifier = paywallId, featureGating = FeatureGatingBehavior.NonGated)
+                // As PaywallRequestManager.updatePaywall does: the override wins when there is one.
+                coEvery { paywallRequestManager.getPaywall(any(), any()) } coAnswers {
+                    val req = firstArg<PaywallRequest>()
+                    Either.Success(base.copy(featureGating = req.overrides.featureGatingBehavior ?: base.featureGating))
+                }
+                val gatedRequest =
+                    paywallRequest(experimentA, "transaction_abandon", "implicit").copy(
+                        overrides = PaywallRequest.Overrides(null, null, featureGatingBehavior = FeatureGatingBehavior.Gated),
+                    )
+                val view =
+                    (
+                        paywallManager.getPaywallView(gatedRequest, isForPresentation = true, isPreloading = false, delegate = null)
+                            as Either.Success
+                    ).value
+                // The first presentation created the view; a second presentation reuses the cached one.
+                paywallManager.getPaywallView(gatedRequest, isForPresentation = true, isPreloading = false, delegate = null)
+
+                When("getPresentationResult checks the offer's placement while it's on screen") {
+                    paywallManager.getPaywallView(
+                        paywallRequest(experimentA, "transaction_abandon", "implicit"),
+                        isForPresentation = false,
+                        isPreloading = false,
+                        delegate = null,
+                    )
+
+                    Then("the offer stays gated, so closing it doesn't run the feature block") {
+                        assertEquals(FeatureGatingBehavior.Gated, view.state.paywall.featureGating)
+                    }
+                }
+
+                When("an ordinary presentation of the paywall follows") {
+                    paywallManager.getPaywallView(
+                        paywallRequest(experimentA, "campaign_trigger", "register"),
+                        isForPresentation = true,
+                        isPreloading = false,
+                        delegate = null,
+                    )
+
+                    Then("it gets the paywall's own gating back") {
+                        assertEquals(FeatureGatingBehavior.NonGated, view.state.paywall.featureGating)
                     }
                 }
             }

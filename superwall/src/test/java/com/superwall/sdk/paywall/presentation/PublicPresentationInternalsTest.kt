@@ -203,6 +203,43 @@ class PublicPresentationInternalsTest {
         }
 
     @Test
+    fun performTrackAndPresent_emitsErrorForStandardEventName() =
+        runTest(testDispatcher) {
+            Given("a placement named after a standard Superwall event") {
+                val publisher = MutableSharedFlow<PaywallState>(replay = 1)
+                var tracked = false
+                val context =
+                    TrackAndPresentContext(
+                        track = {
+                            tracked = true
+                            Result.failure(Exception("should not track"))
+                        },
+                        makePresentationRequest = { _, _, _, _ -> mockk() },
+                        isPaywallPresented = { false },
+                        present = { _, _ -> },
+                    )
+
+                When("performTrackAndPresent executes") {
+                    performTrackAndPresent(
+                        context,
+                        TrackAndPresentRequest(
+                            placement = "paywall_open",
+                            params = null,
+                            paywallOverrides = null,
+                            isFeatureGatable = true,
+                            publisher = publisher,
+                        ),
+                    )
+
+                    Then("the handler gets a presentation error instead of nothing, as on iOS") {
+                        assertTrue(publisher.replayCache.single() is PaywallState.PresentationError)
+                        assertFalse(tracked)
+                    }
+                }
+            }
+        }
+
+    @Test
     fun registerPaywall_routesHandlersForLifecycleStates() =
         runTest(testDispatcher) {
             Given("a register context capturing lifecycle callbacks") {
@@ -220,8 +257,17 @@ class PublicPresentationInternalsTest {
                 val completions = mutableListOf<Unit>()
                 val errors = mutableListOf<Throwable>()
 
+                val willDismiss = mutableListOf<PaywallResult>()
+                val order = mutableListOf<String>()
                 handler.onPresent { presented += it }
-                handler.onDismiss { _, result -> dismissed += result }
+                handler.onWillDismiss { _, result ->
+                    willDismiss += result
+                    order += "willDismiss"
+                }
+                handler.onDismiss { _, result ->
+                    dismissed += result
+                    order += "dismiss"
+                }
                 handler.onSkip { skipped += it }
                 handler.onError { errors += it }
 
@@ -269,11 +315,14 @@ class PublicPresentationInternalsTest {
                             )
 
                         publisher.emit(PaywallState.Presented(baseInfo))
+                        publisher.emit(PaywallState.WillDismiss(baseInfo, PaywallResult.Purchased(productId = "prod")))
                         publisher.emit(PaywallState.Dismissed(baseInfo, PaywallResult.Purchased(productId = "prod")))
                         publisher.emit(PaywallState.Skipped(PaywallSkippedReason.NoAudienceMatch()))
 
                         Then("handlers capture each lifecycle event") {
                             assertEquals(1, presented.size)
+                            assertEquals(1, willDismiss.size)
+                            assertEquals(listOf("willDismiss", "dismiss"), order)
                             assertEquals(1, dismissed.size)
                             assertEquals(1, skipped.size)
                             assertEquals(2, completions.size)

@@ -10,6 +10,7 @@ import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.models.triggers.Experiment
 import com.superwall.sdk.models.triggers.TriggerRuleOccurrence
 import com.superwall.sdk.paywall.presentation.internal.InternalPresentationLogic
+import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationError
 import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationRequestStatus
 import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationRequestStatusReason
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequest
@@ -83,7 +84,7 @@ suspend fun Superwall.presentPaywallView(
                     )
                     val error =
                         InternalPresentationLogic.presentationError(
-                            domain = "SWKPresentationError",
+                            domain = PaywallPresentationError.DOMAIN,
                             code = 102,
                             title = "Paywall Already Presented",
                             value = "Trying to present paywall while another paywall is presented.",

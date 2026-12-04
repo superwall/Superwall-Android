@@ -75,6 +75,19 @@ fun Superwall.getPresentationResultSync(
 internal suspend fun Superwall.internallyGetPresentationResult(
     event: Trackable,
     isImplicit: Boolean,
+): PresentationResult =
+    internallyGetPresentationResult(
+        event,
+        if (isImplicit) {
+            PresentationRequestType.GetImplicitPresentationResult
+        } else {
+            PresentationRequestType.GetPresentationResult
+        },
+    )
+
+internal suspend fun Superwall.internallyGetPresentationResult(
+    event: Trackable,
+    requestType: PresentationRequestType,
 ): PresentationResult {
     val eventCreatedAt = Date()
     val parameters =
@@ -95,12 +108,7 @@ internal suspend fun Superwall.internallyGetPresentationResult(
             PresentationInfo.ExplicitTrigger(eventData), // Assuming a similar structure in Kotlin
             isDebuggerLaunched = false,
             isPaywallPresented = false,
-            type =
-                if (isImplicit) {
-                    PresentationRequestType.GetImplicitPresentationResult
-                } else {
-                    PresentationRequestType.GetPresentationResult
-                },
+            type = requestType,
         )
 
     return getPresentationResult(presentationRequest)

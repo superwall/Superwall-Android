@@ -117,7 +117,7 @@ class PaywallViewTest {
         every { factory.getCurrentUserAttributes() } returns emptyMap()
         coEvery { factory.track(any()) } returns Result.success(trackingResult)
         coEvery { factory.internallyGetPresentationResult(any(), any()) } just Runs
-        coEvery { factory.storePresentationObject(any(), any()) } just Runs
+        coEvery { factory.storePresentationObject(any(), any(), any()) } just Runs
 
         deviceHelper = mockk(relaxed = true)
         storage = mockk(relaxed = true)
@@ -574,7 +574,7 @@ class PaywallViewTest {
         every { localFactory.getCurrentUserAttributes() } returns emptyMap()
         coEvery { localFactory.track(any()) } returns Result.success(localTrackingResult)
         coEvery { localFactory.internallyGetPresentationResult(any(), any()) } just Runs
-        coEvery { localFactory.storePresentationObject(any(), any()) } just Runs
+        coEvery { localFactory.storePresentationObject(any(), any(), any()) } just Runs
 
         viewRef =
             PaywallView(

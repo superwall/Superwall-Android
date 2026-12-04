@@ -95,6 +95,8 @@ class GetPresenterOperatorTest {
                         publisher.first { it is PaywallState.PresentationError } as PaywallState.PresentationError
                     }
 
+                var attempts = 0
+
                 When("getPresenterIfNecessary executes") {
                     assertFailsWith<com.superwall.sdk.paywall.presentation.internal.PaywallPresentationRequestStatusReason.NoPresenter> {
                         getPresenterIfNecessary(
@@ -102,15 +104,51 @@ class GetPresenterOperatorTest {
                             rulesOutcome,
                             request,
                             paywallStatePublisher = publisher,
-                            attemptTriggerFire = { _, _ -> },
+                            attemptTriggerFire = { _, _ -> attempts++ },
                             activity = { null },
                         )
                     }
 
                     val errorState = withTimeout(1_000) { errorDeferred.await() }
 
-                    Then("a presentation error is emitted before throwing") {
+                    Then("a presentation error with code 103 is emitted before throwing") {
                         assertTrue(errorState is PaywallState.PresentationError)
+                        val error = errorState.error as com.superwall.sdk.paywall.presentation.internal.PaywallPresentationError
+                        assert(error.code == 103)
+                        assert(error.domain == "SWKPresentationError")
+                    }
+
+                    Then("no trigger_fire is tracked for a paywall that can't open, as on iOS") {
+                        assert(attempts == 0)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `getPresenterIfNecessary returns null without firing the trigger for implicit result checks`() =
+        runTest {
+            Given("a handleImplicitTrigger request with a paywall result") {
+                val rulesOutcome =
+                    RuleEvaluationOutcome(
+                        triggerResult = InternalTriggerResult.Paywall(Experiment.presentById("abc")),
+                    )
+                var attempts = 0
+
+                When("getPresenterIfNecessary executes") {
+                    val presenter =
+                        getPresenterIfNecessary(
+                            mockk(),
+                            rulesOutcome,
+                            createRequest(PresentationRequestType.HandleImplicitTrigger),
+                            paywallStatePublisher = null,
+                            attemptTriggerFire = { _, _ -> attempts++ },
+                            activity = { error("activity should not be evaluated") },
+                        )
+
+                    Then("it returns null and doesn't fire the trigger, as on iOS") {
+                        assert(presenter == null)
+                        assert(attempts == 0)
                     }
                 }
             }

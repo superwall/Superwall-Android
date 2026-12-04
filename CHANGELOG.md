@@ -8,6 +8,8 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Adds `SuperwallOptions.enableUserIdSeed`, which derives `user.seed` from the ID passed to `identify`, as on iOS. Users who are already identified keep their current seed.
 - A `Date` passed to `setUserAttributes` is stored as an ISO 8601 string in UTC, and a URL (`java.net.URL`, `java.net.URI` or `android.net.Uri`) as a string, as on iOS. Other values that can't be represented as JSON, and numbers that aren't finite, are dropped.
 - Paywall device variables now have the same names as on iOS: `platformWrapper`, `platformWrapperVersion`, `capabilitiesConfig`, `totalReviewRequests` and `activeEntitlementObjects` (the active entitlements in full), and `interfaceType` is added. `capabilities` is now a comma-separated string, as on iOS. The old names `platform_wrapper`, `platform_wrapper_version`, `capabilities_config`, `reviewRequestCount` and `activeEntitlementsObject` are deprecated and still sent until the next major release. Device variables with no value, such as `daysSinceLastPaywallView` before the first paywall view, are now left out instead of being sent as `null`.
+- Adds `PaywallPresentationHandler.onWillDismiss` and `PaywallState.WillDismiss`, called when a paywall is about to be dismissed, as on iOS. If you `when` over `PaywallState` without an `else` branch, add a branch for `WillDismiss`.
+- Presentation errors sent to `onError` and in `PaywallState.PresentationError` are now a `PaywallPresentationError` with the same `code` as on iOS (101 debugger presented, 102 paywall already presented, 103 no Activity, 104 no config, 105 subscription status timeout, 106 webview failed to load) and the `SWKPresentationError` domain, which some errors had as `SWPresentationError`. It's still a `RuntimeException` with the same message, so existing code keeps working.
 
 ## Fixes
 - Fixes the paywall page never being told that the paywall closed. The SDK advertises `paywall_close` to the page but never sent it, so the page's close handling, such as ending a custom store checkout, never ran on Android. The page is now told `paywall_close` when the paywall is dismissed or the app goes to the background, as it is told `paywall_open` when it shows again.
@@ -43,6 +45,17 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Fixes an occurrence limit in minutes with no number of minutes never applying. It now applies for all time, as on iOS.
 - Fixes `PaywallInfo.localNotifications` listing notifications of a type the SDK can't schedule.
 - Fixes a product with a `null` composite ID getting the ID `"null"` instead of its store product ID.
+- Fixes a gated feature unlocking without a purchase when an implicit placement such as `transaction_abandon` showed a non-gated paywall in place of a gated one and the user closed it. The paywall that replaces another now keeps the replaced paywall's gating, as on iOS.
+- Fixes paywalls failing with a subscription status timeout (error 105) when config took a few seconds to load. The 5 second wait for the subscription status now starts once config has loaded, as on iOS.
+- Config that fails to load now fails the presentation with error 104 straight away, instead of after a 5 second wait reported as a subscription status timeout.
+- A paywall now waits for config to load for as long as it takes, as on iOS, instead of failing after 12 seconds.
+- A subscription status timeout is now tracked once, with the reason `subscriptionStatus_timeout` as on iOS, instead of twice with the reason `subscription_status_timeout`.
+- `register` and `getPaywall` with the name of a standard Superwall event now report an error to the handler or result, as on iOS, instead of doing nothing.
+- Implicit placements that show a paywall in place of another (`transaction_abandon`, `transaction_fail`, `paywall_decline`, `custom_placement`, `survey_response`) now confirm holdout and paywall assignments and track `trigger_fire`, as on iOS.
+- `trigger_fire` is no longer tracked with a `paywall` result when there's no Activity to show the paywall on.
+- While the paywall debugger is open, `getPaywall`, `getPresentationResult` and implicit placements no longer fail. Only `register` is blocked, as on iOS.
+- When the Android System WebView is disabled, the register handler now gets `onError`, instead of no callback. A Google Play Billing error while loading a paywall is now reported as `no_paywall_view_controller`, not a subscription status timeout.
+- A paywall shown by `transaction_abandon`, `transaction_fail`, `paywall_decline` or `custom_placement` can no longer be replaced by another exit offer, and `session_start`, `app_launch` and other standard events no longer try to show a paywall while one is on screen, as on iOS.
 
 ## 2.11.0
 

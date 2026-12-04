@@ -1,5 +1,6 @@
 package com.superwall.sdk.paywall.presentation
 
+import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequest
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallState
 import kotlinx.coroutines.CoroutineScope
@@ -45,4 +46,8 @@ data class LastPresentationItems(
     val request: PresentationRequest,
     // The last state publisher.
     val statePublisher: MutableSharedFlow<PaywallState>,
+    // The feature gating behavior of the last presented paywall. A paywall an implicit
+    // trigger shows in its place uses it, since the feature block belongs to the original
+    // register call.
+    val featureGatingBehavior: FeatureGatingBehavior = FeatureGatingBehavior.NonGated,
 )

@@ -2,6 +2,7 @@ package com.superwall.sdk.paywall.presentation
 
 import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.misc.launchWithTracking
+import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequest
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallState
 import com.superwall.sdk.paywall.view.PaywallView
@@ -41,9 +42,10 @@ internal class PresentationCoordinator(
     fun storePresentationObjects(
         request: PresentationRequest?,
         paywallStatePublisher: MutableSharedFlow<PaywallState>,
+        featureGatingBehavior: FeatureGatingBehavior = FeatureGatingBehavior.NonGated,
     ) {
         val request = request ?: return
-        presentationItems.last = LastPresentationItems(request, paywallStatePublisher)
+        presentationItems.last = LastPresentationItems(request, paywallStatePublisher, featureGatingBehavior)
     }
 
     fun togglePaywallSpinner(isHidden: Boolean) {

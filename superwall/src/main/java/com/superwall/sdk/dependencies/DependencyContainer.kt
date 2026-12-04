@@ -78,6 +78,7 @@ import com.superwall.sdk.misc.MainScope
 import com.superwall.sdk.misc.primitives.SequentialActor
 import com.superwall.sdk.misc.sha256Hex
 import com.superwall.sdk.models.config.ComputedPropertyRequest
+import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.models.config.FeatureFlags
 import com.superwall.sdk.models.customer.CustomerInfo
 import com.superwall.sdk.models.entitlements.Entitlement
@@ -1674,8 +1675,9 @@ class DependencyContainer internal constructor(
     override suspend fun storePresentationObject(
         request: PresentationRequest?,
         publisher: MutableSharedFlow<PaywallState>,
+        featureGatingBehavior: FeatureGatingBehavior,
     ) {
-        presentationCoordinator.storePresentationObjects(request, publisher)
+        presentationCoordinator.storePresentationObjects(request, publisher, featureGatingBehavior)
     }
 
     override suspend fun internallyGetPresentationResult(
