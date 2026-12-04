@@ -8,6 +8,8 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Adds `SuperwallOptions.enableUserIdSeed`, which derives `user.seed` from the ID passed to `identify`, as on iOS. Users who are already identified keep their current seed.
 - A `Date` passed to `setUserAttributes` is stored as an ISO 8601 string in UTC, and a URL (`java.net.URL`, `java.net.URI` or `android.net.Uri`) as a string, as on iOS. Other values that can't be represented as JSON, and numbers that aren't finite, are dropped.
 - Paywall device variables now have the same names as on iOS: `platformWrapper`, `platformWrapperVersion`, `capabilitiesConfig`, `totalReviewRequests` and `activeEntitlementObjects` (the active entitlements in full), and `interfaceType` is added. `capabilities` is now a comma-separated string, as on iOS. The old names `platform_wrapper`, `platform_wrapper_version`, `capabilities_config`, `reviewRequestCount` and `activeEntitlementsObject` are deprecated and still sent until the next major release. Device variables with no value, such as `daysSinceLastPaywallView` before the first paywall view, are now left out instead of being sent as `null`.
+- `trigger_fire` with no matching audience now reports each audience that didn't match as `unmatched_audience_<experimentId>`, as on iOS.
+- `transaction_abandon` now gives audience filters every attribute of the abandoned product as `abandoned_product_<attribute>` (for example `abandoned_product_period` or `abandoned_product_trial_period_days`), as on iOS, so exit-offer audiences can filter on them. `transaction_complete` now sends `transaction_type` (`SUBSCRIPTION_START`, `FREE_TRIAL_START` or `NON_RECURRING_PRODUCT_PURCHASE`), and `transaction_fail` and `transaction_restore` send `source`.
 
 ## Fixes
 - Fixes the paywall page never being told that the paywall closed. The SDK advertises `paywall_close` to the page but never sent it, so the page's close handling, such as ending a custom store checkout, never ran on Android. The page is now told `paywall_close` when the paywall is dismissed or the app goes to the background, as it is told `paywall_open` when it shows again.
@@ -43,6 +45,15 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Fixes an occurrence limit in minutes with no number of minutes never applying. It now applies for all time, as on iOS.
 - Fixes `PaywallInfo.localNotifications` listing notifications of a type the SDK can't schedule.
 - Fixes a product with a `null` composite ID getting the ID `"null"` instead of its store product ID.
+- Fixes `device.isFirstAppOpen` staying true until the next cold start. It now becomes false once the app first goes to the background, as on iOS.
+- Fixes a `java.util.Date` placement parameter being dropped. Dates (`Date`, `java.time.Instant`, `ZonedDateTime`, `OffsetDateTime` and `LocalDateTime`) are now sent as ISO-8601 UTC strings such as `2023-11-14T22:13:20.123Z`, as on iOS, and `java.net.URL` as a string. A threeten `LocalDateTime` is now also sent as that string instead of epoch milliseconds.
+- Fixes a `null` in a list being removed from placement parameters and user attributes, which moved the values after it up a place.
+- Fixes a deep link query value that's a very long whole number, such as an id, losing digits. It now stays a string.
+- Events now send `created_at` in UTC with a `Z`, as iOS does, instead of without a time zone.
+- Fixes several differences from iOS in `deepLink_open`'s parameters. `pathExtension` is empty for a path with no extension (it was the whole last path segment), a trailing `/` no longer empties `lastPathComponent`, query values are percent-decoded and can contain `=`, empty names and values are skipped, and query parameters named `host`, `url` or `path` now take precedence over the link's own values. Numbers follow the same rules on both platforms: `1f`, `0x10` and `inf` stay strings, and whole numbers too big for an `Int` stay whole. A link `java.net.URI` can't parse, such as `myapp://` or one with a space, is now tracked instead of being dropped.
+- `register` now rejects every placement named after an event the SDK sends, including `reset`, `config_refresh`, `identity_alias`, `device_attributes` and the `enrichment_*` events, and reports it to the handler's `onError`, as on iOS. It used to accept those names, and ignore a rejected one without telling the handler.
+- The SDK's internal `error_thrown` and `cel_expression_result` events no longer reach `SuperwallDelegate.handleSuperwallEvent` or `Superwall.placements`.
+- `shimmerView_complete` always sends `visible_duration`, as 0 when unknown, as on iOS.
 
 ## 2.11.0
 

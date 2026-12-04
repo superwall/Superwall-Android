@@ -1096,8 +1096,8 @@ public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperw
 }
 
 public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$Transaction : com/superwall/sdk/analytics/internal/trackable/TrackableSuperwallEvent {
-	public fun <init> (Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$Transaction$State;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;Lcom/superwall/sdk/store/abstractions/product/StoreProductType;Lcom/superwall/sdk/store/abstractions/transactions/StoreTransaction;Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$Transaction$TransactionSource;ZLjava/lang/Integer;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;)V
-	public synthetic fun <init> (Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$Transaction$State;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;Lcom/superwall/sdk/store/abstractions/product/StoreProductType;Lcom/superwall/sdk/store/abstractions/transactions/StoreTransaction;Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$Transaction$TransactionSource;ZLjava/lang/Integer;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$Transaction$State;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;Lcom/superwall/sdk/store/abstractions/product/StoreProductType;Lcom/superwall/sdk/store/abstractions/transactions/StoreTransaction;Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$Transaction$TransactionSource;ZLjava/lang/Integer;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$Transaction$State;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;Lcom/superwall/sdk/store/abstractions/product/StoreProductType;Lcom/superwall/sdk/store/abstractions/transactions/StoreTransaction;Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$Transaction$TransactionSource;ZLjava/lang/Integer;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun getAudienceFilterParams ()Ljava/util/Map;
 	public fun getCanImplicitlyTriggerPaywall ()Z
 	public final fun getDemandScore ()Ljava/lang/Integer;
@@ -1112,6 +1112,7 @@ public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperw
 	public final fun getStorefrontCountryCode ()Ljava/lang/String;
 	public fun getSuperwallParameters (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getSuperwallPlacement ()Lcom/superwall/sdk/analytics/superwall/SuperwallEvent;
+	public final fun getTransactionType ()Ljava/lang/String;
 	public final fun getUserAttributes ()Ljava/util/Map;
 	public final fun isObserved ()Z
 	public final fun setDemandScore (Ljava/lang/Integer;)V

@@ -6,6 +6,7 @@ import com.superwall.sdk.logger.Logger
 import kotlinx.serialization.*
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
@@ -36,9 +37,9 @@ object AnySerializer : KSerializer<Any> {
             is Float -> encoder.encodeFloat(value)
             is Double -> encoder.encodeDouble(value)
             is List<*> -> {
-                val nonNullList = value.filterNotNull()
-                val serializer = ListSerializer(AnySerializer)
-                encoder.encodeSerializableValue(serializer, nonNullList)
+                // A null stays in the list, so the values after it keep their positions.
+                val serializer = ListSerializer(AnySerializer.nullable)
+                encoder.encodeSerializableValue(serializer, value)
             }
             is Map<*, *> -> {
                 val convertedMap =
@@ -95,9 +96,10 @@ object AnySerializer : KSerializer<Any> {
                 }
             }.toMap()
 
-    private fun deserializeArray(element: JsonArray): List<Any> =
+    private fun deserializeArray(element: JsonArray): List<Any?> =
         element.map { item ->
             when (item) {
+                is JsonNull -> null
                 is JsonPrimitive -> deserializePrimitive(item)
                 is JsonObject -> deserializeObject(item)
                 is JsonArray -> deserializeArray(item)
