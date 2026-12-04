@@ -1027,6 +1027,27 @@ public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperw
 	public static fun values ()[Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$ShimmerLoad$State;
 }
 
+public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$StripeCheckout : com/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent {
+	public fun <init> (Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$StripeCheckout$State;Ljava/lang/String;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;Z)V
+	public fun getAudienceFilterParams ()Ljava/util/Map;
+	public final fun getPaywallInfo ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public final fun getProductId ()Ljava/lang/String;
+	public final fun getState ()Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$StripeCheckout$State;
+	public fun getSuperwallParameters (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getSuperwallPlacement ()Lcom/superwall/sdk/analytics/superwall/SuperwallEvent;
+	public final fun isTriggeredFromEvent ()Z
+}
+
+public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$StripeCheckout$State : java/lang/Enum {
+	public static final field Complete Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$StripeCheckout$State;
+	public static final field Fail Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$StripeCheckout$State;
+	public static final field Start Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$StripeCheckout$State;
+	public static final field Submit Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$StripeCheckout$State;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$StripeCheckout$State;
+	public static fun values ()[Lcom/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$StripeCheckout$State;
+}
+
 public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$SubscriptionStart : com/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent {
 	public fun <init> (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;Lcom/superwall/sdk/store/abstractions/product/StoreProduct;)V
 	public fun getAudienceFilterParams ()Ljava/util/Map;
@@ -1071,6 +1092,13 @@ public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperw
 	public final fun getSurvey ()Lcom/superwall/sdk/config/models/Survey;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$TeleportOpen : com/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent {
+	public fun <init> (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)V
+	public fun getAudienceFilterParams ()Ljava/util/Map;
+	public final fun getPaywallInfo ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public fun getSuperwallParameters (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent$TestModeModal : com/superwall/sdk/analytics/internal/trackable/InternalSuperwallEvent {
@@ -1985,6 +2013,54 @@ public final class com/superwall/sdk/analytics/superwall/SuperwallEvent$ShimmerV
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutComplete : com/superwall/sdk/analytics/superwall/SuperwallEvent {
+	public fun <init> (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)V
+	public final fun component1 ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public final fun copy (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutComplete;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutComplete;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;ILjava/lang/Object;)Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutComplete;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPaywallInfo ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public fun getRawName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutFail : com/superwall/sdk/analytics/superwall/SuperwallEvent {
+	public fun <init> (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)V
+	public final fun component1 ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public final fun copy (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutFail;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutFail;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;ILjava/lang/Object;)Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutFail;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPaywallInfo ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public fun getRawName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutStart : com/superwall/sdk/analytics/superwall/SuperwallEvent {
+	public fun <init> (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)V
+	public final fun component1 ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public final fun copy (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutStart;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutStart;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;ILjava/lang/Object;)Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutStart;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPaywallInfo ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public fun getRawName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutSubmit : com/superwall/sdk/analytics/superwall/SuperwallEvent {
+	public fun <init> (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)V
+	public final fun component1 ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public final fun copy (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutSubmit;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutSubmit;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;ILjava/lang/Object;)Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$StripeCheckoutSubmit;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPaywallInfo ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public fun getRawName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/superwall/sdk/analytics/superwall/SuperwallEvent$SubscriptionStart : com/superwall/sdk/analytics/superwall/SuperwallEvent {
 	public fun <init> (Lcom/superwall/sdk/store/abstractions/product/StoreProduct;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)V
 	public final fun component1 ()Lcom/superwall/sdk/store/abstractions/product/StoreProduct;
@@ -2023,6 +2099,18 @@ public final class com/superwall/sdk/analytics/superwall/SuperwallEvent$SurveyRe
 	public fun getRawName ()Ljava/lang/String;
 	public final fun getSelectedOption ()Lcom/superwall/sdk/config/models/SurveyOption;
 	public final fun getSurvey ()Lcom/superwall/sdk/config/models/Survey;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/analytics/superwall/SuperwallEvent$TeleportOpen : com/superwall/sdk/analytics/superwall/SuperwallEvent {
+	public fun <init> (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)V
+	public final fun component1 ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public final fun copy (Lcom/superwall/sdk/paywall/presentation/PaywallInfo;)Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$TeleportOpen;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$TeleportOpen;Lcom/superwall/sdk/paywall/presentation/PaywallInfo;ILjava/lang/Object;)Lcom/superwall/sdk/analytics/superwall/SuperwallEvent$TeleportOpen;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPaywallInfo ()Lcom/superwall/sdk/paywall/presentation/PaywallInfo;
+	public fun getRawName ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -2217,10 +2305,15 @@ public final class com/superwall/sdk/analytics/superwall/SuperwallEvents : java/
 	public static final field SessionStart Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
 	public static final field ShimmerViewComplete Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
 	public static final field ShimmerViewStart Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
+	public static final field StripeCheckoutComplete Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
+	public static final field StripeCheckoutFail Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
+	public static final field StripeCheckoutStart Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
+	public static final field StripeCheckoutSubmit Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
 	public static final field SubscriptionStart Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
 	public static final field SubscriptionStatusDidChange Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
 	public static final field SurveyClose Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
 	public static final field SurveyResponse Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
+	public static final field TeleportOpen Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
 	public static final field TestModeModalClose Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
 	public static final field TestModeModalOpen Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
 	public static final field TransactionAbandon Lcom/superwall/sdk/analytics/superwall/SuperwallEvents;
@@ -11786,7 +11879,6 @@ public final class com/superwall/sdk/paywall/view/SuperwallPaywallActivity : and
 	public final fun attemptToScheduleNotifications (Ljava/util/List;Lcom/superwall/sdk/dependencies/DeviceHelperFactory;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun attemptToScheduleNotifications$default (Lcom/superwall/sdk/paywall/view/SuperwallPaywallActivity;Ljava/util/List;Lcom/superwall/sdk/dependencies/DeviceHelperFactory;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public fun finish ()V
-	public fun onNewIntent (Landroid/content/Intent;Landroid/app/ComponentCaller;)V
 	public fun onRequestPermissionsResult (I[Ljava/lang/String;[I)V
 	public fun setContentView (Landroid/view/View;)V
 }
@@ -11969,7 +12061,6 @@ public abstract interface class com/superwall/sdk/paywall/view/webview/PaywallWe
 }
 
 public final class com/superwall/sdk/paywall/view/webview/SWWebView : android/webkit/WebView, com/superwall/sdk/paywall/view/webview/PaywallWebUI {
-	public static final field MAX_LOAD_RETRIES I
 	public fun attach (Landroid/view/ViewGroup;)V
 	public fun destroy ()V
 	public fun destroyView ()V
@@ -12167,6 +12258,60 @@ public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessa
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutAbandon : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutAbandon;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutAbandon;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutAbandon;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getProductId ()Ljava/lang/String;
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutComplete : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Z)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Z)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutComplete;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutComplete;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutComplete;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCustomTransactionId ()Ljava/lang/String;
+	public final fun getProductId ()Ljava/lang/String;
+	public final fun getShouldDismiss ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutFail : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutFail;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutFail;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutFail;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getProductId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutStart : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutStart;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutStart;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomCheckoutStart;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCustomTransactionId ()Ljava/lang/String;
+	public final fun getProductId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$CustomPlacement : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
 	public fun <init> (Ljava/lang/String;Lkotlinx/serialization/json/JsonObject;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -12208,6 +12353,17 @@ public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessa
 
 public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$HapticFeedback$HapticType$Companion {
 	public final fun fromRaw (Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$HapticFeedback$HapticType;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$InitiateWebCheckout : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$InitiateWebCheckout;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$InitiateWebCheckout;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$InitiateWebCheckout;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCheckoutContextId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$OnReady : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
@@ -12255,13 +12411,20 @@ public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessa
 }
 
 public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$OpenUrlInBrowser : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
-	public fun <init> (Ljava/net/URI;)V
+	public fun <init> (Ljava/net/URI;ZZLcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;)V
+	public synthetic fun <init> (Ljava/net/URI;ZZLcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/net/URI;
-	public final fun copy (Ljava/net/URI;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$OpenUrlInBrowser;
-	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$OpenUrlInBrowser;Ljava/net/URI;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$OpenUrlInBrowser;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun component4 ()Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;
+	public final fun copy (Ljava/net/URI;ZZLcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$OpenUrlInBrowser;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$OpenUrlInBrowser;Ljava/net/URI;ZZLcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$OpenUrlInBrowser;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDrawsWaitingScreen ()Z
+	public final fun getTeleport ()Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;
 	public final fun getUrl ()Ljava/net/URI;
 	public fun hashCode ()I
+	public final fun isTeleport ()Z
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -12352,6 +12515,19 @@ public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessa
 	public static fun values ()[Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$RequestReview$Type;
 }
 
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$RequestUnsupportedPermission : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$RequestUnsupportedPermission;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$RequestUnsupportedPermission;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$RequestUnsupportedPermission;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPermissionType ()Ljava/lang/String;
+	public final fun getRequestId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$Restore : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
 	public static final field INSTANCE Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$Restore;
 }
@@ -12384,6 +12560,109 @@ public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessa
 	public final fun getSubtitle ()Ljava/lang/String;
 	public final fun getTitle ()Ljava/lang/String;
 	public final fun getType ()Lcom/superwall/sdk/models/paywall/LocalNotificationType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutAbandon : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutAbandon;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutAbandon;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutAbandon;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCheckoutContextId ()Ljava/lang/String;
+	public final fun getProductId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutComplete : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Boolean;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/Boolean;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Boolean;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutComplete;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutComplete;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Boolean;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutComplete;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCheckoutContextId ()Ljava/lang/String;
+	public final fun getProductId ()Ljava/lang/String;
+	public final fun getShouldDismiss ()Ljava/lang/Boolean;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutFail : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutFail;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutFail;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutFail;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCheckoutContextId ()Ljava/lang/String;
+	public final fun getProductId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutStart : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutStart;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutStart;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutStart;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCheckoutContextId ()Ljava/lang/String;
+	public final fun getProductId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutSubmit : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutSubmit;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutSubmit;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$StripeCheckoutSubmit;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCheckoutContextId ()Ljava/lang/String;
+	public final fun getProductId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Boolean;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/Boolean;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Boolean;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Boolean;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getProductId ()Ljava/lang/String;
+	public final fun getShouldDismiss ()Ljava/lang/Boolean;
+	public final fun getTeleportId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportWatchEnd : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public static final field INSTANCE Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportWatchEnd;
+}
+
+public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportWatchStart : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/lang/String;Ljava/net/URI;Ljava/net/URI;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/net/URI;
+	public final fun component3 ()Ljava/net/URI;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/net/URI;Ljava/net/URI;Ljava/lang/String;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportWatchStart;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportWatchStart;Ljava/lang/String;Ljava/net/URI;Ljava/net/URI;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportWatchStart;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCheckoutStatusUrl ()Ljava/net/URI;
+	public final fun getPublicApiKey ()Ljava/lang/String;
+	public final fun getTeleportId ()Ljava/lang/String;
+	public final fun getTeleportStatusUrl ()Ljava/net/URI;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
