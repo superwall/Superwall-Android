@@ -191,8 +191,8 @@ class PaywallBridgeIosParityTest {
                         """{"event_name":"ping","version":0}""",
                         """{"event_name":"request_store_review","review_type":"later"}""",
                         """{"event_name":"purchase","product":"primary","should_dismiss":1.5}""",
-                        """{"event_name":"schedule_notification","type":"OTHER","title":"T","body":"B","delay":1}""",
-                        """{"event_name":"schedule_notification","type":"TRIAL_STARTED","subtitle":"S","body":"B","delay":1}""",
+                        """{"event_name":"schedule_notification","id":"pw_TRIAL_STARTED","type":"OTHER","title":"T","body":"B","delay":1}""",
+                        """{"event_name":"schedule_notification","id":"pw_TRIAL_STARTED","type":"TRIAL_STARTED","subtitle":"S","body":"B","delay":1}""",
                         """{"event_name":"close"}""",
                     )
 
