@@ -33,6 +33,27 @@ class AnyMapSerializerTest {
     }
 
     @Test
+    fun keepsANullValueInANestedMap() {
+        val compact = Json { encodeDefaults = false }
+        val map =
+            AnyMap(
+                mapOf(
+                    "m" to mapOf("n" to null, "s" to "x"),
+                    "deep" to mapOf("inner" to mapOf("a" to null)),
+                    "inList" to listOf(mapOf("k" to null), null),
+                ),
+            )
+
+        val encoded = compact.encodeToString(AnyMap.serializer(), map)
+
+        assertEquals(
+            """{"map":{"m":{"n":null,"s":"x"},"deep":{"inner":{"a":null}},"inList":[{"k":null},null]}}""",
+            encoded,
+        )
+        assertEquals(map, compact.decodeFromString(AnyMap.serializer(), encoded))
+    }
+
+    @Test
     fun readsAListWrittenWithoutNulls() {
         val decoded = json.decodeFromString(AnyMap.serializer(), """{"map":{"list":["a","c",1,true]}}""")
 

@@ -55,7 +55,11 @@ internal class DeepLinkUrl private constructor(
         get() {
             val component = lastPathComponent
             val dot = component.lastIndexOf('.')
-            return if (dot <= 0 || dot == component.length - 1) "" else component.substring(dot + 1)
+            if (dot <= 0) return ""
+            val extension = component.substring(dot + 1)
+            // Foundation's URL.pathExtension is empty when the extension holds a space or a
+            // character that changes the direction of text.
+            return if (extension.isEmpty() || extension.any { it in INVALID_EXTENSION_CHARACTERS }) "" else extension
         }
 
     /**
@@ -109,6 +113,10 @@ internal class DeepLinkUrl private constructor(
         private const val AUTHORITY_ALLOWED = "$UNRESERVED_AND_SUB_DELIMS:@[]"
         private const val PATH_ALLOWED = "$UNRESERVED_AND_SUB_DELIMS:@/"
         private const val QUERY_ALLOWED = "$PATH_ALLOWED?"
+
+        // A space, and the bidirectional marks, embeddings, overrides and isolates.
+        private const val INVALID_EXTENSION_CHARACTERS =
+            " \u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
 
         private val integer = Regex("^[+-]?[0-9]+$")
         private val decimal = Regex("^[+-]?([0-9]+\\.?[0-9]*|\\.[0-9]+)([eE][+-]?[0-9]+)?$")
