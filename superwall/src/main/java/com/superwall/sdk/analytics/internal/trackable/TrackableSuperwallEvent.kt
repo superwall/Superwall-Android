@@ -312,23 +312,20 @@ sealed class InternalSuperwallEvent(
         val subscriptionStatus: SubscriptionStatus,
         override var audienceFilterParams: HashMap<String, Any> = HashMap(),
     ) : InternalSuperwallEvent(SuperwallEvent.SubscriptionStatusDidChange()) {
-        override suspend fun getSuperwallParameters(): HashMap<String, Any> =
-            hashMapOf<String, Any>(
-                // The same key and values as iOS: ACTIVE only when an entitlement is active.
-                "status" to
-                    when {
-                        subscriptionStatus.isActive -> "ACTIVE"
-                        subscriptionStatus is SubscriptionStatus.Unknown -> "UNKNOWN"
-                        else -> "INACTIVE"
-                    },
+        override suspend fun getSuperwallParameters(): HashMap<String, Any> {
+            // The same key and values as iOS: ACTIVE only when an entitlement is active.
+            val status =
+                when {
+                    subscriptionStatus.isActive -> "ACTIVE"
+                    subscriptionStatus is SubscriptionStatus.Unknown -> "UNKNOWN"
+                    else -> "INACTIVE"
+                }
+            return hashMapOf<String, Any>(
+                "status" to status,
                 // Android's earlier key, kept for a release so dashboards and audience filters
-                // reading it can move to `status`.
-                "subscription_status" to
-                    when (subscriptionStatus) {
-                        is SubscriptionStatus.Active -> "active"
-                        is SubscriptionStatus.Inactive -> "inactive"
-                        is SubscriptionStatus.Unknown -> "unknown"
-                    },
+                // reading it can move to `status`. It reports the same status, in lower case, so
+                // the two keys of one event never disagree.
+                "subscription_status" to status.lowercase(),
             ).apply {
                 if (subscriptionStatus is SubscriptionStatus.Active) {
                     put(
@@ -337,6 +334,7 @@ sealed class InternalSuperwallEvent(
                     )
                 }
             }
+        }
     }
 
     class SessionStart(
