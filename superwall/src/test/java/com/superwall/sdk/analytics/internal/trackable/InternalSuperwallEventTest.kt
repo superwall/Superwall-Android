@@ -227,6 +227,7 @@ class InternalSuperwallEventTest {
                         audience = mapOf("c" to false),
                     ),
                     Vector("myapp://h/.hidden", "/.hidden", "", ".hidden", "h", ""),
+                    Vector("myapp://h/a.b%20c", "/a.b c", "", "a.b c", "h", ""),
                     Vector("myapp://host?host=evil&url=x", "", "", "", "host", "host=evil&url=x", audience = mapOf("host" to "evil", "url" to "x")),
                     Vector("myapp://h/p?h=a%26b&i=x=y", "/p", "", "p", "h", "h=a%26b&i=x=y", audience = mapOf("h" to "a&b", "i" to "x=y")),
                     Vector(

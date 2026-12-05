@@ -55,7 +55,10 @@ internal class DeepLinkUrl private constructor(
         get() {
             val component = lastPathComponent
             val dot = component.lastIndexOf('.')
-            return if (dot <= 0 || dot == component.length - 1) "" else component.substring(dot + 1)
+            if (dot <= 0) return ""
+            val extension = component.substring(dot + 1)
+            // Foundation's URL.pathExtension is empty when the extension holds a space.
+            return if (extension.isEmpty() || extension.contains(' ')) "" else extension
         }
 
     /**
