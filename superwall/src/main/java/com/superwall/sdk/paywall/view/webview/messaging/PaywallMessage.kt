@@ -20,6 +20,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.net.IDN
 import java.net.URI
 import java.net.URISyntaxException
@@ -316,11 +317,18 @@ private fun JsonObject.requireInt(key: String): Int =
     (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
         ?: throw IllegalArgumentException("Missing or non-integer $key")
 
+/**
+ * The whole number at [key], null when it's absent or `null`, and an error when it's another type.
+ * A whole number an Int can't hold is null too, so the message is kept without it.
+ */
 private fun JsonObject.optionalInt(key: String): Int? {
     val element = this[key]
     if (element == null || element is JsonNull) return null
-    return (element as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
-        ?: throw IllegalArgumentException("Non-integer $key")
+    val number =
+        (element as? JsonPrimitive)?.takeUnless { it.isString }
+            ?: throw IllegalArgumentException("Non-integer $key")
+    return number.intOrNull
+        ?: if (number.longOrNull != null) null else throw IllegalArgumentException("Non-integer $key")
 }
 
 private fun JsonObject.requireNumber(key: String): Double =

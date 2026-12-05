@@ -301,6 +301,32 @@ class PaywallBridgeIosParityTest {
     }
 
     @Test
+    fun pageViewWithATimeAnIntCannotHoldIsKeptWithoutIt() {
+        Given("page views whose time on the previous page is past 32 bits, and one whose time is text") {
+            When("they are parsed") {
+                val pageView =
+                    """"event_name":"page_view","page_node_id":"p2","flow_position":1,"page_name":"Plans",""" +
+                        """"navigation_node_id":"n1","type":"forward","previous_flow_position":0"""
+                val messages =
+                    parse(
+                        """{$pageView,"time_on_previous_page_ms":2147483648}""",
+                        """{$pageView,"time_on_previous_page_ms":-2147483649}""",
+                        """{$pageView,"time_on_previous_page_ms":"long"}""",
+                        """{$pageView,"time_on_previous_page_ms":1500}""",
+                    )
+
+                Then("the page views with a number are kept, without a time an Int can't hold") {
+                    assertEquals(
+                        listOf(null, null, 1500),
+                        messages.map { (it as PaywallMessage.PageView).data.timeOnPreviousPageMs },
+                    )
+                    assertTrue(messages.all { (it as PaywallMessage.PageView).data.previousFlowPosition == 0 })
+                }
+            }
+        }
+    }
+
+    @Test
     fun callbackVariablesKeepIntegers() {
         Given("a callback request with a whole-number variable") {
             When("it is parsed") {
