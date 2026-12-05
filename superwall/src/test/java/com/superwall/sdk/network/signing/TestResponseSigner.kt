@@ -20,7 +20,7 @@ internal class TestResponseSigner(
     private val root = generate()
     private val signingKey = generate()
 
-    /** The root's 65-byte uncompressed point, to trust it with `ResponseVerifier.TrustedRoot`. */
+    /** The root's 97-byte uncompressed point, to trust it with `ResponseVerifier.TrustedRoot`. */
     val rootPoint: ByteArray = point(root.public as ECPublicKey)
 
     /** A raw key statement for the signing key, valid from an hour ago for 7 days. */
@@ -32,7 +32,7 @@ internal class TestResponseSigner(
                     .also { bytes ->
                         DataOutputStream(bytes).run {
                             writeByte(1) // version
-                            writeByte(1) // ECDSA P-256 / SHA-256
+                            writeByte(2) // ECDSA P-384 / SHA-384
                             write(ResponseVerifier.sha256(rootPoint))
                             writeLong(notBefore)
                             writeLong(notBefore + 7 * 86_400)
@@ -59,24 +59,24 @@ internal class TestResponseSigner(
         fun generate(): KeyPair =
             KeyPairGenerator
                 .getInstance("EC")
-                .apply { initialize(ECGenParameterSpec("secp256r1")) }
+                .apply { initialize(ECGenParameterSpec("secp384r1")) }
                 .generateKeyPair()
 
         fun sign(
             key: PrivateKey,
             message: ByteArray,
         ): ByteArray =
-            Signature.getInstance("SHA256withECDSA").run {
+            Signature.getInstance("SHA384withECDSA").run {
                 initSign(key)
                 update(message)
                 sign()
             }
 
-        fun point(key: ECPublicKey): ByteArray = byteArrayOf(0x04) + fixed32(key.w.affineX) + fixed32(key.w.affineY)
+        fun point(key: ECPublicKey): ByteArray = byteArrayOf(0x04) + fixed48(key.w.affineX) + fixed48(key.w.affineY)
 
-        fun fixed32(value: BigInteger): ByteArray {
-            val bytes = value.toByteArray().let { if (it.size > 32) it.copyOfRange(it.size - 32, it.size) else it }
-            return ByteArray(32 - bytes.size) + bytes
+        fun fixed48(value: BigInteger): ByteArray {
+            val bytes = value.toByteArray().let { if (it.size > 48) it.copyOfRange(it.size - 48, it.size) else it }
+            return ByteArray(48 - bytes.size) + bytes
         }
     }
 }

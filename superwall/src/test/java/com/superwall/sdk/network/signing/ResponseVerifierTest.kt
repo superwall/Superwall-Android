@@ -122,21 +122,21 @@ class ResponseVerifierTest {
     fun `off-curve points are rejected on every JVM, not just on Android`() {
         Given("a valid root key") {
             val valid = base64(vectorRoots[0])
-            assertTrue(ResponseVerifier.isP256Point(valid))
+            assertTrue(ResponseVerifier.isP384Point(valid))
 
             Then("a point with one bit changed, or all zeros, is not a key") {
-                val flipped = valid.copyOf().also { it[64] = (it[64].toInt() xor 1).toByte() }
-                val zero = ByteArray(65).also { it[0] = 0x04 }
-                for (point in listOf(flipped, zero, valid.copyOf(64), byteArrayOf(0x02) + valid.copyOfRange(1, 33))) {
-                    assertFalse(ResponseVerifier.isP256Point(point))
-                    assertNull(ResponseVerifier.p256PublicKey(point))
+                val flipped = valid.copyOf().also { it[96] = (it[96].toInt() xor 1).toByte() }
+                val zero = ByteArray(97).also { it[0] = 0x04 }
+                for (point in listOf(flipped, zero, valid.copyOf(96), byteArrayOf(0x02) + valid.copyOfRange(1, 49))) {
+                    assertFalse(ResponseVerifier.isP384Point(point))
+                    assertNull(ResponseVerifier.p384PublicKey(point))
                 }
             }
         }
     }
 
     @Test
-    fun `embedded roots are P-256 points, and a bad one is left out`() {
+    fun `embedded roots are P-384 points, and a bad one is left out`() {
         Given("the embedded roots") {
             for (encoded in listOfNotNull(ResponseSigningRoots.ACTIVE, ResponseSigningRoots.STANDBY)) {
                 assertEquals(1, ResponseSigningRoots.decode(listOf(encoded)).size)
@@ -144,8 +144,8 @@ class ResponseVerifierTest {
             val active = ResponseSigningRoots.ACTIVE
             if (active != null) assertTrue(active != ResponseSigningRoots.STANDBY)
         }
-        Given("roots that aren't P-256 points") {
-            val offCurve = base64(vectorRoots[0]).also { it[64] = (it[64].toInt() xor 1).toByte() }
+        Given("roots that aren't P-384 points") {
+            val offCurve = base64(vectorRoots[0]).also { it[96] = (it[96].toInt() xor 1).toByte() }
             Then("they're left out") {
                 assertEquals(2, ResponseSigningRoots.decode(vectorRoots).size)
                 assertEquals(
@@ -191,11 +191,11 @@ class ResponseVerifierTest {
             Then("they pass") { assertTrue(ResponseSigningRoots.releaseProblems(active, standby).isEmpty()) }
             Then("a missing, duplicated, off-curve or non-canonical root fails") {
                 val point = base64(active)
-                val offCurve = StrictBase64.encode(point.copyOf().also { it[64] = (it[64].toInt() xor 1).toByte() })
-                // The same 65 bytes with a non-zero unused bit in the character before the "=".
+                val offCurve = StrictBase64.encode(point.copyOf().also { it[96] = (it[96].toInt() xor 1).toByte() })
+                // The same 97 bytes with a non-zero unused bit in the character before the "==".
                 val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-                val last = alphabet.indexOf(active[active.length - 2])
-                val nonCanonical = active.dropLast(2) + alphabet[last xor 1] + "="
+                val last = alphabet.indexOf(active[active.length - 3])
+                val nonCanonical = active.dropLast(3) + alphabet[last xor 1] + "=="
                 assertEquals(1, ResponseSigningRoots.releaseProblems(null, standby).size)
                 assertEquals(2, ResponseSigningRoots.releaseProblems(null, null).size)
                 assertEquals(1, ResponseSigningRoots.releaseProblems(active, active).size)
@@ -209,15 +209,15 @@ class ResponseVerifierTest {
     @Test
     fun `signatures must be strict DER`() {
         Given("DER signatures in and out of the strict form") {
-            val r = ByteArray(32) { 0x11 }
-            val s = ByteArray(32) { 0x22 }
+            val r = ByteArray(48) { 0x11 }
+            val s = ByteArray(48) { 0x22 }
             fun integer(content: ByteArray) = byteArrayOf(0x02, content.size.toByte()) + content
             fun sequence(content: ByteArray) = byteArrayOf(0x30, content.size.toByte()) + content
             val strict = sequence(integer(r) + integer(s))
             Then("the strict form passes") {
                 assertTrue(ResponseVerifier.isStrictDerSignature(strict))
                 // A leading zero is required before a byte with the top bit set.
-                val high = ByteArray(32) { 0x81.toByte() }
+                val high = ByteArray(48) { 0x81.toByte() }
                 assertTrue(ResponseVerifier.isStrictDerSignature(sequence(integer(byteArrayOf(0) + high) + integer(s))))
             }
             Then("everything else fails") {
@@ -228,9 +228,9 @@ class ResponseVerifierTest {
                         byteArrayOf(0x30, 0x82.toByte(), 0x00, strict[1]) + strict.copyOfRange(2, strict.size),
                         // An unneeded leading zero, a negative integer, an empty integer.
                         sequence(integer(byteArrayOf(0) + r) + integer(s)),
-                        sequence(integer(byteArrayOf(0x81.toByte()) + r.copyOf(31)) + integer(s)),
+                        sequence(integer(byteArrayOf(0x81.toByte()) + r.copyOf(47)) + integer(s)),
                         sequence(byteArrayOf(0x02, 0x00) + integer(s)),
-                        // 33 bytes of magnitude.
+                        // 49 bytes of magnitude.
                         sequence(integer(byteArrayOf(0x01) + r) + integer(s)),
                         // Trailing bytes inside and after the sequence, a truncated one, nothing.
                         sequence(integer(r) + integer(s) + byteArrayOf(0)),

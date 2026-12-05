@@ -26,12 +26,12 @@ internal class ResponseVerifier(
     val hasRoots: Boolean
         get() = roots.isNotEmpty()
 
-    /** A root the SDK trusts: its 65-byte uncompressed P-256 public key (see [ResponseSigningRoots]). */
+    /** A root the SDK trusts: its 97-byte uncompressed P-384 public key (see [ResponseSigningRoots]). */
     class TrustedRoot(
         val publicKey: ByteArray,
     ) {
         internal val keyId: ByteArray = sha256(publicKey)
-        internal val javaPublicKey: PublicKey? = p256PublicKey(publicKey)
+        internal val javaPublicKey: PublicKey? = p384PublicKey(publicKey)
     }
 
     enum class Endpoint(
@@ -164,10 +164,10 @@ internal class ResponseVerifier(
     // region Raw key statements
 
     private fun verifyRawCredential(bytes: ByteArray): CredentialCheck {
-        // u8 version | u8 alg | [32] rootKeyId | i64 notBefore | i64 notAfter | [65] key
+        // u8 version | u8 alg | [32] rootKeyId | i64 notBefore | i64 notAfter | [97] key
         // u16 sigLen | [sigLen] root signature over KEY_STATEMENT_PREFIX || statement
         if (bytes.size < STATEMENT_LENGTH + 2) return CredentialCheck.Rejected(Failure.MALFORMED_CREDENTIAL)
-        if (bytes[0].toInt() != 1 || bytes[1].toInt() != 1) return CredentialCheck.Rejected(Failure.MALFORMED_CREDENTIAL)
+        if (bytes[0].toInt() != 1 || bytes[1].toInt() != ALGORITHM_P384_SHA384) return CredentialCheck.Rejected(Failure.MALFORMED_CREDENTIAL)
         val buffer = ByteBuffer.wrap(bytes)
         val signatureLength = buffer.getShort(STATEMENT_LENGTH).toInt() and 0xffff
         if (bytes.size != STATEMENT_LENGTH + 2 + signatureLength) return CredentialCheck.Rejected(Failure.MALFORMED_CREDENTIAL)
@@ -183,7 +183,7 @@ internal class ResponseVerifier(
             return CredentialCheck.Rejected(Failure.INVALID_CREDENTIAL_SIGNATURE)
         }
         // What the root signed must still make sense: a real validity no longer than the cap, and
-        // a signing key that is a point on P-256.
+        // a signing key that is a point on P-384.
         val notBefore = buffer.getLong(34)
         val notAfter = buffer.getLong(42)
         val lifetime = runCatching { Math.subtractExact(notAfter, notBefore) }.getOrNull()
@@ -191,7 +191,7 @@ internal class ResponseVerifier(
             return CredentialCheck.Rejected(Failure.MALFORMED_CREDENTIAL)
         }
         val signingKey =
-            p256PublicKey(bytes.copyOfRange(50, 115))
+            p384PublicKey(bytes.copyOfRange(50, 50 + POINT_LENGTH))
                 ?: return CredentialCheck.Rejected(Failure.MALFORMED_CREDENTIAL)
         return CredentialCheck.Accepted(VerifiedKey(signingKey, notBefore, notAfter))
     }
@@ -213,17 +213,22 @@ internal class ResponseVerifier(
          */
         const val MAX_SIGNING_KEY_LIFETIME_SECONDS = 8 * 24 * 60 * 60L
 
-        private const val STATEMENT_LENGTH = 1 + 1 + 32 + 8 + 8 + 65
+        /** Length of an uncompressed P-384 point: `0x04`, then 48-byte x and y. */
+        private const val POINT_LENGTH = 97
+
+        /** The key statement's algorithm: ECDSA P-384 / SHA-384. */
+        private const val ALGORITHM_P384_SHA384 = 2
+
+        private const val STATEMENT_LENGTH = 1 + 1 + 32 + 8 + 8 + POINT_LENGTH
 
         private val KEY_STATEMENT_PREFIX = "superwall-signing-key-v1\u0000".toByteArray(Charsets.UTF_8)
         private val RESPONSE_PREFIX = "superwall-response-v1\u0000".toByteArray(Charsets.UTF_8)
 
-        /** DER prefix of a P-256 SubjectPublicKeyInfo; the 65-byte uncompressed point follows it. */
-        private val P256_SPKI_PREFIX =
+        /** DER prefix of a P-384 SubjectPublicKeyInfo; the 97-byte uncompressed point follows it. */
+        private val P384_SPKI_PREFIX =
             byteArrayOf(
-                0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d,
-                0x02, 0x01, 0x06, 0x08, 0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d, 0x03, 0x01,
-                0x07, 0x03, 0x42, 0x00,
+                0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86.toByte(), 0x48, 0xce.toByte(), 0x3d,
+                0x02, 0x01, 0x06, 0x05, 0x2b, 0x81.toByte(), 0x04, 0x00, 0x22, 0x03, 0x62, 0x00,
             )
 
         internal fun signedMessage(
@@ -251,37 +256,45 @@ internal class ResponseVerifier(
             return bytes.toByteArray()
         }
 
-        private val P256_P = BigInteger("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", 16)
-        private val P256_B = BigInteger("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b", 16)
+        private val P384_P =
+            BigInteger(
+                "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff",
+                16,
+            )
+        private val P384_B =
+            BigInteger(
+                "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef",
+                16,
+            )
 
         /**
-         * Whether `point` is a 65-byte uncompressed point on P-256: y² = x³ − 3x + b (mod p). Checked
+         * Whether `point` is a 97-byte uncompressed point on P-384: y² = x³ − 3x + b (mod p). Checked
          * here because the desktop JDK's `KeyFactory` doesn't check it and Android's does, and
          * every platform must agree.
          */
-        internal fun isP256Point(point: ByteArray): Boolean {
-            if (point.size != 65 || point[0].toInt() != 0x04) return false
-            val x = BigInteger(1, point.copyOfRange(1, 33))
-            val y = BigInteger(1, point.copyOfRange(33, 65))
-            if (x >= P256_P || y >= P256_P) return false
-            val left = y.multiply(y).mod(P256_P)
-            val right = x.pow(3).subtract(x.multiply(BigInteger.valueOf(3))).add(P256_B).mod(P256_P)
+        internal fun isP384Point(point: ByteArray): Boolean {
+            if (point.size != POINT_LENGTH || point[0].toInt() != 0x04) return false
+            val x = BigInteger(1, point.copyOfRange(1, 49))
+            val y = BigInteger(1, point.copyOfRange(49, POINT_LENGTH))
+            if (x >= P384_P || y >= P384_P) return false
+            val left = y.multiply(y).mod(P384_P)
+            val right = x.pow(3).subtract(x.multiply(BigInteger.valueOf(3))).add(P384_B).mod(P384_P)
             return left == right
         }
 
-        /** The key for a 65-byte uncompressed P-256 point, or `null` for anything else. */
-        internal fun p256PublicKey(point: ByteArray): PublicKey? {
-            if (!isP256Point(point)) return null
+        /** The key for a 97-byte uncompressed P-384 point, or `null` for anything else. */
+        internal fun p384PublicKey(point: ByteArray): PublicKey? {
+            if (!isP384Point(point)) return null
             // `X509EncodedKeySpec` is Java's name for a SubjectPublicKeyInfo; no certificate involved.
             return try {
-                KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(P256_SPKI_PREFIX + point))
+                KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(P384_SPKI_PREFIX + point))
             } catch (error: GeneralSecurityException) {
                 null
             }
         }
 
         /**
-         * ECDSA P-256 / SHA-256 with a DER signature. Malformed input is `false`. The encoding is
+         * ECDSA P-384 / SHA-384 with a DER signature. Malformed input is `false`. The encoding is
          * checked here rather than left to the provider, which differs between JVMs and Android.
          */
         internal fun verifyEcdsa(
@@ -291,7 +304,7 @@ internal class ResponseVerifier(
         ): Boolean =
             isStrictDerSignature(derSignature) &&
                 try {
-                    Signature.getInstance("SHA256withECDSA").run {
+                    Signature.getInstance("SHA384withECDSA").run {
                         initVerify(publicKey)
                         update(message)
                         verify(derSignature)
@@ -305,7 +318,7 @@ internal class ResponseVerifier(
 
         /**
          * A DER `SEQUENCE { INTEGER r, INTEGER s }` as the spec requires: minimal lengths, each
-         * integer positive and minimal with at most 32 bytes of magnitude, nothing after it.
+         * integer positive and minimal with at most 48 bytes of magnitude, nothing after it.
          */
         internal fun isStrictDerSignature(der: ByteArray): Boolean {
             var offset = 0
@@ -334,7 +347,7 @@ internal class ResponseVerifier(
                 if (length > 1 && first == 0 && (der[offset + 1].toInt() and 0x80) == 0) return false
                 val magnitude = if (first == 0) length - 1 else length
                 offset += length
-                return magnitude <= 32
+                return magnitude <= 48
             }
 
             if (der.isEmpty() || der[offset++] != 0x30.toByte()) return false
