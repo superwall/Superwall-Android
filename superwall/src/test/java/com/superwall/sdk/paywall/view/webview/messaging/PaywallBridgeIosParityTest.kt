@@ -204,12 +204,46 @@ class PaywallBridgeIosParityTest {
     }
 
     @Test
+    fun notificationWithoutStringIdIsSkipped() {
+        Given("notifications whose id is missing, null, a number or a list, and one with a string id") {
+            When("they are parsed") {
+                val notification = """"type":"TRIAL_STARTED","title":"T","body":"B","delay":1"""
+                val messages =
+                    parse(
+                        """{"event_name":"schedule_notification",$notification}""",
+                        """{"event_name":"schedule_notification","id":null,$notification}""",
+                        """{"event_name":"schedule_notification","id":0,$notification}""",
+                        """{"event_name":"schedule_notification","id":[],$notification}""",
+                        """{"event_name":"schedule_notification","id":{},$notification}""",
+                        """{"event_name":"schedule_notification","id":"pw_TRIAL_STARTED",$notification}""",
+                    )
+
+                Then("only the notification with a string id is kept") {
+                    assertEquals(
+                        listOf(
+                            PaywallMessage.ScheduleNotification(
+                                id = "pw_TRIAL_STARTED",
+                                type = LocalNotificationType.TrialStarted,
+                                title = "T",
+                                subtitle = "",
+                                body = "B",
+                                delay = 1L,
+                            ),
+                        ),
+                        messages,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun fractionalNotificationDelayIsKept() {
         Given("a notification with a fractional delay") {
             When("it is parsed") {
                 val message =
                     parse(
-                        """{"event_name":"schedule_notification","type":"TRIAL_STARTED","title":"T","body":"B","delay":86400000.5}""",
+                        """{"event_name":"schedule_notification","id":"pw_TRIAL_STARTED","type":"TRIAL_STARTED","title":"T","body":"B","delay":86400000.5}""",
                     ).single() as PaywallMessage.ScheduleNotification
 
                 Then("the delay is the whole milliseconds, not zero") {

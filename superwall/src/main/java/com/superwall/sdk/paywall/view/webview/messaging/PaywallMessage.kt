@@ -654,7 +654,9 @@ private fun parsePaywallMessage(json: JsonObject): PaywallMessage? {
                         "TRIAL_STARTED" -> LocalNotificationType.TrialStarted
                         else -> throw IllegalArgumentException("Unknown notification type")
                     },
-                id = json.string("id") ?: "",
+                // The page always sends a string id ("paywallId + type"); a notification without one
+                // isn't scheduled.
+                id = json.requireString("id"),
                 title = json.requireString("title"),
                 subtitle = json.optionalString("subtitle") ?: "",
                 body = json.requireString("body"),
