@@ -766,7 +766,7 @@ class TemplateLogicTest {
         }
 
     @Test
-    fun `null values inside nested map are filtered out`() =
+    fun `null values inside nested map are kept as JSON null`() =
         runTest {
             Given("user attributes with a nested map containing a null value") {
                 val factory =
@@ -790,11 +790,12 @@ class TemplateLogicTest {
                         )
                     }
 
-                Then("the null entry is dropped from the nested map") {
+                Then("the null entry stays in the nested map as JSON null") {
                     val user = variablesFromResult(result)["user"]!!.jsonObject
                     val prefs = user["prefs"]!!.jsonObject
                     assertEquals("dark", prefs["theme"]!!.jsonPrimitive.content)
-                    assertTrue("lang key should be filtered out", !prefs.containsKey("lang"))
+                    assertTrue("lang key should be present", prefs.containsKey("lang"))
+                    assertEquals(JsonPrimitive(null as String?), prefs["lang"])
                 }
             }
         }
@@ -940,7 +941,7 @@ class TemplateLogicTest {
         }
 
     @Test
-    fun `top-level nulls preserved but nested map nulls are dropped`() =
+    fun `top-level and nested map nulls are both preserved`() =
         runTest {
             Given("user attributes with null at top level and null inside a nested map") {
                 val factory =
@@ -970,9 +971,10 @@ class TemplateLogicTest {
                     assertTrue("email key exists at top level", user.containsKey("email"))
                     assertEquals(JsonPrimitive(null as String?), user["email"])
 
-                    And("nested map null is dropped by AnySerializer") {
+                    And("nested map null is preserved as JSON null") {
                         val prefs = user["prefs"]!!.jsonObject
-                        assertTrue("nested email key is filtered out", !prefs.containsKey("email"))
+                        assertTrue("nested email key exists", prefs.containsKey("email"))
+                        assertEquals(JsonPrimitive(null as String?), prefs["email"])
                         assertEquals("dark", prefs["theme"]!!.jsonPrimitive.content)
                     }
                 }
