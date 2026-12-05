@@ -3,6 +3,8 @@ package com.superwall.sdk.network
 import com.superwall.sdk.misc.Either
 import com.superwall.sdk.network.session.CustomHttpUrlConnection
 import com.superwall.sdk.network.session.TaskRetryLogic
+import io.mockk.coEvery
+import io.mockk.spyk
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
@@ -23,6 +25,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 @Serializable
 private data class Probe(
@@ -91,7 +94,6 @@ class CustomHttpUrlConnectionTest {
         respond("undecodable", 200, "{\"ok\":null}")
         respond("bom", 200, "\uFEFF{\"ok\":true}")
         respond("hang", 200, "{\"ok\":true}", delayMs = 3_000)
-        respond("slow", 200, "{\"ok\":true}", delayMs = 1_500)
     }
 
     @After
@@ -212,18 +214,49 @@ class CustomHttpUrlConnectionTest {
         }
 
     @Test
+    fun `under a deadline, an attempt's own timeout is longer than the deadline`() =
+        runBlocking {
+            // An attempt that timed out at the deadline would race it: the request would fail
+            // with the socket's error, or be retried, instead of timing out.
+            val sent = mutableListOf<Duration?>()
+            val executor = spyk(RequestExecutor { _, _ -> mapOf("Authorization" to "Bearer pk_test") })
+            coEvery { executor.execute(any()) } coAnswers {
+                sent.add(firstArg<NetworkRequestData<*>>().timeout)
+                callOriginal()
+            }
+            val connection = CustomHttpUrlConnection(json = JsonFactory.JSON, requestExecutor = executor)
+            for ((deadline, attempt) in listOf(
+                1.seconds to 2.seconds,
+                10.seconds to 11.seconds,
+                120.seconds to 60.seconds,
+            )) {
+                sent.clear()
+                connection.request<Probe>(
+                    buildRequestData = {
+                        NetworkRequestData(
+                            url = URI("http://127.0.0.1:${server.localPort}/forbidden"),
+                            factory = { _, _ -> emptyMap() },
+                            timeout = deadline,
+                        )
+                    },
+                    retryCount = 0,
+                    timeout = deadline,
+                )
+                assertEquals("deadline $deadline", listOf<Duration?>(attempt), sent)
+            }
+        }
+
+    @Test
     fun `a response slower than the deadline times out after one attempt, with no retry`() =
         runBlocking {
-            // The answer comes after 1.5 s and the deadline is 1 s. The deadline ends the request:
-            // the attempt doesn't time out on its own at the same moment and get retried, or
-            // fail with the socket's error.
+            // The answer comes after 3 s, the deadline is 1 s and each attempt's own timeout 2 s.
             for (retryCount in listOf(0, 1)) {
                 hits.clear()
                 val retries = AtomicInteger()
-                val result = get("slow", retryCount = retryCount, timeout = 1_000.milliseconds) { retries.incrementAndGet() }
+                val result = get("hang", retryCount = retryCount, timeout = 1.seconds) { retries.incrementAndGet() }
                 assertTrue("retryCount $retryCount: ${result.getThrowable()}", result.getThrowable() is NetworkError.Timeout)
                 assertEquals("retryCount $retryCount: retry callbacks", 0, retries.get())
-                assertEquals("retryCount $retryCount: sent once", 1, hits["slow"]?.get())
+                assertEquals("retryCount $retryCount: sent once", 1, hits["hang"]?.get())
             }
         }
 

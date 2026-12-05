@@ -36,24 +36,21 @@ class NetworkRequestData<Response>(
     )
 
     /**
-     * This request without a timeout of its own, so each attempt waits as long as a request that
-     * sets none. For a request whose caller's deadline ends it.
+     * This request with [attemptTimeout] as each attempt's connect and read timeout. For a request
+     * whose caller's deadline ends it: longer than the deadline, so that the deadline ends the
+     * attempt, and close to it, so that an attempt the deadline could not disconnect ends soon after.
      */
     @PublishedApi
-    internal fun withoutAttemptTimeout(): NetworkRequestData<Response> =
-        if (timeout == null) {
-            this
-        } else {
-            NetworkRequestData(
-                components = components,
-                url = url,
-                method = method,
-                requestId = requestId,
-                isForDebugging = isForDebugging,
-                factory = factory,
-                timeout = null,
-            )
-        }
+    internal fun withAttemptTimeout(attemptTimeout: Duration): NetworkRequestData<Response> =
+        NetworkRequestData(
+            components = components,
+            url = url,
+            method = method,
+            requestId = requestId,
+            isForDebugging = isForDebugging,
+            factory = factory,
+            timeout = attemptTimeout,
+        )
 
     fun copyWithUrl(newUrl: URI) =
         NetworkRequestData<Response>(
