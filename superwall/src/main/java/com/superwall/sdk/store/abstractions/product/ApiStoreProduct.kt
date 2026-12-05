@@ -184,16 +184,10 @@ open class ApiStoreProduct(
     // The backend sends lower-case codes ("usd"); Currency.getInstance only accepts upper case.
     override val currencyCode: String? by lazy { superwallProduct.price?.currency?.uppercase(Locale.ROOT) }
 
+    // A code the platform does not know is its own symbol, and an empty one has none, as the
+    // price shows it (PriceFormatterProvider).
     override val currencySymbol: String? by lazy {
-        currencyCode?.let {
-            try {
-                java.util.Currency
-                    .getInstance(it)
-                    .symbol
-            } catch (e: Throwable) {
-                null
-            }
-        }
+        currencyCode?.trim()?.let { knownCurrency(it)?.symbol ?: it }
     }
 
     override val regionCode: String? by lazy { Locale.getDefault().country }
