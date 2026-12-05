@@ -187,15 +187,7 @@ open class ApiStoreProduct(
     // A code the platform does not know is its own symbol, and an empty one has none, as the
     // price shows it (PriceFormatterProvider).
     override val currencySymbol: String? by lazy {
-        currencyCode?.trim()?.let {
-            try {
-                java.util.Currency
-                    .getInstance(it)
-                    .symbol
-            } catch (e: Throwable) {
-                it
-            }
-        }
+        currencyCode?.trim()?.let { knownCurrency(it)?.symbol ?: it }
     }
 
     override val regionCode: String? by lazy { Locale.getDefault().country }

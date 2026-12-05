@@ -17,6 +17,7 @@ import org.junit.Test
 import java.math.BigDecimal
 import java.text.DateFormat
 import java.util.Calendar
+import java.util.Currency
 import java.util.Locale
 
 /**
@@ -117,6 +118,22 @@ class ProductVariablesParityTest {
         val empty = apiProduct(price = """{"amount":999,"currency":""}""").attributes
         assertEquals("9.99", empty["price"])
         assertEquals("", empty["currencySymbol"])
+    }
+
+    // On API 23, Currency.getInstance reads only the first three characters, so "EURO" is taken
+    // for EUR. That lookup stands in here, since the JVM rejects "EURO": a code that isn't three
+    // characters never reaches the platform's lookup and is never shown as another currency.
+    @Test
+    fun code_that_is_not_three_characters_is_never_read_as_a_currency() {
+        val jvm = platformCurrency
+        platformCurrency = { code -> Currency.getInstance(code.take(3)) }
+        try {
+            val attributes = apiProduct(price = """{"amount":999,"currency":"EURO"}""").attributes
+            assertEquals("EURO\u00A09.99", attributes["price"])
+            assertEquals("EURO", attributes["currencySymbol"])
+        } finally {
+            platformCurrency = jvm
+        }
     }
 
     @Test

@@ -63,17 +63,31 @@ class PriceFormatterProvider {
             }
         }
 
-    private fun currency(code: String): Currency? =
-        try {
-            Currency.getInstance(code)
-        } catch (e: Throwable) {
-            null
-        }
+    private fun currency(code: String): Currency? = knownCurrency(code)
 
     private companion object {
         const val NO_BREAK_SPACE = "\u00A0"
     }
 }
+
+/**
+ * The currency for `code`, or null when the platform doesn't know it. A code that isn't three
+ * characters is never a currency: on API 23 `Currency.getInstance` reads only the first three
+ * characters, so `"EURO"` would be taken for EUR and shown as euros.
+ */
+internal fun knownCurrency(code: String): Currency? =
+    if (code.length != 3) {
+        null
+    } else {
+        try {
+            platformCurrency(code)
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+/** The platform's currency lookup; a test replaces it to stand in for another runtime's. */
+internal var platformCurrency: (String) -> Currency = { Currency.getInstance(it) }
 
 var NumberFormat.currencyCode: String?
     get() = this.currency?.currencyCode
