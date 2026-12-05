@@ -191,8 +191,8 @@ class PaywallBridgeIosParityTest {
                         """{"event_name":"ping","version":0}""",
                         """{"event_name":"request_store_review","review_type":"later"}""",
                         """{"event_name":"purchase","product":"primary","should_dismiss":1.5}""",
-                        """{"event_name":"schedule_notification","type":"OTHER","title":"T","body":"B","delay":1}""",
-                        """{"event_name":"schedule_notification","type":"TRIAL_STARTED","subtitle":"S","body":"B","delay":1}""",
+                        """{"event_name":"schedule_notification","id":"pw_TRIAL_STARTED","type":"OTHER","title":"T","body":"B","delay":1}""",
+                        """{"event_name":"schedule_notification","id":"pw_TRIAL_STARTED","type":"TRIAL_STARTED","subtitle":"S","body":"B","delay":1}""",
                         """{"event_name":"close"}""",
                     )
 
@@ -204,12 +204,46 @@ class PaywallBridgeIosParityTest {
     }
 
     @Test
+    fun notificationWithoutStringIdIsSkipped() {
+        Given("notifications whose id is missing, null, a number or a list, and one with a string id") {
+            When("they are parsed") {
+                val notification = """"type":"TRIAL_STARTED","title":"T","body":"B","delay":1"""
+                val messages =
+                    parse(
+                        """{"event_name":"schedule_notification",$notification}""",
+                        """{"event_name":"schedule_notification","id":null,$notification}""",
+                        """{"event_name":"schedule_notification","id":0,$notification}""",
+                        """{"event_name":"schedule_notification","id":[],$notification}""",
+                        """{"event_name":"schedule_notification","id":{},$notification}""",
+                        """{"event_name":"schedule_notification","id":"pw_TRIAL_STARTED",$notification}""",
+                    )
+
+                Then("only the notification with a string id is kept") {
+                    assertEquals(
+                        listOf(
+                            PaywallMessage.ScheduleNotification(
+                                id = "pw_TRIAL_STARTED",
+                                type = LocalNotificationType.TrialStarted,
+                                title = "T",
+                                subtitle = "",
+                                body = "B",
+                                delay = 1L,
+                            ),
+                        ),
+                        messages,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun fractionalNotificationDelayIsKept() {
         Given("a notification with a fractional delay") {
             When("it is parsed") {
                 val message =
                     parse(
-                        """{"event_name":"schedule_notification","type":"TRIAL_STARTED","title":"T","body":"B","delay":86400000.5}""",
+                        """{"event_name":"schedule_notification","id":"pw_TRIAL_STARTED","type":"TRIAL_STARTED","title":"T","body":"B","delay":86400000.5}""",
                     ).single() as PaywallMessage.ScheduleNotification
 
                 Then("the delay is the whole milliseconds, not zero") {
@@ -231,6 +265,62 @@ class PaywallBridgeIosParityTest {
 
                 Then("the whole number stays an Int, the missing value is null and the broken entries are skipped") {
                     assertEquals(mapOf("age" to 30, "gone" to null, "ratio" to 1.5), message.data)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun placementWithoutObjectParamsAndUpdateWithoutAttributeListAreSkipped() {
+        Given("a placement whose params aren't an object and attribute updates whose attributes aren't a list") {
+            When("they are parsed") {
+                val messages =
+                    parse(
+                        """{"event_name":"custom_placement","name":"p","params":"x"}""",
+                        """{"event_name":"custom_placement","name":"p","params":1}""",
+                        """{"event_name":"custom_placement","name":"p","params":[]}""",
+                        """{"event_name":"custom_placement","name":"p","params":null}""",
+                        """{"event_name":"custom_placement","name":"p","params":{"a":1}}""",
+                        """{"event_name":"user_attribute_updated","attributes":{"key":"a","value":1}}""",
+                        """{"event_name":"user_attribute_updated","attributes":0}""",
+                        """{"event_name":"user_attribute_updated","attributes":null}""",
+                        """{"event_name":"user_attribute_updated","attributes":[]}""",
+                    )
+
+                Then("only the placement with object params and the update with a list are kept") {
+                    assertEquals(
+                        listOf(
+                            PaywallMessage.CustomPlacement("p", Json.parseToJsonElement("""{"a":1}""").jsonObject),
+                            PaywallMessage.UserAttributesUpdated(emptyMap()),
+                        ),
+                        messages,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun pageViewWithATimeAnIntCannotHoldIsKeptWithoutIt() {
+        Given("page views whose time on the previous page is past 32 bits, and one whose time is text") {
+            When("they are parsed") {
+                val pageView =
+                    """"event_name":"page_view","page_node_id":"p2","flow_position":1,"page_name":"Plans",""" +
+                        """"navigation_node_id":"n1","type":"forward","previous_flow_position":0"""
+                val messages =
+                    parse(
+                        """{$pageView,"time_on_previous_page_ms":2147483648}""",
+                        """{$pageView,"time_on_previous_page_ms":-2147483649}""",
+                        """{$pageView,"time_on_previous_page_ms":"long"}""",
+                        """{$pageView,"time_on_previous_page_ms":1500}""",
+                    )
+
+                Then("the page views with a number are kept, without a time an Int can't hold") {
+                    assertEquals(
+                        listOf(null, null, 1500),
+                        messages.map { (it as PaywallMessage.PageView).data.timeOnPreviousPageMs },
+                    )
+                    assertTrue(messages.all { (it as PaywallMessage.PageView).data.previousFlowPosition == 0 })
                 }
             }
         }
