@@ -14,10 +14,13 @@ import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationReques
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequest
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
@@ -25,12 +28,46 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Waits for [ConfigState.Retrieved], with no deadline, as on iOS. Throws the stored throwable
  * as soon as the state is [ConfigState.Failed].
+ *
+ * A failed fetch can be retried at once, so the state can go from [ConfigState.Failed] back to
+ * [ConfigState.Retrieving] before this waiter reads it, and then the state flow does not wake it
+ * at all. [failures] emits the number of failed fetches, which only grows: once
+ * [failureCount] is past [failuresAtStart], a fetch failed while this waited, and it throws
+ * [lastFailure] whatever the state reads by then. A failure from before the wait began counts
+ * only if the state still reads [ConfigState.Failed].
  */
-internal suspend fun StateFlow<ConfigState>.awaitConfigOrThrow() {
-    first { result ->
-        if (result is ConfigState.Failed) throw result.throwable
-        result is ConfigState.Retrieved
+internal suspend fun StateFlow<ConfigState>.awaitConfigOrThrow(
+    failures: Flow<Int> = emptyFlow(),
+    failureCount: () -> Int = { 0 },
+    lastFailure: () -> Throwable? = { null },
+    failuresAtStart: Int = failureCount(),
+) {
+    // The failure is thrown here, not from inside the merged flow, so the caller gets the
+    // stored throwable itself.
+    var failure: Throwable? = null
+    merge(this, failures).first { emitted ->
+        val state = emitted as? ConfigState ?: value
+        when {
+            state is ConfigState.Failed -> {
+                failure = state.throwable
+                true
+            }
+
+            state is ConfigState.Retrieved -> {
+                true
+            }
+
+            failureCount() > failuresAtStart -> {
+                failure = lastFailure() ?: IllegalStateException("The config could not be retrieved.")
+                true
+            }
+
+            else -> {
+                false
+            }
+        }
     }
+    failure?.let { throw it }
 }
 
 /**
@@ -45,12 +82,24 @@ internal suspend fun waitForEntitlementsAndConfig(
     paywallStatePublisher: MutableSharedFlow<PaywallState>? = null,
     dependencyContainer: DependencyContainer,
 ) {
+    val configManager = dependencyContainer.configManager
+    val configState = configManager.configState
+    // Read before the retry below is dispatched: it can move the state on from Failed before
+    // the wait starts, and then this request would wait through the retry's fetch.
+    val failuresAtStart = configManager.configFailureCount()
+    val failedAtStart = configState.value as? ConfigState.Failed
+
     // A failed config is tried again for the next presentation; this one still fails at once.
-    dependencyContainer.configManager.retryIfFailed()
-    val configState = dependencyContainer.configManager.configState
+    configManager.retryIfFailed()
 
     try {
-        configState.awaitConfigOrThrow()
+        if (failedAtStart != null) throw failedAtStart.throwable
+        configState.awaitConfigOrThrow(
+            failures = configManager.configFailures,
+            failureCount = configManager::configFailureCount,
+            lastFailure = configManager::lastConfigFailure,
+            failuresAtStart = failuresAtStart,
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {

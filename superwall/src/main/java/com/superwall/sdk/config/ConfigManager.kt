@@ -33,9 +33,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.update
 
 open class ConfigManager(
     override val context: Context,
@@ -71,6 +73,35 @@ open class ConfigManager(
     override val scope: CoroutineScope get() = ioScope
 
     internal val configState: StateFlow<ConfigState> get() = actor.state
+
+    // How many config fetches have failed, and the last failure. Only grows. A failed fetch can
+    // be retried at once (HandleFetchFailure), so configState can move on from Failed before a
+    // waiter reads it, and a StateFlow collector that finds the value it last saw (Retrieving)
+    // is not woken at all. A waiter watches this count beside the state instead.
+    private val failures = MutableStateFlow(0)
+
+    @Volatile
+    private var lastFailure: Throwable? = null
+
+    init {
+        // Counted before the state changes, so a waiter that reads the state sees the new count.
+        actor.onUpdate { reducer, next ->
+            if (reducer is ConfigState.Updates.SetFailed) {
+                lastFailure = reducer.error
+                failures.update { it + 1 }
+            }
+            next(reducer)
+        }
+    }
+
+    /** The number of config fetches that have failed so far, as it changes. */
+    internal val configFailures: Flow<Int> get() = failures
+
+    /** The number of config fetches that have failed so far. */
+    internal fun configFailureCount(): Int = failures.value
+
+    /** The error of the last config fetch that failed, if any has. */
+    internal fun lastConfigFailure(): Throwable? = lastFailure
 
     /** [configState] as the public [ConfigurationStatus]: configured, failed or still pending. */
     internal val configurationStatus: Flow<ConfigurationStatus>
