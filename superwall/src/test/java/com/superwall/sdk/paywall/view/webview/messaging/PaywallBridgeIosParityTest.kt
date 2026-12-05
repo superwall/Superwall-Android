@@ -271,6 +271,36 @@ class PaywallBridgeIosParityTest {
     }
 
     @Test
+    fun placementWithoutObjectParamsAndUpdateWithoutAttributeListAreSkipped() {
+        Given("a placement whose params aren't an object and attribute updates whose attributes aren't a list") {
+            When("they are parsed") {
+                val messages =
+                    parse(
+                        """{"event_name":"custom_placement","name":"p","params":"x"}""",
+                        """{"event_name":"custom_placement","name":"p","params":1}""",
+                        """{"event_name":"custom_placement","name":"p","params":[]}""",
+                        """{"event_name":"custom_placement","name":"p","params":null}""",
+                        """{"event_name":"custom_placement","name":"p","params":{"a":1}}""",
+                        """{"event_name":"user_attribute_updated","attributes":{"key":"a","value":1}}""",
+                        """{"event_name":"user_attribute_updated","attributes":0}""",
+                        """{"event_name":"user_attribute_updated","attributes":null}""",
+                        """{"event_name":"user_attribute_updated","attributes":[]}""",
+                    )
+
+                Then("only the placement with object params and the update with a list are kept") {
+                    assertEquals(
+                        listOf(
+                            PaywallMessage.CustomPlacement("p", Json.parseToJsonElement("""{"a":1}""").jsonObject),
+                            PaywallMessage.UserAttributesUpdated(emptyMap()),
+                        ),
+                        messages,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun callbackVariablesKeepIntegers() {
         Given("a callback request with a whole-number variable") {
             When("it is parsed") {

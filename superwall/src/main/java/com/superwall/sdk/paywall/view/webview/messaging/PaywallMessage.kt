@@ -10,7 +10,6 @@ import com.superwall.sdk.storage.core_data.convertFromJsonElementKeepingIntegers
 import com.superwall.sdk.store.ProductReplacement
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -567,14 +566,12 @@ private fun parsePaywallMessage(json: JsonObject): PaywallMessage? {
         }
 
         "custom" -> PaywallMessage.Custom(json.requireString("data"))
-        "custom_placement" -> {
-            val params = json["params"] ?: throw IllegalArgumentException("custom_placement missing params")
+        "custom_placement" ->
             PaywallMessage.CustomPlacement(
                 json.requireString("name"),
-                // Params that aren't an object carry nothing to track.
-                params as? JsonObject ?: JsonObject(emptyMap()),
+                // The page always sends params as an object; a placement whose params aren't one is skipped.
+                json["params"] as? JsonObject ?: throw IllegalArgumentException("custom_placement params is not an object"),
             )
-        }
 
         "initiate_web_checkout" -> PaywallMessage.InitiateWebCheckout(json.requireString("checkout_context_id"))
         "stripe_checkout_start" ->
@@ -643,7 +640,10 @@ private fun parsePaywallMessage(json: JsonObject): PaywallMessage? {
             )
 
         "user_attribute_updated" -> {
-            val attributes = json["attributes"] ?: throw IllegalArgumentException("user_attribute_updated missing attributes")
+            // The page always sends attributes as a list; an update whose attributes aren't one is skipped.
+            val attributes =
+                json["attributes"] as? JsonArray
+                    ?: throw IllegalArgumentException("user_attribute_updated attributes is not a list")
             PaywallMessage.UserAttributesUpdated(userAttributes(attributes))
         }
 
@@ -736,10 +736,9 @@ private fun parsePaywallMessage(json: JsonObject): PaywallMessage? {
  * The `{key, value}` entries of `user_attribute_updated` as a map. An entry without a string key
  * is skipped, and a `null` or missing value is kept as null, which removes the attribute.
  */
-private fun userAttributes(attributes: JsonElement): Map<String, Any?> {
-    val entries = attributes as? JsonArray ?: return emptyMap()
+private fun userAttributes(attributes: JsonArray): Map<String, Any?> {
     val result = LinkedHashMap<String, Any?>()
-    entries.forEach { entry ->
+    attributes.forEach { entry ->
         val attribute = entry as? JsonObject ?: return@forEach
         val key = attribute.string("key") ?: return@forEach
         result[key] = attribute["value"]?.convertFromJsonElementKeepingIntegers()
