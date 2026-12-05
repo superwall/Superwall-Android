@@ -26,7 +26,9 @@ class CustomHttpUrlConnection(
      * Sends the request, retrying it up to [retryCount] times.
      *
      * [timeout] is a deadline over every attempt and the waits between them, as on iOS. When it
-     * passes, the request in flight is disconnected and [NetworkError.Timeout] is returned.
+     * passes, the request in flight is disconnected and [NetworkError.Timeout] is returned. The
+     * attempts then have no timeout of their own: one as long as the deadline would end the
+     * attempt at the same moment, and it would fail with the socket's error or be retried.
      */
     @Throws(NetworkError::class)
     suspend inline fun <reified Response : @Serializable Any> request(
@@ -39,7 +41,7 @@ class CustomHttpUrlConnection(
             return requestWithRetries(buildRequestData, retryCount, isRetryingCallback)
         }
         return withTimeoutOrNull(timeout) {
-            requestWithRetries(buildRequestData, retryCount, isRetryingCallback)
+            requestWithRetries({ buildRequestData().withoutAttemptTimeout() }, retryCount, isRetryingCallback)
         } ?: Either.Failure(NetworkError.Timeout)
     }
 

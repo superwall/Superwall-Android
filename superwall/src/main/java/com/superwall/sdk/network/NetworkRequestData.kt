@@ -35,6 +35,26 @@ class NetworkRequestData<Response>(
         var bodyData: ByteArray? = null,
     )
 
+    /**
+     * This request without a timeout of its own, so each attempt waits as long as a request that
+     * sets none. For a request whose caller's deadline ends it.
+     */
+    @PublishedApi
+    internal fun withoutAttemptTimeout(): NetworkRequestData<Response> =
+        if (timeout == null) {
+            this
+        } else {
+            NetworkRequestData(
+                components = components,
+                url = url,
+                method = method,
+                requestId = requestId,
+                isForDebugging = isForDebugging,
+                factory = factory,
+                timeout = null,
+            )
+        }
+
     fun copyWithUrl(newUrl: URI) =
         NetworkRequestData<Response>(
             components =

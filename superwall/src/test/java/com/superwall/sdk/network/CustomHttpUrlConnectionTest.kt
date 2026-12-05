@@ -91,6 +91,7 @@ class CustomHttpUrlConnectionTest {
         respond("undecodable", 200, "{\"ok\":null}")
         respond("bom", 200, "\uFEFF{\"ok\":true}")
         respond("hang", 200, "{\"ok\":true}", delayMs = 3_000)
+        respond("slow", 200, "{\"ok\":true}", delayMs = 1_500)
     }
 
     @After
@@ -208,6 +209,22 @@ class CustomHttpUrlConnectionTest {
             val elapsedMs = (System.nanoTime() - start) / 1_000_000
             assertTrue(result.getThrowable() is NetworkError.Timeout)
             assertTrue("Took ${elapsedMs}ms", elapsedMs < 2_000)
+        }
+
+    @Test
+    fun `a response slower than the deadline times out after one attempt, with no retry`() =
+        runBlocking {
+            // The answer comes after 1.5 s and the deadline is 1 s. The deadline ends the request:
+            // the attempt doesn't time out on its own at the same moment and get retried, or
+            // fail with the socket's error.
+            for (retryCount in listOf(0, 1)) {
+                hits.clear()
+                val retries = AtomicInteger()
+                val result = get("slow", retryCount = retryCount, timeout = 1_000.milliseconds) { retries.incrementAndGet() }
+                assertTrue("retryCount $retryCount: ${result.getThrowable()}", result.getThrowable() is NetworkError.Timeout)
+                assertEquals("retryCount $retryCount: retry callbacks", 0, retries.get())
+                assertEquals("retryCount $retryCount: sent once", 1, hits["slow"]?.get())
+            }
         }
 
     @Test
