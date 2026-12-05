@@ -171,7 +171,7 @@ data class CustomerInfo(
             // This gives us complete history while respecting external controller as source of truth
             val allEntitlements =
                 externalEntitlements + webCustomerInfo.entitlements + inactiveDeviceEntitlements
-            val finalEntitlements = mergeEntitlementsPrioritized(allEntitlements).sortedBy { it.id }
+            val finalEntitlements = mergeEntitlementsPrioritized(allEntitlements).sortedById()
 
             return CustomerInfo(
                 subscriptions = baseCustomerInfo.subscriptions,
