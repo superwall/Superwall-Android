@@ -46,14 +46,22 @@ internal suspend fun StateFlow<ConfigState>.awaitConfigOrThrow(
     // stored throwable itself.
     var failure: Throwable? = null
     merge(this, failures).first { emitted ->
-        val state = emitted as? ConfigState ?: value
+        // The current state decides first: merge buffers, so the emitted state can be older
+        // than the count, and a config that is here wins over a failure before it.
+        val current = value
+        val state = emitted as? ConfigState
         when {
+            current is ConfigState.Retrieved -> {
+                true
+            }
+
             state is ConfigState.Failed -> {
                 failure = state.throwable
                 true
             }
 
-            state is ConfigState.Retrieved -> {
+            current is ConfigState.Failed -> {
+                failure = current.throwable
                 true
             }
 

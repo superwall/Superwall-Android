@@ -29,6 +29,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
@@ -377,6 +378,75 @@ class WaitForSubsStatusAndConfigTest {
             manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 2))
             manager.actor.update(ConfigState.Updates.SetRetrieving)
             runCurrent()
+            assertTrue(wait.isCompleted, "the register still waits, through the next fetch")
             assertEquals("no_config", wait.await())
+        }
+
+    @Test
+    fun `config that arrives after a counted failure wins, with no yield between`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted)
+
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            manager.actor.update(ConfigState.Updates.SetRetrieved(Config.stub()))
+            runCurrent()
+
+            assertEquals("ok", wait.await())
+        }
+
+    @Test
+    fun `a cancelled wait stops collecting and later failures do not reach it`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            val wait = startWait(manager)
+            runCurrent()
+            wait.cancel()
+            runCurrent()
+            assertTrue(wait.isCancelled)
+
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            runCurrent()
+            assertEquals(1, manager.configFailureCount())
+        }
+
+    @Test
+    fun `a stale state processed after the count rose does not hide a config that is here`() =
+        runTest {
+            // The state collector has queued Retrieving; before the waiter reads it, a fetch
+            // fails and its retry brings config. The waiter must not report no_config.
+            val state = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
+            var count = 0
+            val failures =
+                flow {
+                    emit(count)
+                    count = 1
+                    state.value = ConfigState.Retrieved(Config.stub())
+                    emit(count)
+                }
+            state.awaitConfigOrThrow(
+                failures = failures,
+                failureCount = { count },
+                lastFailure = { IllegalStateException("offline") },
+                failuresAtStart = 0,
+            )
+        }
+
+    @Test
+    fun `two registers waiting at once both end on one failure`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            val first = startWait(manager)
+            val second = startWait(manager)
+            runCurrent()
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            runCurrent()
+            assertTrue(first.isCompleted && second.isCompleted, "a register still waits, through the retry's whole fetch")
+            assertEquals("no_config", first.await())
+            assertEquals("no_config", second.await())
         }
 }
