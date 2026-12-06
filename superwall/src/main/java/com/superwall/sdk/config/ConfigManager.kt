@@ -84,8 +84,9 @@ open class ConfigManager(
     private var lastFailure: Throwable? = null
 
     init {
-        // Counted after the state changes: a waiter reads the count before the state, so if it
-        // sees the new count it also sees Failed (or what came after), never the state before.
+        // Counted after the state changes, so a register that reads the count and then the
+        // state when it starts sees Failed (or what came after) once it sees the new count,
+        // never the state before.
         actor.onUpdate { reducer, next ->
             if (reducer is ConfigState.Updates.SetFailed) {
                 lastFailure = reducer.error

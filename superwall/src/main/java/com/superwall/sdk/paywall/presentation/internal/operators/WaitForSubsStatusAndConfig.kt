@@ -33,8 +33,9 @@ import kotlin.time.Duration.Companion.seconds
  * [ConfigState.Retrieving] before this waiter reads it, and then the state flow does not wake it
  * at all. [failures] emits the number of failed fetches, which only grows: once
  * [failureCount] is past [failuresAtStart], a fetch failed while this waited, and it throws
- * [lastFailure] whatever the state reads by then. A failure from before the wait began counts
- * only if the state still reads [ConfigState.Failed].
+ * [lastFailure] unless the state reads [ConfigState.Retrieved] by then: a config that is here
+ * wins. A failure from before the wait began counts only if the state still reads
+ * [ConfigState.Failed].
  */
 internal suspend fun StateFlow<ConfigState>.awaitConfigOrThrow(
     failures: Flow<Int> = emptyFlow(),
