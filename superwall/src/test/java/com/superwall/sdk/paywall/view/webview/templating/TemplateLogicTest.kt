@@ -766,7 +766,7 @@ class TemplateLogicTest {
         }
 
     @Test
-    fun `null values inside nested map are kept as JSON null`() =
+    fun `null values inside nested map are kept, as on iOS`() =
         runTest {
             Given("user attributes with a nested map containing a null value") {
                 val factory =
@@ -790,18 +790,17 @@ class TemplateLogicTest {
                         )
                     }
 
-                Then("the null entry stays in the nested map as JSON null") {
+                Then("the null entry is kept in the nested map") {
                     val user = variablesFromResult(result)["user"]!!.jsonObject
                     val prefs = user["prefs"]!!.jsonObject
                     assertEquals("dark", prefs["theme"]!!.jsonPrimitive.content)
-                    assertTrue("lang key should be present", prefs.containsKey("lang"))
-                    assertEquals(JsonPrimitive(null as String?), prefs["lang"])
+                    assertEquals(JsonNull, prefs["lang"])
                 }
             }
         }
 
     @Test
-    fun `null values inside list keep their place`() =
+    fun `null values inside list are kept, as on iOS`() =
         runTest {
             Given("user attributes with a list containing null elements") {
                 val factory =
@@ -825,7 +824,7 @@ class TemplateLogicTest {
                         )
                     }
 
-                Then("null elements stay where they were in the list") {
+                Then("null elements stay in place, so the indices don't shift") {
                     val user = variablesFromResult(result)["user"]!!.jsonObject
                     val scores = user["scores"]!!.jsonArray
                     assertEquals(3, scores.size)
@@ -971,10 +970,9 @@ class TemplateLogicTest {
                     assertTrue("email key exists at top level", user.containsKey("email"))
                     assertEquals(JsonPrimitive(null as String?), user["email"])
 
-                    And("nested map null is preserved as JSON null") {
+                    And("nested map null is preserved too") {
                         val prefs = user["prefs"]!!.jsonObject
-                        assertTrue("nested email key exists", prefs.containsKey("email"))
-                        assertEquals(JsonPrimitive(null as String?), prefs["email"])
+                        assertEquals(JsonNull, prefs["email"])
                         assertEquals("dark", prefs["theme"]!!.jsonPrimitive.content)
                     }
                 }
