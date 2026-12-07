@@ -54,6 +54,15 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - A 30-day or 360-day period stays 30 or 360 days instead of becoming a month or a year, matching iOS and its prices: a 30-day product's `monthlyPrice` was its 30-day price. `periodly` for a period in days now reads `daily` instead of `dayly`.
 - Fixes a crash with `ArithmeticException` for a custom or test mode product whose `period_count` is 0. Its computed prices show `n/a`.
 - Product variables now include `billingPlanType` (empty) and `isBillingPlanAvailable` (`false`), so a paywall shared with iOS reads a value for them.
+- Fixes audience filters on the minutes or hours since a placement, such as "hours since `paywall_decline` > 48", never matching. They read the minutes past the hour (0 to 59) or the hours past the day (0 to 23) instead of the time since the placement. Months and years since a placement are now whole months and years since it, as on iOS, rather than the difference between calendar months or years, so a placement in December was a year ago in January.
+- Fixes audience filters that call `device.yearsSince("…")` never matching. The function wasn't available.
+- Fixes audience filters on the time since a placement that never happened, such as "days since `paywall_decline` < 3", matching. The time since it was 0; it's now unknown, so the filter doesn't match, as on iOS.
+- Fixes audience filters on the time since a placement reading zero when they're checked for that same placement. They now measure from the time before it, as on iOS.
+- Fixes audience filters comparing text that contains a `$`, such as a price of `$5.99`, against user attributes or placement parameters. Every `$` was removed from the value first.
+- Fixes audience filters treating negative whole numbers outside the 32-bit range, such as a `Long` user attribute or placement parameter of `-5L`, as huge positive numbers.
+- Placement counts in audience filters, such as `device.placementsInDay_<name>`, are now the number of times the placement happened, as `device.placementsInDay("<name>")` already was. They were the days since it, under a key without the underscore.
+- Audience filters no longer count paywall preloading and loading events, and they're no longer saved on the device, as on iOS.
+- `PassableValue.IntValue` now holds a `Long`. Code constructing it with an `Int` still compiles; code reading `value` as an `Int` needs `.toInt()`. `ComputedPropertyRequestType.calendarComponent` and `dateComponent` are deprecated and no longer used.
 
 ## 2.11.0
 
