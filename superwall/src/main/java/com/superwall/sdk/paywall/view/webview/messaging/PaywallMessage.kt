@@ -390,10 +390,46 @@ internal fun parsePaywallUrl(raw: String): URI? {
         } catch (e: URISyntaxException) {
             return null
         }
-    // A web link needs a host; one with a space in it, say, has none.
+    // A web link needs a host made of characters a host can hold; one with a space in it, say,
+    // is dropped. `URI.host` can't decide this: it follows RFC 2396, so it has no host for
+    // browser-valid links such as `https://my_host.example` or `https://%65xample.com`.
     val isWebLink = uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true)
-    return if (isWebLink && uri.host == null) null else uri
+    return if (isWebLink && !hasValidHost(source, uri)) null else uri
 }
+
+/**
+ * Whether the web link [source] has a host RFC 3986 allows: an IP literal in brackets, or a
+ * non-empty name of unreserved characters, sub-delimiters and percent-encoded octets.
+ */
+private fun hasValidHost(
+    source: String,
+    uri: URI,
+): Boolean {
+    val authorityStart = source.indexOf("://") + 3
+    val authorityEnd =
+        source.indexOfAny(charArrayOf('/', '?', '#'), authorityStart).takeIf { it >= 0 } ?: source.length
+    val authority = source.substring(authorityStart, authorityEnd)
+    val hostAndPort = authority.substring(authority.lastIndexOf('@') + 1)
+    if (hostAndPort.startsWith("[")) return uri.host != null
+    val host = hostAndPort.substringBefore(':')
+    if (host.isEmpty()) return false
+    var index = 0
+    while (index < host.length) {
+        val char = host[index]
+        when {
+            char == '%' -> {
+                if (index + 2 >= host.length || !host[index + 1].isHexDigit() || !host[index + 2].isHexDigit()) return false
+                index += 3
+                continue
+            }
+            char !in HOST_CHARACTERS -> return false
+        }
+        index++
+    }
+    return true
+}
+
+private const val HOST_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;="
 
 /** A web [raw] link with an internationalized host name in its ASCII (punycode) form, as iOS gives it. */
 private fun withAsciiHost(raw: String): String {

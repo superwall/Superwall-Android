@@ -385,6 +385,8 @@ class PaywallEventHandlerTest {
         // An encoded slash is part of the segment, so the last segment is `foo/redeem`.
         assert(!isRedemptionLink("myapp://superwall/foo%2Fredeem?code=abc"))
         assert(isRedemptionLink("myapp://superwall/re%64eem/?code=abc"))
+        // The router compares the raw key, so an encoded `code` isn't one.
+        assert(!isRedemptionLink("myapp://superwall/redeem?%63ode=abc"))
     }
 
     @Test

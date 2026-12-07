@@ -126,6 +126,9 @@ class PaywallBridgeIosParityTest {
                         """{"event_name":"open_url","url":"https://例え.jp/パス"}""",
                         """{"event_name":"open_url","url":""}""",
                         """{"event_name":"open_url","url":"https://exa mple.com"}""",
+                        """{"event_name":"open_url","url":"https://my_host.example/path"}""",
+                        """{"event_name":"open_url","url":"https://%65xample.com/path"}""",
+                        """{"event_name":"open_url","url":"https:///path"}""",
                     )
 
                 Then("they are encoded as iOS does instead of dropped, and an empty link or a broken host is dropped") {
@@ -135,6 +138,8 @@ class PaywallBridgeIosParityTest {
                             "myapp://%E6%97%A5%E6%9C%AC",
                             "https://example.com/?q=%41%25zz",
                             "https://xn--r8jz45g.jp/%E3%83%91%E3%82%B9",
+                            "https://my_host.example/path",
+                            "https://%65xample.com/path",
                         ),
                         messages.map {
                             when (it) {

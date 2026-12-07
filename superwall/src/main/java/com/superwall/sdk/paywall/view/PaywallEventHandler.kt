@@ -262,7 +262,8 @@ internal fun isRedemptionLink(url: String): Boolean {
     val names =
         uri.rawQuery
             ?.split('&')
-            ?.map { decodeUriComponent(it.substringBefore('=')) }
+            // Raw, as Android's `Uri.getQueryParameter` compares the encoded key: `%63ode` isn't `code`.
+            ?.map { it.substringBefore('=') }
             .orEmpty()
     return "code" in names || "codes" in names
 }
