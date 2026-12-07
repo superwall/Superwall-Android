@@ -17,12 +17,15 @@ class PassableValueTest {
         val intValue = 42
         val intPassable = intValue.toPassableValue()
         assertTrue(intPassable is PassableValue.IntValue)
-        assertEquals(intValue, (intPassable as PassableValue.IntValue).value)
+        assertEquals(intValue.toLong(), (intPassable as PassableValue.IntValue).value)
 
+        // Longs are signed, as on iOS: a negative one must stay negative.
         val longValue = 42L
         val longPassable = longValue.toPassableValue()
-        assertTrue(longPassable is PassableValue.UIntValue)
-        assertEquals(longValue.toULong(), (longPassable as PassableValue.UIntValue).value)
+        assertEquals(PassableValue.IntValue(42L), longPassable)
+        assertEquals(PassableValue.IntValue(-5L), (-5L).toPassableValue())
+        assertEquals(PassableValue.IntValue(-2147483649L), (-2147483649L).toPassableValue())
+        assertEquals(PassableValue.IntValue(Long.MIN_VALUE), Long.MIN_VALUE.toPassableValue())
 
         val uLongValue = 42UL
         val uLongPassable = uLongValue.toPassableValue()
@@ -42,7 +45,12 @@ class PassableValueTest {
         val dollarStringValue = "test$123"
         val dollarStringPassable = dollarStringValue.toPassableValue()
         assertTrue(dollarStringPassable is PassableValue.StringValue)
-        assertEquals("test123", (dollarStringPassable as PassableValue.StringValue).value)
+        assertEquals("test$123", (dollarStringPassable as PassableValue.StringValue).value)
+        assertEquals(PassableValue.StringValue("$"), "$".toPassableValue())
+        assertEquals(
+            PassableValue.ListValue(listOf(PassableValue.StringValue("\$x"))),
+            listOf("\$x").toPassableValue(),
+        )
 
         val boolValue = true
         val boolPassable = boolValue.toPassableValue()
@@ -60,7 +68,7 @@ class PassableValueTest {
 
         assertEquals(4, passableList.size)
         assertTrue(passableList[0] is PassableValue.IntValue)
-        assertEquals(1, (passableList[0] as PassableValue.IntValue).value)
+        assertEquals(1L, (passableList[0] as PassableValue.IntValue).value)
 
         assertTrue(passableList[1] is PassableValue.StringValue)
         assertEquals("test", (passableList[1] as PassableValue.StringValue).value)
@@ -99,7 +107,7 @@ class PassableValueTest {
 
         assertEquals(4, passableMap.size)
         assertTrue(passableMap["int"] is PassableValue.IntValue)
-        assertEquals(1, (passableMap["int"] as PassableValue.IntValue).value)
+        assertEquals(1L, (passableMap["int"] as PassableValue.IntValue).value)
 
         assertTrue(passableMap["string"] is PassableValue.StringValue)
         assertEquals("test", (passableMap["string"] as PassableValue.StringValue).value)

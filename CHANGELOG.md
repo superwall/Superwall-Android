@@ -45,6 +45,15 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Fixes an occurrence limit in minutes with no number of minutes never applying. It now applies for all time, as on iOS.
 - Fixes `PaywallInfo.localNotifications` listing notifications of a type the SDK can't schedule.
 - Fixes a product with a `null` composite ID getting the ID `"null"` instead of its store product ID.
+- Fixes audience filters on the minutes or hours since a placement, such as "hours since `paywall_decline` > 48", never matching. They read the minutes past the hour (0 to 59) or the hours past the day (0 to 23) instead of the time since the placement. Months and years since a placement are now whole months and years since it, as on iOS, rather than the difference between calendar months or years, so a placement in December was a year ago in January.
+- Fixes audience filters that call `device.yearsSince("…")` never matching. The function wasn't available.
+- Fixes audience filters on the time since a placement that never happened, such as "days since `paywall_decline` < 3", matching. The time since it was 0; it's now unknown, so the filter doesn't match, as on iOS.
+- Fixes audience filters on the time since a placement reading zero when they're checked for that same placement. They now measure from the time before it, as on iOS.
+- Fixes audience filters comparing text that contains a `$`, such as a price of `$5.99`, against user attributes or placement parameters. Every `$` was removed from the value first.
+- Fixes audience filters treating negative whole numbers outside the 32-bit range, such as a `Long` user attribute or placement parameter of `-5L`, as huge positive numbers.
+- Placement counts in audience filters, such as `device.placementsInDay_<name>`, are now the number of times the placement happened, as `device.placementsInDay("<name>")` already was. They were the days since it, under a key without the underscore.
+- Audience filters no longer count paywall preloading and loading events, and they're no longer saved on the device, as on iOS.
+- `PassableValue.IntValue` now holds a `Long`. Code constructing it with an `Int` still compiles; code reading `value` as an `Int` needs `.toInt()`. `ComputedPropertyRequestType.calendarComponent` and `dateComponent` are deprecated and no longer used.
 - Fixes a deep link opened from a paywall leaving the paywall on top of the screen the link opened. The paywall now closes, as on iOS, with a declined result. A web checkout redemption link still leaves it open, and so does a link no installed app can open.
 - Fixes a paywall that asked for a permission Android doesn't have, such as App Tracking Transparency, waiting forever. The SDK now answers `unsupported` right away, so the paywall runs what it does when the permission isn't granted.
 - Fixes links from a paywall that contain spaces, quotes or other characters a URL can't hold being ignored. They're now encoded and opened, as on iOS. An internationalized host keeps the domain it names: `faß.de` opens `xn--fa-hia.de`, not `fass.de`.
