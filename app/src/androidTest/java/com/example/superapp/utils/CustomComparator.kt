@@ -20,13 +20,20 @@ class ModifiedImage(
 }
 
 /**
- * Custom screenshot comparator that takes into account the system bar height.
+ * Screenshot comparator that leaves the status bar out, as its clock and icons change between
+ * runs. The height is the device's own: a phone with a camera cutout has a much taller one
+ * than the emulator. It is read when comparing, not when the comparator is made: the comparator
+ * is made before [DeviceStateRule] changes the screen density, which changes the height.
  */
 class CustomComparator(
-    maxDistance: Float = 0.004f,
+    // How far a pixel's colour may be from the baseline's before it counts as different, on a
+    // 0 to 1 scale. 0.004 is one step in 255, and a paywall's background photo comes out two or
+    // three steps off between runs on the same device, enough to fail a 1% limit with nothing
+    // visibly different. 0.02 is five steps.
+    maxDistance: Float = 0.02f,
     hShift: Int = 0,
     vShift: Int = 0,
-    private val systemBarHeight: Int = 50,
+    private val systemBarHeightOverride: Int? = null,
 ) : ImageComparator {
     private val simpleComparator = SimpleImageComparator(maxDistance, hShift, vShift)
 
@@ -35,6 +42,7 @@ class CustomComparator(
         right: Image,
         mask: Mask?,
     ): ImageComparator.ComparisonResult {
+        val systemBarHeight = systemBarHeightOverride ?: statusBarHeightPx()
         val modifiedLeft = ModifiedImage(left, systemBarHeight)
         val modifiedRight = ModifiedImage(right, systemBarHeight)
         val res = simpleComparator.compare(modifiedLeft, modifiedRight, mask)
