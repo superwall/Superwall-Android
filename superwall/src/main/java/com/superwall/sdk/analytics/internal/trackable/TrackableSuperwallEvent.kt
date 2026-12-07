@@ -541,9 +541,14 @@ sealed class InternalSuperwallEvent(
         var userAttributes: Map<String, Any>? = null,
         var store: String = "PLAY_STORE",
         val storefrontCountryCode: String? = null,
-        /** On a completed transaction, the kind of purchase, as iOS names it (e.g. `SUBSCRIPTION_START`). */
-        val transactionType: String? = null,
     ) : TrackableSuperwallEvent {
+        /**
+         * On a completed transaction, the kind of purchase, as iOS names it (e.g.
+         * `SUBSCRIPTION_START`). A property rather than a constructor parameter, so the public
+         * constructors keep their signatures.
+         */
+        var transactionType: String? = null
+
         enum class TransactionSource(
             val raw: String,
         ) {

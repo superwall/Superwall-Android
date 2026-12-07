@@ -143,8 +143,7 @@ internal object TransactionAnalytics {
         store = storeOf(product),
         userAttributes = userAttributes,
         storefrontCountryCode = storefrontCountryCode,
-        transactionType = transactionTypeOf(product, didStartFreeTrial),
-    )
+    ).apply { transactionType = transactionTypeOf(product, didStartFreeTrial) }
 
     /**
      * The kind of purchase `transaction_complete` reports as `transaction_type`, named as iOS
