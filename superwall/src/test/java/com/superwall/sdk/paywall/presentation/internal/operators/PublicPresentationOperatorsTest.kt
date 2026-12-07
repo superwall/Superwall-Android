@@ -85,6 +85,35 @@ class PublicPresentationOperatorsTest {
             }
         }
 
+    @Test
+    fun `logErrors doesn't track a subscription status timeout a second time`() =
+        runTest {
+            Given("a subscription status timeout, already tracked as a timeout when it happened") {
+                val superwall = mockk<com.superwall.sdk.Superwall>(relaxed = true)
+
+                mockkStatic("com.superwall.sdk.analytics.internal.TrackingKt")
+                coEvery { superwall.track(any()) } returns
+                    Result.success(
+                        TrackingResult(EventData.stub(), TrackingParameters.stub()),
+                    )
+                val error =
+                    com.superwall.sdk.paywall.presentation.internal.PaywallPresentationRequestStatusReason
+                        .SubscriptionStatusTimeout()
+
+                When("logErrors runs") {
+                    superwall.logErrors(createPresentationRequest(), error)
+
+                    Then("no no_presentation event is tracked, as on iOS") {
+                        coVerify(exactly = 0) { superwall.track(any()) }
+                    }
+
+                    Then("the reason string matches iOS") {
+                        assert(error.description == "subscriptionStatus_timeout")
+                    }
+                }
+            }
+        }
+
     private fun createPresentationRequest(): PresentationRequest =
         PresentationRequest(
             presentationInfo = PresentationInfo.ExplicitTrigger(EventData.stub()),

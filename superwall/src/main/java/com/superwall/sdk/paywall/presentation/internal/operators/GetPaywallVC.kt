@@ -50,6 +50,7 @@ internal suspend fun getPaywallView(
                 PaywallRequest.Overrides(
                     products = request.paywallOverrides?.productsByName,
                     isFreeTrial = request.presentationInfo.freeTrialOverride,
+                    featureGatingBehavior = request.paywallOverrides?.featureGatingBehavior,
                 ),
             isDebuggerLaunched = request.flags.isDebuggerLaunched,
             presentationSourceType = request.presentationSourceType,
@@ -57,7 +58,8 @@ internal suspend fun getPaywallView(
     return try {
         val isForPresentation =
             request.flags.type != PresentationRequestType.GetImplicitPresentationResult &&
-                    request.flags.type != PresentationRequestType.GetPresentationResult
+                request.flags.type != PresentationRequestType.HandleImplicitTrigger &&
+                request.flags.type != PresentationRequestType.GetPresentationResult
         val delegate = request.flags.type.paywallViewDelegateAdapter
 
         val webviewExists = WebviewChecker.webviewExists
@@ -81,12 +83,13 @@ internal suspend fun getPaywallView(
                 scope = LogScope.paywallPresentation,
                 message =
                     "Paywalls cannot be presented because the Android System WebView has been disabled" +
-                            " by the user.",
+                        " by the user.",
             )
-            Result.failure(PaywallPresentationRequestStatusReason.NoPaywallView())
+            // Goes through presentationFailure like any other failure, so the handler gets
+            // onError instead of nothing.
+            throw PaywallPresentationRequestStatusReason.NoPaywallView()
         }
     } catch (e: Throwable) {
-
         Result.failure(presentationFailure(e, debugInfo, paywallStatePublisher))
     }
 }
@@ -104,14 +107,17 @@ private suspend fun presentationFailure(
         error = error,
     )
     paywallStatePublisher?.emit(PaywallState.PresentationError(error))
+    if (error is PaywallPresentationRequestStatusReason.NoPaywallView) {
+        return error
+    }
+    // A billing failure while loading the paywall's products is a paywall failure, not a
+    // subscription status timeout: iOS reports no_paywall_view_controller for both.
     if (error is BillingError) {
-        return PaywallPresentationRequestStatusReason.SubscriptionStatusTimeout(
-            "Google Play Billing is not available or has an error: ${error.message}"
+        return PaywallPresentationRequestStatusReason.NoPaywallView(
+            "Google Play Billing is not available or has an error: ${error.message}",
         )
     }
     return PaywallPresentationRequestStatusReason.NoPaywallView(
-        "The paywall view could not be created: ${error.message}"
+        "The paywall view could not be created: ${error.message}",
     )
 }
-
-

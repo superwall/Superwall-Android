@@ -10,6 +10,7 @@ import com.superwall.sdk.misc.fold
 import com.superwall.sdk.misc.onError
 import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.paywall.presentation.internal.InternalPresentationLogic
+import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationError
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequest
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequestType
 import com.superwall.sdk.paywall.presentation.internal.dismiss
@@ -156,6 +157,10 @@ internal fun registerPaywall(
                         request.handler?.onPresentHandler?.invoke(state.paywallInfo)
                     }
 
+                    is PaywallState.WillDismiss -> {
+                        request.handler?.onWillDismissHandler?.invoke(state.paywallInfo, state.paywallResult)
+                    }
+
                     is PaywallState.Dismissed -> {
                         val (paywallInfo, paywallResult) = state
                         // Unregister custom callback handler
@@ -175,7 +180,7 @@ internal fun registerPaywall(
                                 if (closeReason == PaywallCloseReason.WebViewFailedToLoad && featureGating == FeatureGatingBehavior.Gated) {
                                     val error =
                                         InternalPresentationLogic.presentationError(
-                                            domain = "SWKPresentationError",
+                                            domain = PaywallPresentationError.DOMAIN,
                                             code = 106,
                                             title = "Webview Failed",
                                             value = "Trying to present gated paywall but the webview could not load.",
