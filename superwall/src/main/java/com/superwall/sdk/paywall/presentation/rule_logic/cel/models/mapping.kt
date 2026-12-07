@@ -7,7 +7,7 @@ internal fun CELExpression.toPassableValue(): PassableValue =
     when (this) {
         is CELExpression.Atom -> {
             when (val atomValue = this.value) {
-                is CELAtom.Int -> PassableValue.IntValue(atomValue.value.toInt())
+                is CELAtom.Int -> PassableValue.IntValue(atomValue.value)
                 is CELAtom.UInt -> PassableValue.UIntValue(atomValue.value)
                 is CELAtom.Float -> PassableValue.FloatValue(atomValue.value)
                 is CELAtom.String -> PassableValue.StringValue(atomValue.value)
@@ -39,7 +39,7 @@ internal fun CELExpression.toPassableValue(): PassableValue =
 
 internal fun PassableValue.toCELExpression(): CELExpression =
     when (this) {
-        is PassableValue.IntValue -> CELExpression.Atom(CELAtom.Int(value.toLong()))
+        is PassableValue.IntValue -> CELExpression.Atom(CELAtom.Int(value))
         is PassableValue.UIntValue -> CELExpression.Atom(CELAtom.UInt(value))
         is PassableValue.FloatValue -> CELExpression.Atom(CELAtom.Float(value))
         is PassableValue.StringValue -> CELExpression.Atom(CELAtom.String(value))

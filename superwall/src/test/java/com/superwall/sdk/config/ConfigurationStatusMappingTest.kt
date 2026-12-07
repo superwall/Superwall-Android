@@ -36,7 +36,7 @@ class ConfigurationStatusMappingTest {
     @Test
     fun `in-flight and empty states map to pending`() =
         Given("the states before a config is known") {
-            val states = listOf(ConfigState.None, ConfigState.Retrieving, ConfigState.Retrying)
+            val states = listOf(ConfigState.None, ConfigState.Retrieving, ConfigState.Retrying())
 
             val statuses = When("each is mapped") { states.map { it.toConfigurationStatus() } }
 

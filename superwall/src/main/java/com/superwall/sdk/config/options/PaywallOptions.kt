@@ -90,6 +90,15 @@ class PaywallOptions() {
     var shouldShowPurchaseFailureAlert = true
 
     /**
+     * Shows an alert asking the user if they'd like to try to restore on the web, if you have
+     * added web checkout on the Superwall dashboard. Defaults to `true`.
+     *
+     * It's shown when a restore from a paywall succeeds but doesn't cover the paywall's
+     * entitlements. A restore that fails shows the [restoreFailed] alert instead.
+     */
+    var shouldShowWebRestorationAlert: Boolean = true
+
+    /**
      * Pre-loads and caches trigger paywalls and products when you initialize the SDK via
      * ``Superwall/configure(apiKey:purchaseController:options:completion:)-52tke``. Defaults to `true`.
      *
@@ -241,6 +250,7 @@ internal fun PaywallOptions.toMap() =
                     "close_button_title" to restoreFailed.closeButtonTitle,
                 ),
         "should_show_purchase_failure_alert" to shouldShowPurchaseFailureAlert,
+        "should_show_web_restoration_alert" to shouldShowWebRestorationAlert,
         "should_preload" to shouldPreload,
         "preload_device_overrides" to preloadDeviceOverrides.mapKeys { it.key.raw },
         "use_cached_templates" to useCachedTemplates,

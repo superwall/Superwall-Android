@@ -25,13 +25,11 @@ import com.superwall.sdk.models.internal.UserId
 import com.superwall.sdk.models.internal.WebRedemptionResponse
 import com.superwall.sdk.models.paywall.Paywall
 import com.superwall.sdk.store.testmode.models.SuperwallProductsResponse
-import com.superwall.sdk.utilities.DateUtils
-import com.superwall.sdk.utilities.dateFormat
+import com.superwall.sdk.utilities.isoUtcString
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonElement
 import java.util.Date
-import java.util.TimeZone
 import java.util.UUID
 import kotlin.time.Duration
 
@@ -43,11 +41,7 @@ open class Network(
     private val factory: ApiFactory,
     private val subscriptionService: SubscriptionService,
 ) : SuperwallAPI {
-    private fun currentIsoTimestamp(): String =
-        dateFormat(DateUtils.ISO_MILLIS)
-            .apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }.format(Date()) + "Z"
+    private fun currentIsoTimestamp(): String = Date().isoUtcString()
 
     override suspend fun sendEvents(events: EventsRequest): Either<Unit, NetworkError> =
         collectorService
@@ -83,6 +77,7 @@ open class Network(
         return baseHostService
             .config(
                 requestId = requestId,
+                retryCount = factory.configManager.options.maxConfigRetryCount,
                 isRetryingCallback = isRetryingCallback,
             ).map { config ->
                 config.requestId = requestId

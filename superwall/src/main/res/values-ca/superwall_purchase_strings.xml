@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">S\'ha produït un error</string>
+    <string name="superwall_purchase_pending_title">Esperant l\'aprovació</string>
+    <string name="superwall_purchase_pending_message">Gràcies! Aquesta compra està pendent d\'aprovació del teu pare o mare. Si us plau, torna-ho a provar un cop sigui aprovada.</string>
+    <string name="superwall_restore_web_has_subs_title">Restaurar des del web?</string>
+    <string name="superwall_restore_web_has_subs_message">Les teves subscripcions de la Play Store s\'han restaurat. Vols comprovar-ne més al web?</string>
+    <string name="superwall_restore_web_no_subs_title">No s\'ha trobat cap subscripció</string>
+    <string name="superwall_restore_web_no_subs_message">No s\'ha trobat cap subscripció a la Play Store. Vols comprovar-ho al web?</string>
+    <string name="superwall_restore_web_action_yes">Sí</string>
+    <string name="superwall_restore_web_action_cancel">Cancel·lar</string>
+</resources>

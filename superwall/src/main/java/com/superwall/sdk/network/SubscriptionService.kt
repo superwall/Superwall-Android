@@ -59,7 +59,7 @@ class SubscriptionService(
                         attributionProps,
                     ),
                 ).toByteArray(),
-        timeout = 10.seconds
+        timeout = 10.seconds,
     )
 
     suspend fun webEntitlementsByUserId(
@@ -68,14 +68,12 @@ class SubscriptionService(
     ) = get<WebEntitlements>(
         "users/${userId?.value ?: deviceId.value}/entitlements",
         queryItems = listOf(URLQueryItem("deviceId", deviceId.value)),
-        timeout = 5.seconds
     )
 
     suspend fun webEntitlementsByDeviceId(deviceId: DeviceVendorId) =
         get<WebEntitlements>(
             "users/${deviceId.value}/entitlements",
             queryItems = listOf(URLQueryItem("deviceId", deviceId.value)),
-            timeout = 5.seconds
         )
 
     suspend fun getProducts() = get<SuperwallProductsResponse>("products")

@@ -15,6 +15,7 @@ import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallResult
 import com.superwall.sdk.paywall.view.PaywallViewState
+import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.storage.EventsQueue
 import com.superwall.sdk.storage.Storage
 import com.superwall.sdk.store.StoreManager
@@ -60,6 +61,10 @@ internal data class TransactionDependencies(
     val setSubscriptionStatus: ((SubscriptionStatus) -> Unit)?,
     val activeDeviceEntitlements: () -> Set<Entitlement>,
     val openRestoreOnWeb: () -> Unit,
+    /** Sends [PaywallMessage] to the paywall cached under the key, if it is still around. */
+    val notifyPaywall: suspend (paywallCacheKey: String, message: PaywallMessage) -> Unit,
+    /** The SDK's string resource in the device's language. */
+    val localizedString: (resId: Int) -> String,
 ) {
     /** The demand enrichment for the next event, read fresh each time as the factory may change it. */
     fun demand(): TransactionAnalytics.Demand =

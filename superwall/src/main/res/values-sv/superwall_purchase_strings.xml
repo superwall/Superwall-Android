@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Ett fel uppstod</string>
+    <string name="superwall_purchase_pending_title">Väntar på godkännande</string>
+    <string name="superwall_purchase_pending_message">Tack! Det här köpet väntar på godkännande från din förälder. Försök igen när det har godkänts.</string>
+    <string name="superwall_restore_web_has_subs_title">Återställ via webben?</string>
+    <string name="superwall_restore_web_has_subs_message">Dina Play Store-prenumerationer har återställts. Vill du kontrollera fler på webben?</string>
+    <string name="superwall_restore_web_no_subs_title">Ingen prenumeration hittades</string>
+    <string name="superwall_restore_web_no_subs_message">Ingen Play Store-prenumeration hittades. Vill du kontrollera på webben?</string>
+    <string name="superwall_restore_web_action_yes">Ja</string>
+    <string name="superwall_restore_web_action_cancel">Avbryt</string>
+</resources>

@@ -49,6 +49,8 @@ internal suspend fun waitForEntitlementsAndConfig(
     paywallStatePublisher: MutableSharedFlow<PaywallState>? = null,
     dependencyContainer: DependencyContainer,
 ) {
+    // A config that failed to load is fetched again now, as on iOS, and waited for.
+    dependencyContainer.configManager.fetchConfigurationIfFailed()
     val configState = dependencyContainer.configManager.configState
 
     // In-flight states get one retry (1s initial window, then 5s fallback).

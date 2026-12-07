@@ -22,6 +22,7 @@ import com.superwall.sdk.paywall.view.webview.templating.models.Variables
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -765,7 +766,7 @@ class TemplateLogicTest {
         }
 
     @Test
-    fun `null values inside nested map are filtered out`() =
+    fun `null values inside nested map are kept, as on iOS`() =
         runTest {
             Given("user attributes with a nested map containing a null value") {
                 val factory =
@@ -789,17 +790,17 @@ class TemplateLogicTest {
                         )
                     }
 
-                Then("the null entry is dropped from the nested map") {
+                Then("the null entry is kept in the nested map") {
                     val user = variablesFromResult(result)["user"]!!.jsonObject
                     val prefs = user["prefs"]!!.jsonObject
                     assertEquals("dark", prefs["theme"]!!.jsonPrimitive.content)
-                    assertTrue("lang key should be filtered out", !prefs.containsKey("lang"))
+                    assertEquals(JsonNull, prefs["lang"])
                 }
             }
         }
 
     @Test
-    fun `null values inside list are filtered out`() =
+    fun `null values inside list are kept, as on iOS`() =
         runTest {
             Given("user attributes with a list containing null elements") {
                 val factory =
@@ -823,12 +824,13 @@ class TemplateLogicTest {
                         )
                     }
 
-                Then("null elements are removed from the list") {
+                Then("null elements stay in place, so the indices don't shift") {
                     val user = variablesFromResult(result)["user"]!!.jsonObject
                     val scores = user["scores"]!!.jsonArray
-                    assertEquals(2, scores.size)
+                    assertEquals(3, scores.size)
                     assertEquals(100, scores[0].jsonPrimitive.content.toInt())
-                    assertEquals(200, scores[1].jsonPrimitive.content.toInt())
+                    assertEquals(JsonNull, scores[1])
+                    assertEquals(200, scores[2].jsonPrimitive.content.toInt())
                 }
             }
         }
@@ -938,7 +940,7 @@ class TemplateLogicTest {
         }
 
     @Test
-    fun `top-level nulls preserved but nested map nulls are dropped`() =
+    fun `top-level and nested map nulls are both preserved`() =
         runTest {
             Given("user attributes with null at top level and null inside a nested map") {
                 val factory =
@@ -968,9 +970,9 @@ class TemplateLogicTest {
                     assertTrue("email key exists at top level", user.containsKey("email"))
                     assertEquals(JsonPrimitive(null as String?), user["email"])
 
-                    And("nested map null is dropped by AnySerializer") {
+                    And("nested map null is preserved too") {
                         val prefs = user["prefs"]!!.jsonObject
-                        assertTrue("nested email key is filtered out", !prefs.containsKey("email"))
+                        assertEquals(JsonNull, prefs["email"])
                         assertEquals("dark", prefs["theme"]!!.jsonPrimitive.content)
                     }
                 }

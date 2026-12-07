@@ -82,7 +82,9 @@ data class EntitlementsState(
         ) : Updates({ state ->
                 state.copy(
                     status = SubscriptionStatus.Active(entitlements),
-                    backingActive = state.backingActive + entitlements.filter { it.isActive },
+                    // Replaced, not added to: an entitlement the new status leaves out (a
+                    // downgrade, refund or tier switch) is no longer active.
+                    backingActive = entitlements.filter { it.isActive }.toSet(),
                     allTracked = state.allTracked + entitlements,
                 )
             })
@@ -110,6 +112,13 @@ data class EntitlementsState(
                     state.entitlementsByProduct +
                         idToEntitlements.mapValues { (_, v) -> v.toSet() }
                 state.copy(entitlementsByProduct = newProducts)
+            })
+
+        /** Replaces the product to entitlement mapping with the current config's. */
+        data class ConfigProductEntitlementsReceived(
+            val idToEntitlements: Map<String, Set<Entitlement>>,
+        ) : Updates({ state ->
+                state.copy(entitlementsByProduct = idToEntitlements.mapValues { (_, v) -> v.toSet() })
             })
 
         data class SetDeviceEntitlements(

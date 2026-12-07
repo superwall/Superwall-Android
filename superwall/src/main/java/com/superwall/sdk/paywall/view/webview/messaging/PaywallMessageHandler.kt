@@ -81,7 +81,7 @@ class PaywallMessageHandler(
     private val factory: VariablesFactory,
     private val options: OptionsFactory,
     private val track: suspend (TrackableSuperwallEvent) -> Unit,
-    private val setAttributes: (Map<String, Any>) -> Unit,
+    private val setAttributes: (Map<String, Any?>) -> Unit,
     private val getView: () -> PaywallView?,
     private val mainScope: MainScope,
     private val ioScope: CoroutineScope,
@@ -119,6 +119,13 @@ class PaywallMessageHandler(
     private val lifecycleLock = Any()
     private val inFlightTemplateSends = mutableSetOf<Job>()
     private val queue: Queue<PendingLifecycle> = ConcurrentLinkedQueue()
+
+    // Whether the paywall was last opened and not closed since (guarded by lifecycleLock):
+    // a page that pings meanwhile, e.g. after reloading itself, is told it is open.
+    private var isPaywallOpen = false
+
+    // The last open or close on its way to the page (guarded by lifecycleLock).
+    private var lastLifecycleSend: Job? = null
 
     private fun launchTemplateSend(block: suspend () -> Unit) {
         synchronized(lifecycleLock) {
@@ -162,25 +169,50 @@ class PaywallMessageHandler(
 
     private fun sendLifecycleWhenReady(pending: PendingLifecycle) {
         synchronized(lifecycleLock) {
+            val isClose = pending.message is PaywallMessage.PaywallClose
+            // An open still queued was never sent, so the page doesn't know the paywall is open:
+            // a close takes that open back, and tells the page nothing. Sending both would also
+            // let the close go first, as the open only leaves the queue once the templates are in.
+            val tookBackOpen = isClose && queue.removeAll { it.message is PaywallMessage.PaywallOpen }
             if (messageHandler?.state?.paywall?.paywalljsVersion == null) {
-                queue.offer(pending)
+                if (!isClose) queue.offer(pending)
                 return
             }
-        }
-        ioScope.launch {
-            awaitInFlightTemplates()
-            if (!pending.shouldSend()) return@launch
-            // Reload nulls the version; an open that was already in flight must not
-            // land on the replacement document before it is ready.
-            val paywall = messageHandler?.state?.paywall ?: return@launch
-            if (paywall.paywalljsVersion == null) return@launch
-            val eventName =
-                if (pending.message is PaywallMessage.PaywallOpen) {
-                    SuperwallEvents.PaywallOpen.rawName
-                } else {
-                    SuperwallEvents.PaywallClose.rawName
+            if (tookBackOpen) return
+            // Each send waits for the one before it, so a close can't overtake its open.
+            val previous = lastLifecycleSend
+            lastLifecycleSend =
+                ioScope.launch {
+                    previous?.join()
+                    awaitInFlightTemplates()
+                    if (!pending.shouldSend()) return@launch
+                    // Reload nulls the version; an open that was already in flight must not
+                    // land on the replacement document before it is ready.
+                    val paywall = messageHandler?.state?.paywall ?: return@launch
+                    if (paywall.paywalljsVersion == null) return@launch
+                    if (pending.message is PaywallMessage.PaywallOpen) {
+                        pass(
+                            eventName = SuperwallEvents.PaywallOpen.rawName,
+                            paywall = paywall,
+                            payload = presentationPayload(),
+                        )
+                    } else {
+                        pass(eventName = SuperwallEvents.PaywallClose.rawName, paywall = paywall)
+                    }
                 }
-            pass(eventName = eventName, paywall = paywall)
+        }
+    }
+
+    // How this presentation came about, so purchases the paywall starts (web checkouts,
+    // teleports) are attributed to it. Keys without a value are left out, as on iOS.
+    private fun presentationPayload(): Map<String, Any> {
+        val info = messageHandler?.state?.info ?: return emptyMap()
+        return buildMap {
+            put("presented_by", info.presentedBy)
+            info.presentationId?.let { put("presentation_id", it) }
+            info.presentationSourceType?.let { put("presentation_source_type", it) }
+            info.presentedByEventWithId?.let { put("presented_by_event_id", it) }
+            info.presentedByEventWithName?.let { put("presented_by_event_name", it) }
         }
     }
 
@@ -191,19 +223,25 @@ class PaywallMessageHandler(
             inFlightTemplateSends.toList().forEach { it.cancel() }
             inFlightTemplateSends.clear()
             queue.clear()
-            val state = messageHandler?.state
             messageHandler?.updateState(PaywallViewState.Updates.SetPaywallJsVersion(null))
-            if (state?.isPresented == true && !state.closedForBackground) {
-                val lastOpen = state.lastOpen
-                queue.offer(
-                    PendingLifecycle(PaywallMessage.PaywallOpen) {
-                        val current = messageHandler?.state
-                        current?.isPresented == true &&
-                            !current.closedForBackground &&
-                            current.lastOpen === lastOpen
-                    },
-                )
-            }
+            queueOpenIfPresentedLocked()
+        }
+    }
+
+    // Caller holds lifecycleLock. Queues paywall_open for the next ready page while
+    // the presentation is up, to be sent only if that presentation still is.
+    private fun queueOpenIfPresentedLocked() {
+        val state = messageHandler?.state
+        if (state?.isPresented == true && !state.closedForBackground) {
+            val lastOpen = state.lastOpen
+            queue.offer(
+                PendingLifecycle(PaywallMessage.PaywallOpen) {
+                    val current = messageHandler?.state
+                    current?.isPresented == true &&
+                        !current.closedForBackground &&
+                        current.lastOpen === lastOpen
+                },
+            )
         }
     }
 
@@ -261,6 +299,10 @@ class PaywallMessageHandler(
                     messageHandler?.updateState(
                         PaywallViewState.Updates.SetPaywallJsVersion(message.paywallJsVersion),
                     )
+                    // A page that reloaded itself pings again: tell it the paywall is open.
+                    if (isPaywallOpen && queue.none { it.message is PaywallMessage.PaywallOpen }) {
+                        queueOpenIfPresentedLocked()
+                    }
                     launchTemplateSendLocked {
                         didLoadWebView(paywall, loadedAt)
                     }
@@ -278,8 +320,42 @@ class PaywallMessageHandler(
                     message.browserType == PaywallMessage.OpenUrl.BrowserType.PAYMENT_SHEET,
                 )
 
-            is PaywallMessage.OpenUrlInBrowser ->
+            is PaywallMessage.OpenUrlInBrowser -> {
                 openUrlInBrowser(message.url)
+                if (message.isTeleport) {
+                    trackTeleportOpen()
+                }
+            }
+
+            is PaywallMessage.InitiateWebCheckout -> Unit
+
+            is PaywallMessage.StripeCheckoutStart ->
+                trackStripeCheckout(InternalSuperwallEvent.StripeCheckout.State.Start, message.productId)
+
+            is PaywallMessage.StripeCheckoutSubmit ->
+                trackStripeCheckout(InternalSuperwallEvent.StripeCheckout.State.Submit, message.productId)
+
+            is PaywallMessage.StripeCheckoutComplete ->
+                trackStripeCheckout(InternalSuperwallEvent.StripeCheckout.State.Complete, message.productId)
+
+            is PaywallMessage.StripeCheckoutFail ->
+                trackStripeCheckout(InternalSuperwallEvent.StripeCheckout.State.Fail, message.productId)
+
+            // Not handled on Android yet: embedded Stripe checkout redemption, the teleport return
+            // cover and custom store checkout. Logged so a page that relies on them can be traced.
+            is PaywallMessage.StripeCheckoutAbandon,
+            is PaywallMessage.TeleportWatchStart,
+            is PaywallMessage.TeleportWatchEnd,
+            is PaywallMessage.CustomCheckoutStart,
+            is PaywallMessage.CustomCheckoutComplete,
+            is PaywallMessage.CustomCheckoutAbandon,
+            is PaywallMessage.CustomCheckoutFail,
+            ->
+                Logger.debug(
+                    LogLevel.debug,
+                    LogScope.paywallView,
+                    "Paywall message not handled on Android: ${message.javaClass.simpleName}",
+                )
 
             is PaywallMessage.OpenDeepLink -> openDeepLink(message.url.toString())
             is PaywallMessage.Restore -> restorePurchases()
@@ -305,7 +381,14 @@ class PaywallMessageHandler(
 
             is PaywallMessage.PaywallOpen,
             is PaywallMessage.PaywallClose,
-            -> sendLifecycleWhenReady(PendingLifecycle(message))
+            -> {
+                // One critical section: a ping handled between the two would see the paywall
+                // open with no open queued, queue one, and the page would be told twice.
+                synchronized(lifecycleLock) {
+                    isPaywallOpen = message is PaywallMessage.PaywallOpen
+                    sendLifecycleWhenReady(PendingLifecycle(message))
+                }
+            }
 
             is PaywallMessage.BackButtonPressed ->
                 ioScope.launch {
@@ -317,6 +400,26 @@ class PaywallMessageHandler(
             is PaywallMessage.RestoreFailed ->
                 ioScope.launch {
                     pass(SuperwallEvents.RestoreFail.rawName, paywall)
+                }
+
+            is PaywallMessage.RestoreStart ->
+                ioScope.launch {
+                    pass(SuperwallEvents.RestoreStart.rawName, paywall)
+                }
+
+            is PaywallMessage.RestoreComplete ->
+                ioScope.launch {
+                    pass(SuperwallEvents.RestoreComplete.rawName, paywall)
+                }
+
+            is PaywallMessage.TransactionFail ->
+                ioScope.launch {
+                    pass(SuperwallEvents.TransactionFail.rawName, paywall)
+                }
+
+            is PaywallMessage.TransactionRestore ->
+                ioScope.launch {
+                    pass(SuperwallEvents.TransactionRestore.rawName, paywall)
                 }
 
             is PaywallMessage.RequestReview -> handleRequestReview(message)
@@ -376,6 +479,17 @@ class PaywallMessageHandler(
                 )
 
             is PaywallMessage.RequestPermission -> handleRequestPermission(message)
+
+            // Answered right away, so the page runs what it does when the permission isn't
+            // granted instead of waiting forever.
+            is PaywallMessage.RequestUnsupportedPermission ->
+                ioScope.launch {
+                    sendPermissionResult(
+                        requestId = message.requestId,
+                        permissionType = message.permissionType,
+                        status = PermissionStatus.UNSUPPORTED,
+                    )
+                }
 
             is PaywallMessage.RequestCallback -> handleRequestCallback(message)
 
@@ -618,10 +732,11 @@ class PaywallMessageHandler(
             mapOf("url" to url.toString()),
         )
         hapticFeedback()
-        messageHandler?.eventDidOccur(PaywallWebEvent.OpenedURL(url))
         if (isPaymentSheet) {
+            // Web checkout isn't a link the paywall opens, so the delegate isn't told, as on iOS.
             messageHandler?.presentPaymentSheet(url.toString())
         } else {
+            messageHandler?.eventDidOccur(PaywallWebEvent.OpenedURL(url))
             messageHandler?.presentBrowserInApp(url.toString())
         }
     }
@@ -722,7 +837,7 @@ class PaywallMessageHandler(
             ioScope.launch {
                 sendPermissionResult(
                     requestId = request.requestId,
-                    permissionType = request.permissionType,
+                    permissionType = request.permissionType.rawValue,
                     status = PermissionStatus.UNSUPPORTED,
                 )
             }
@@ -768,7 +883,7 @@ class PaywallMessageHandler(
 
             sendPermissionResult(
                 requestId = request.requestId,
-                permissionType = request.permissionType,
+                permissionType = request.permissionType.rawValue,
                 status = status,
             )
         }
@@ -779,14 +894,14 @@ class PaywallMessageHandler(
      */
     private suspend fun sendPermissionResult(
         requestId: String,
-        permissionType: com.superwall.sdk.permissions.PermissionType,
+        permissionType: String,
         status: PermissionStatus,
     ) {
         val eventList =
             listOf(
                 mapOf(
                     "event_name" to "permission_result",
-                    "permission_type" to permissionType.rawValue,
+                    "permission_type" to permissionType,
                     "request_id" to requestId,
                     "status" to status.rawValue,
                 ),
@@ -919,6 +1034,32 @@ class PaywallMessageHandler(
         )
 
         passMessageToWebView(base64String = encodeToB64(jsonString))
+    }
+
+    private fun trackStripeCheckout(
+        state: InternalSuperwallEvent.StripeCheckout.State,
+        productId: String,
+    ) {
+        val viewState = messageHandler?.state ?: return
+        val paywallInfo = viewState.info
+        val isTriggeredFromEvent = viewState.request?.presentationInfo?.eventData != null
+        ioScope.launch {
+            track(
+                InternalSuperwallEvent.StripeCheckout(
+                    state = state,
+                    productId = productId,
+                    paywallInfo = paywallInfo,
+                    isTriggeredFromEvent = isTriggeredFromEvent,
+                ),
+            )
+        }
+    }
+
+    private fun trackTeleportOpen() {
+        val paywallInfo = messageHandler?.state?.info ?: return
+        ioScope.launch {
+            track(InternalSuperwallEvent.TeleportOpen(paywallInfo))
+        }
     }
 
     private fun detectHiddenPaywallEvent(

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">אירעה שגיאה</string>
+    <string name="superwall_purchase_pending_title">ממתין לאישור</string>
+    <string name="superwall_purchase_pending_message">תודה! רכישה זו ממתינה לאישור מההורה שלך. אנא נסה שוב לאחר שתאושר.</string>
+    <string name="superwall_restore_web_has_subs_title">לשחזר דרך האינטרנט?</string>
+    <string name="superwall_restore_web_has_subs_message">המנויים שלך מ-Play Store שוחזרו. האם ברצונך לבדוק עוד באינטרנט?</string>
+    <string name="superwall_restore_web_no_subs_title">לא נמצא מנוי</string>
+    <string name="superwall_restore_web_no_subs_message">לא נמצא מנוי ב-Play Store. האם ברצונך לבדוק באינטרנט?</string>
+    <string name="superwall_restore_web_action_yes">כן</string>
+    <string name="superwall_restore_web_action_cancel">ביטול</string>
+</resources>

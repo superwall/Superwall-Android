@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Der opstod en fejl</string>
+    <string name="superwall_purchase_pending_title">Afventer godkendelse</string>
+    <string name="superwall_purchase_pending_message">Tak! Dette køb afventer godkendelse fra din forælder. Prøv venligst igen, når det er godkendt.</string>
+    <string name="superwall_restore_web_has_subs_title">Gendan via nettet?</string>
+    <string name="superwall_restore_web_has_subs_message">Dine Play Store-abonnementer er blevet gendannet. Vil du tjekke for flere på nettet?</string>
+    <string name="superwall_restore_web_no_subs_title">Intet abonnement fundet</string>
+    <string name="superwall_restore_web_no_subs_message">Intet Play Store-abonnement fundet. Vil du tjekke på nettet?</string>
+    <string name="superwall_restore_web_action_yes">Ja</string>
+    <string name="superwall_restore_web_action_cancel">Annuller</string>
+</resources>

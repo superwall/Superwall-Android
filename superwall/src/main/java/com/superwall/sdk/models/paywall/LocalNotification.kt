@@ -1,5 +1,7 @@
 package com.superwall.sdk.models.paywall
 
+import com.superwall.sdk.models.serialization.LenientListSerializer
+import com.superwall.sdk.models.serialization.LenientLongSerializer
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -21,6 +23,7 @@ data class LocalNotification(
     @SerialName("body")
     val body: String,
     @SerialName("delay")
+    @Serializable(with = LenientLongSerializer::class)
     val delay: Long,
 )
 
@@ -55,3 +58,12 @@ object LocalNotificationTypeSerializer : KSerializer<LocalNotificationType> {
         )
     }
 }
+
+/**
+ * Decodes a paywall's notifications, dropping the ones that can't be decoded and the ones of a
+ * type this SDK can't schedule, as iOS does.
+ */
+internal object LocalNotificationsSerializer : LenientListSerializer<LocalNotification>(
+    LocalNotification.serializer(),
+    keep = { it.type != LocalNotificationType.Unsupported },
+)

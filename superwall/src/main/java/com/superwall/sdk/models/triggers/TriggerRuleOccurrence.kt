@@ -1,5 +1,7 @@
 package com.superwall.sdk.models.triggers
 
+import com.superwall.sdk.models.serialization.FallbackEnumSerializer
+import com.superwall.sdk.models.serialization.IntegralIntSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -8,9 +10,10 @@ import kotlinx.serialization.Transient
 data class RawInterval(
     @SerialName("type")
     val type: IntervalType,
+    @Serializable(with = IntegralIntSerializer::class)
     val minutes: Int? = null,
 ) {
-    @Serializable
+    @Serializable(with = IntervalTypeSerializer::class)
     enum class IntervalType {
         @SerialName("MINUTES")
         MINUTES,
@@ -18,6 +21,13 @@ data class RawInterval(
         @SerialName("INFINITY")
         INFINITY,
     }
+
+    // An interval type this SDK doesn't know never expires, as on iOS.
+    internal object IntervalTypeSerializer : FallbackEnumSerializer<IntervalType>(
+        serialName = "com.superwall.sdk.models.triggers.RawInterval.IntervalType",
+        values = IntervalType.values(),
+        fallback = IntervalType.INFINITY,
+    )
 }
 
 @Serializable
@@ -25,6 +35,7 @@ data class TriggerRuleOccurrence(
     @SerialName("key")
     val key: String,
     @SerialName("max_count")
+    @Serializable(with = IntegralIntSerializer::class)
     var maxCount: Int,
     @SerialName("interval")
     val rawInterval: RawInterval,
@@ -32,8 +43,15 @@ data class TriggerRuleOccurrence(
     @Transient
     val interval: Interval =
         when (rawInterval.type) {
-            RawInterval.IntervalType.MINUTES -> Interval.Minutes(rawInterval.minutes ?: 0)
-            RawInterval.IntervalType.INFINITY -> Interval.Infinity
+            // Without a number of minutes there's no window to count in, so the limit
+            // applies for all time, as on iOS (a 0-minute window would never count anything).
+            RawInterval.IntervalType.MINUTES -> {
+                rawInterval.minutes?.let { Interval.Minutes(it) } ?: Interval.Infinity
+            }
+
+            RawInterval.IntervalType.INFINITY -> {
+                Interval.Infinity
+            }
         }
 
     sealed class Interval {

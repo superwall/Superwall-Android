@@ -50,6 +50,15 @@ class CapabilityTest {
         assertTrue("event_names must not be empty", events.isNotEmpty())
         // Sanity: contains a known event the server expects.
         assertTrue(events.any { it == JsonPrimitive("paywall_open") })
+        // Purchase and restore progress that PaywallMessageHandler forwards to the page.
+        listOf(
+            "transaction_start",
+            "transaction_fail",
+            "transaction_restore",
+            "restore_start",
+            "restore_complete",
+        ).forEach { name -> assertTrue("missing $name", events.any { it == JsonPrimitive(name) }) }
+        assertTrue("Android doesn't send transaction_timeout", events.none { it == JsonPrimitive("transaction_timeout") })
     }
 
     @Test

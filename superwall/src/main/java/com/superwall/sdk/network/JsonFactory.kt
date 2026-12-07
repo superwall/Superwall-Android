@@ -13,6 +13,9 @@ interface JsonFactory {
         val JSON =
             Json {
                 ignoreUnknownKeys = true
+                // A null for a field with a default, or an enum value the SDK doesn't know, takes
+                // the default rather than failing the payload, as the iOS SDK's decoding does.
+                coerceInputValues = true
                 encodeDefaults = true
                 namingStrategy = JsonNamingStrategy.SnakeCase
                 serializersModule =

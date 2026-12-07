@@ -37,6 +37,11 @@ interface StoreProductType {
     val trialPeriodYears: Int
     val trialPeriodYearsString: String
     val trialPeriodText: String
+
+    /**
+     * The device locale on Android, which prices are formatted for. iOS uses the App Store
+     * product's price locale (such as `en_US@currency=USD`) instead.
+     */
     val locale: String
     val languageCode: String?
     val currencyCode: String?
@@ -60,7 +65,7 @@ interface StoreProductType {
         get() {
             val attributes = mutableMapOf<String, String>()
 
-            attributes["rawPrice"] = price.toString()
+            attributes["rawPrice"] = price.stripTrailingZeros().toPlainString()
             attributes["price"] = localizedPrice
             attributes["periodAlt"] = localizedSubscriptionPeriod
             attributes["localizedPeriod"] = localizedSubscriptionPeriod
@@ -70,7 +75,7 @@ interface StoreProductType {
             attributes["dailyPrice"] = dailyPrice
             attributes["monthlyPrice"] = monthlyPrice
             attributes["yearlyPrice"] = yearlyPrice
-            attributes["rawTrialPeriodPrice"] = trialPeriodPrice.toString()
+            attributes["rawTrialPeriodPrice"] = trialPeriodPrice.stripTrailingZeros().toPlainString()
             attributes["trialPeriodPrice"] = localizedTrialPeriodPrice
             attributes["trialPeriodDailyPrice"] = trialPeriodPricePerUnit(SubscriptionPeriod.Unit.day)
             attributes["trialPeriodWeeklyPrice"] = trialPeriodPricePerUnit(SubscriptionPeriod.Unit.week)
@@ -93,6 +98,10 @@ interface StoreProductType {
             attributes["storeFrontCountryCode"] = storeFrontCountryCode ?: "n/a"
             attributes["identifier"] = fullIdentifier
             attributes["productIdentifier"] = productIdentifier
+            // iOS's App Store billing plan keys. Android has no billing plans, so a paywall
+            // shared with iOS reads a neutral value instead of nothing.
+            attributes["billingPlanType"] = ""
+            attributes["isBillingPlanAvailable"] = "false"
 
             return attributes
         }
