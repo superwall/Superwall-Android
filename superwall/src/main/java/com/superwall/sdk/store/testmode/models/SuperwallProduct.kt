@@ -39,6 +39,9 @@ data class SuperwallProductSubscription(
     val periodCount: Int = 1,
     @SerialName("trial_period_days")
     val trialPeriodDays: Int? = null,
+    /** The price of the trial, for a paid one. `null` or zero for a free trial. */
+    @SerialName("trial_period_price")
+    val trialPeriodPrice: SuperwallProductPrice? = null,
 )
 
 @Serializable
