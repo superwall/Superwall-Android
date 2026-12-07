@@ -211,22 +211,22 @@ class PaywallExternalNavigatorTest {
     }
 
     @Test
-    fun `a deep link is reported then opened`() {
+    fun `a deep link is opened then reported`() {
         Given("a navigator") {
             val navigator = navigator()
 
             When("a deep link is opened") {
                 navigator.dispatch(Actions.OpenDeepLink("myapp://home"))
 
-                Then("the event comes first, then the app handles it") {
-                    assertEquals(listOf("event:myapp://home", "deeplink:myapp://home"), calls)
+                Then("the app is handed the link, then the event that closes the paywall is reported") {
+                    assertEquals(listOf("deeplink:myapp://home", "event:myapp://home"), calls)
                 }
             }
         }
     }
 
     @Test
-    fun `a deep link nobody handles is still reported`() {
+    fun `a deep link nobody handles is not reported, so the paywall stays open`() {
         Given("no activity for the deep link") {
             failWith = ActivityNotFoundException()
             val navigator = navigator()
@@ -234,8 +234,8 @@ class PaywallExternalNavigatorTest {
             When("a deep link is opened") {
                 navigator.dispatch(Actions.OpenDeepLink("myapp://home"))
 
-                Then("the event is reported and the failure swallowed") {
-                    assertEquals(listOf("event:myapp://home"), calls)
+                Then("the failure is swallowed and no event closes the paywall") {
+                    assertEquals(emptyList<String>(), calls)
                 }
             }
         }

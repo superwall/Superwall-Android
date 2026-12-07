@@ -13,6 +13,8 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - `subscriptionStatus_didChange` now sends `status`, as `ACTIVE`, `INACTIVE` or `UNKNOWN`, with the same key and values as iOS. `subscription_status` is still sent, with the same status in lower case (so an active status with no active entitlement is now `inactive` there too), but will be removed in a future release, so move dashboards and audience filters to `status`.
 - The purchase failed, purchase pending and web restore alerts are now shown in the device's language.
 - Adds `SuperwallOptions.maxConfigRetryCount`, the number of times the SDK retries fetching its configuration after a network failure, as on iOS. It defaults to 6. Lower it if you want `register`'s `onError` handler to be called sooner when the configuration can't be fetched.
+- Tracks `stripeCheckout_start`, `stripeCheckout_submit`, `stripeCheckout_complete` and `stripeCheckout_fail` for a Stripe checkout embedded in a paywall, and `teleport_open` when a paywall sends the user to a web flow, as on iOS. They're available as `SuperwallEvent.StripeCheckoutStart`, `StripeCheckoutSubmit`, `StripeCheckoutComplete`, `StripeCheckoutFail` and `TeleportOpen`.
+- A paywall's `paywall_open` now says how the paywall was presented, so the web checkouts and teleports it starts are attributed to that presentation, as on iOS.
 
 ## Fixes
 - Fixes the paywall page never being told that the paywall closed. The SDK advertises `paywall_close` to the page but never sent it, so the page's close handling, such as ending a custom store checkout, never ran on Android. The page is now told `paywall_close` when the paywall is dismissed or the app goes to the background, as it is told `paywall_open` when it shows again.
@@ -88,6 +90,15 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Fixes paywall requests being sent without the API key in their `Authorization` header.
 - The `X-Device-Locale` header and paywall locale now use the same form as iOS, such as `zh-Hans_CN` rather than `zh_CN_#Hans`, and `he` and `id` rather than the old codes `iw` and `in`, so paywalls localized for a locale with a script, or for Hebrew or Indonesian, are found. An empty `SuperwallOptions.localeIdentifier` now means the device's locale.
 - Release candidate builds now send enrichment and web entitlement requests to the production hosts, as on iOS. A custom network environment's scheme and port are now used.
+- Fixes a deep link opened from a paywall leaving the paywall on top of the screen the link opened. The paywall now closes, as on iOS, with a declined result. A web checkout redemption link still leaves it open, and so does a link no installed app can open.
+- Fixes a paywall that asked for a permission Android doesn't have, such as App Tracking Transparency, waiting forever. The SDK now answers `unsupported` right away, so the paywall runs what it does when the permission isn't granted.
+- Fixes links from a paywall that contain spaces, quotes or other characters a URL can't hold being ignored. They're now encoded and opened, as on iOS. An internationalized host keeps the domain it names: `faß.de` opens `xn--fa-hia.de`, not `fass.de`.
+- Fixes whole numbers a paywall sends, in user attributes, custom callback variables and custom placement params, reaching the app as decimals (`30.0` instead of `30`).
+- Fixes a user attribute a paywall clears being saved as an empty string instead of removed, and one malformed attribute dropping every other attribute in the same update.
+- Fixes `null`s inside lists and maps in user attributes or placement params being left out of what a paywall receives, which shifted the positions of the remaining items in a list.
+- Fixes paywall messages with a missing or malformed value, such as a `null` link or an unknown notification type, being acted on with a placeholder value. They're now ignored, as on iOS. A notification with a fractional delay is now scheduled instead of being skipped.
+- An external store review a paywall asks for now counts toward the review request count and tracks `review_requested`, as on iOS.
+- Opening web checkout from a paywall no longer calls `SuperwallDelegate.paywallWillOpenURL`, as on iOS.
 
 ## 2.11.0
 
