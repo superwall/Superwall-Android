@@ -1,5 +1,6 @@
 package com.superwall.sdk.paywall.request
 
+import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.models.events.EventData
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 
@@ -45,5 +46,9 @@ data class PaywallRequest(
          * Whether to override the displaying of a free trial.
          */
         val isFreeTrial: Boolean?,
+        /**
+         * The feature gating to force on the paywall, if any.
+         */
+        val featureGatingBehavior: FeatureGatingBehavior? = null,
     )
 }

@@ -72,7 +72,7 @@ class InWindowComponentActivityHostTest {
         every { factory.updatePaywallInfo(any()) } just Runs
         every { factory.getCurrentUserAttributes() } returns emptyMap()
         coEvery { factory.track(any()) } returns Result.success(mockk<TrackingResult>(relaxed = true))
-        coEvery { factory.storePresentationObject(any(), any()) } just Runs
+        coEvery { factory.storePresentationObject(any(), any(), any()) } just Runs
 
         paywallView =
             PaywallView(

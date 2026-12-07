@@ -285,7 +285,7 @@ class ConfigManagerTest {
         }
 
     @Test
-    fun `fetchConfigurationIfFailed is Retrieving before it returns`() =
+    fun `fetchConfigurationIfFailed is fetching again before it returns`() =
         runTest(timeout = 30.seconds) {
             val calls = AtomicInteger(0)
             val gate = CompletableDeferred<Unit>()
@@ -308,7 +308,7 @@ class ConfigManagerTest {
             // A register straight after must wait for the new fetch, not see Failed.
             s.manager.fetchConfigurationIfFailed()
             val state = s.manager.configState.value
-            assertTrue("Expected Retrieving, got $state", state is ConfigState.Retrieving)
+            assertTrue("Expected a retry of the failure, got $state", (state as? ConfigState.Retrying)?.after != null)
             // A second call doesn't start another fetch.
             s.manager.fetchConfigurationIfFailed()
             // Nor does a read of the config, or a new session.

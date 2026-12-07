@@ -19,19 +19,28 @@ class ConfigStateReducerTest {
     private val stubError = RuntimeException("boom")
 
     @Test
-    fun `SetRetrieving replaces any prior state with Retrieving`() {
+    fun `SetRetrieving replaces any prior state but a failure with Retrieving`() {
         val inputs: List<ConfigState> =
             listOf(
                 ConfigState.None,
                 ConfigState.Retrieving,
                 ConfigState.Retrying(),
                 ConfigState.Retrieved(stubConfig),
-                ConfigState.Failed(stubError),
             )
         inputs.forEach { input ->
             val out = ConfigState.Updates.SetRetrieving.reduce(input)
             assertSame("SetRetrieving from $input", ConfigState.Retrieving, out)
         }
+    }
+
+    @Test
+    fun `a fetch that follows a failure carries it, through the retries of its request`() {
+        val failure = ConfigState.Failed(stubError, retryCount = 1, requestRetryCount = 3)
+        val retry = ConfigState.Updates.SetRetrieving.reduce(failure)
+        assertEquals(ConfigState.Retrying(requestRetryCount = 0, after = failure), retry)
+
+        val retried = ConfigState.Updates.CountRetry.reduce(retry)
+        assertEquals(ConfigState.Retrying(requestRetryCount = 1, after = failure), retried)
     }
 
     @Test

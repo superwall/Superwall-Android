@@ -5,8 +5,10 @@ package com.superwall.sdk.paywall.presentation.internal.operators
 import com.superwall.sdk.Superwall
 import com.superwall.sdk.debug.DebugViewActivity
 import com.superwall.sdk.paywall.presentation.internal.InternalPresentationLogic
+import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationError
 import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationRequestStatusReason
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequest
+import com.superwall.sdk.paywall.presentation.internal.PresentationRequestType
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallState
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -27,13 +29,18 @@ internal suspend fun innerCheckDebuggerPresentation(
     request: PresentationRequest,
     paywallStatePublisher: MutableSharedFlow<PaywallState>?,
 ) {
+    // Only a presentation is blocked by the debugger, as on iOS. Result checks and getPaywall
+    // still run.
+    if (request.flags.type != PresentationRequestType.Presentation) {
+        return
+    }
     if (!request.flags.isDebuggerLaunched || request.presenter?.get() is DebugViewActivity) {
         return
     }
 
     val error =
         InternalPresentationLogic.presentationError(
-            domain = "SWPresentationError",
+            domain = PaywallPresentationError.DOMAIN,
             code = 101,
             title = "Debugger Is Presented",
             value = "Trying to present paywall when debugger is launched.",

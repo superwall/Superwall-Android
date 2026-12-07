@@ -32,7 +32,9 @@ private fun handle(
     error: PresentationPipelineError,
     requestType: PresentationRequestType,
 ): PresentationResult {
-    if (requestType != PresentationRequestType.GetImplicitPresentationResult) {
+    if (requestType != PresentationRequestType.GetImplicitPresentationResult &&
+        requestType != PresentationRequestType.HandleImplicitTrigger
+    ) {
         Logger.debug(
             logLevel = LogLevel.info,
             scope = LogScope.paywallPresentation,

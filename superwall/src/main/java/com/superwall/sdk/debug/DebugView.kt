@@ -891,7 +891,9 @@ class DebugView internal constructor(
                         //   bottomButton.setImageDrawable(playButton)
                     }
 
-                    is PaywallState.Dismissed -> {
+                    is PaywallState.WillDismiss,
+                    is PaywallState.Dismissed,
+                    -> {
                         // Handle dismissed state if needed
                     }
 

@@ -82,7 +82,9 @@ class PaywallManager(
                     cache.getPaywallView(cacheKey)?.let { view ->
                         if (!isPreloading) {
                             view.callback = delegate
-                            view.updateState(PaywallViewState.Updates.MergePaywall(it))
+                            view.updateState(
+                                PaywallViewState.Updates.MergePaywall(it, includeFeatureGating = isForPresentation),
+                            )
                             // A cached view is being handed back for a new presentation. Clear any
                             // per-presentation transient state (a stale LoadingPurchase/ManualLoading
                             // spinner that swallows taps, and a stale presentationDidFinishPrepare)

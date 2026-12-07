@@ -1,6 +1,7 @@
 package com.superwall.sdk.paywall.presentation.get_paywall
 
 import com.superwall.sdk.Superwall
+import com.superwall.sdk.analytics.internal.TrackingLogic
 import com.superwall.sdk.analytics.internal.track
 import com.superwall.sdk.analytics.internal.trackable.UserInitiatedEvent
 import com.superwall.sdk.misc.Either
@@ -84,6 +85,13 @@ private suspend fun Superwall.internallyGetPaywall(
     delegate: PaywallViewDelegateAdapter,
 ): Either<PaywallView, Throwable> =
     withContext(Dispatchers.Main) {
+        // A standard Superwall event can't be used as a placement, as on iOS.
+        try {
+            TrackingLogic.checkNotSuperwallEvent(placement)
+        } catch (e: Throwable) {
+            return@withContext Either.Failure(e)
+        }
+
         val trackableEvent =
             UserInitiatedEvent.Track(
                 rawName = placement,
