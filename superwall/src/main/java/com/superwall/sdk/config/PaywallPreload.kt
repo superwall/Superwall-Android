@@ -38,6 +38,12 @@ class PaywallPreload
          * isn't applied there.
          */
         private val ruleEvaluator: (suspend () -> ExpressionEvaluating)? = null,
+        /**
+         * Suspends until the app has been in the foreground at least once. Preloading builds
+         * WebViews on the main thread, which is wasted in a process started without UI, so it
+         * waits for this.
+         */
+        private val awaitFirstForeground: suspend () -> Unit = {},
     ) {
     interface Factory :
         RequestFactory,
@@ -77,6 +83,7 @@ class PaywallPreload
 
         currentPreloadingTask =
             scope.launchWithTracking {
+                awaitFirstForeground()
                 val expressionEvaluator = factory.provideRuleEvaluator(context)
                 val triggers =
                     ConfigLogic.filterTriggers(
@@ -163,6 +170,7 @@ class PaywallPreload
         val webviewExists = WebviewChecker.webviewExists
         if (webviewExists) {
             scope.launchWithTracking {
+                awaitFirstForeground()
                 // List to hold all the Deferred objects
                 val tasks = mutableListOf<Deferred<Any>>()
 

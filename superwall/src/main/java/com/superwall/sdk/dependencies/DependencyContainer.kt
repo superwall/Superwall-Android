@@ -818,6 +818,7 @@ class DependencyContainer internal constructor(
                     trackEvent(it)
                 },
                 ruleEvaluator = { evaluator },
+                awaitFirstForeground = { appLifecycleObserver.awaitFirstForeground() },
             )
 
         // Identity actor setup
@@ -1215,8 +1216,13 @@ class DependencyContainer internal constructor(
          * This loads the webview libraries in the background thread, giving us 100-200ms less lag
          * on first webview render.
          * For more info check https://issuetracker.google.com/issues/245155339
+         *
+         * Loading them starts the WebView, whose startup tasks run on the app's main thread. So this
+         * waits for the app to have UI: in a process started without any, no paywall can be shown
+         * and those tasks only compete with whatever the process was started for.
          */
         ioScope.launch {
+            appLifecycleObserver.awaitFirstForeground()
             if (WebviewChecker.webviewExists) {
                 // Due to issues with webview's internals approach to loading,
                 // We need to catch this and in case of failure, retry

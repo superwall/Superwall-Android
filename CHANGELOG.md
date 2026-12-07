@@ -14,6 +14,7 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - The purchase failed, purchase pending and web restore alerts are now shown in the device's language.
 
 ## Fixes
+- Fixes the SDK starting the WebView in a process that has no UI. When the app's process is started for a service, a broadcast, a job or a push, `configure` warmed up the WebView and, with a saved config, preloaded paywalls. The WebView's startup tasks then ran on the app's main thread, where they could cause an ANR, for paywalls that process could never show. Both now wait until the app has been in the foreground once.
 - Fixes the paywall page never being told that the paywall closed. The SDK advertises `paywall_close` to the page but never sent it, so the page's close handling, such as ending a custom store checkout, never ran on Android. The page is now told `paywall_close` when the paywall is dismissed or the app goes to the background, as it is told `paywall_open` when it shows again.
 - Fixes a paywall page that reloads itself while the paywall is on screen, for example with `location.reload()`, treating the paywall as not open. The page is now told `paywall_open` again once it is ready, as on iOS.
 - A paywall that is presented and dismissed before its page has loaded no longer tells the page it opened when the page finishes loading.
