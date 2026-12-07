@@ -57,11 +57,14 @@ sealed interface PassableValue {
         val args: PassableValue?,
     ) : PassableValue
 
+    /** A signed 64-bit integer, as the engine's `int` is. */
     @Serializable
     @SerialName("int")
     data class IntValue(
-        val value: Int,
-    ) : PassableValue
+        val value: Long,
+    ) : PassableValue {
+        constructor(value: Int) : this(value.toLong())
+    }
 
     @Serializable
     @SerialName("uint")

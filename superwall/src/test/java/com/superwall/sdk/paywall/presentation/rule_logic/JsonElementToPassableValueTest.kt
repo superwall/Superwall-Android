@@ -34,13 +34,14 @@ class JsonElementToPassableValueTest {
         val passableIntValue = jsonInt.toPassableValue()
 
         assertTrue(passableIntValue is PassableValue.IntValue)
-        assertEquals(42, (passableIntValue as PassableValue.IntValue).value)
+        assertEquals(42L, (passableIntValue as PassableValue.IntValue).value)
 
         val jsonLong = JsonPrimitive(1000000000000L)
         val passableLongValue = jsonLong.toPassableValue()
 
-        assertTrue(passableLongValue is PassableValue.UIntValue)
-        assertEquals(1000000000000UL, (passableLongValue as PassableValue.UIntValue).value)
+        assertEquals(PassableValue.IntValue(1000000000000L), passableLongValue)
+        // JSON integers outside Int32 are signed, as on iOS.
+        assertEquals(PassableValue.IntValue(-2147483649L), JsonPrimitive(-2147483649L).toPassableValue())
 
         val jsonDouble = JsonPrimitive(3.14159)
         val passableDoubleValue = jsonDouble.toPassableValue()
@@ -94,7 +95,7 @@ class JsonElementToPassableValueTest {
         assertEquals("value", (resultMap["string"] as PassableValue.StringValue).value)
 
         assertTrue(resultMap["int"] is PassableValue.IntValue)
-        assertEquals(42, (resultMap["int"] as PassableValue.IntValue).value)
+        assertEquals(42L, (resultMap["int"] as PassableValue.IntValue).value)
 
         assertTrue(resultMap["double"] is PassableValue.FloatValue)
         assertEquals(3.14, (resultMap["double"] as PassableValue.FloatValue).value, 0.0)
@@ -127,7 +128,7 @@ class JsonElementToPassableValueTest {
         assertEquals("string", (resultList[0] as PassableValue.StringValue).value)
 
         assertTrue(resultList[1] is PassableValue.IntValue)
-        assertEquals(42, (resultList[1] as PassableValue.IntValue).value)
+        assertEquals(42L, (resultList[1] as PassableValue.IntValue).value)
 
         assertTrue(resultList[2] is PassableValue.FloatValue)
         assertEquals(3.14, (resultList[2] as PassableValue.FloatValue).value, 0.0)
@@ -170,7 +171,7 @@ class JsonElementToPassableValueTest {
         assertEquals(4, resultMap.size)
 
         assertEquals("John", (resultMap["name"] as PassableValue.StringValue).value)
-        assertEquals(30, (resultMap["age"] as PassableValue.IntValue).value)
+        assertEquals(30L, (resultMap["age"] as PassableValue.IntValue).value)
 
         assertTrue(resultMap["address"] is PassableValue.MapValue)
         val addressMap = (resultMap["address"] as PassableValue.MapValue).value
@@ -178,7 +179,7 @@ class JsonElementToPassableValueTest {
         assertEquals(3, addressMap.size)
         assertEquals("123 Main St", (addressMap["street"] as PassableValue.StringValue).value)
         assertEquals("New York", (addressMap["city"] as PassableValue.StringValue).value)
-        assertEquals(10001, (addressMap["zipcode"] as PassableValue.IntValue).value)
+        assertEquals(10001L, (addressMap["zipcode"] as PassableValue.IntValue).value)
 
         assertTrue(resultMap["hobbies"] is PassableValue.ListValue)
         val hobbiesList = (resultMap["hobbies"] as PassableValue.ListValue).value
@@ -222,9 +223,9 @@ class JsonElementToPassableValueTest {
         val nestedList = (resultList[1] as PassableValue.ListValue).value
 
         assertEquals(3, nestedList.size)
-        assertEquals(1, (nestedList[0] as PassableValue.IntValue).value)
-        assertEquals(2, (nestedList[1] as PassableValue.IntValue).value)
-        assertEquals(3, (nestedList[2] as PassableValue.IntValue).value)
+        assertEquals(1L, (nestedList[0] as PassableValue.IntValue).value)
+        assertEquals(2L, (nestedList[1] as PassableValue.IntValue).value)
+        assertEquals(3L, (nestedList[2] as PassableValue.IntValue).value)
 
         assertTrue(resultList[2] is PassableValue.MapValue)
         val nestedMap = (resultList[2] as PassableValue.MapValue).value
@@ -294,30 +295,30 @@ class JsonElementToPassableValueTest {
 
         assertEquals(4, userMap.size)
         assertEquals("John Doe", (userMap["name"] as PassableValue.StringValue).value)
-        assertEquals(30, (userMap["age"] as PassableValue.IntValue).value)
+        assertEquals(30L, (userMap["age"] as PassableValue.IntValue).value)
         assertEquals(true, (userMap["isActive"] as PassableValue.BoolValue).value)
 
         assertTrue(userMap["scores"] is PassableValue.ListValue)
         val scoresList = (userMap["scores"] as PassableValue.ListValue).value
 
         assertEquals(3, scoresList.size)
-        assertEquals(85, (scoresList[0] as PassableValue.IntValue).value)
-        assertEquals(92, (scoresList[1] as PassableValue.IntValue).value)
-        assertEquals(78, (scoresList[2] as PassableValue.IntValue).value)
+        assertEquals(85L, (scoresList[0] as PassableValue.IntValue).value)
+        assertEquals(92L, (scoresList[1] as PassableValue.IntValue).value)
+        assertEquals(78L, (scoresList[2] as PassableValue.IntValue).value)
 
         assertTrue(resultMap["metadata"] is PassableValue.MapValue)
         val metadataMap = (resultMap["metadata"] as PassableValue.MapValue).value
 
         assertEquals(3, metadataMap.size)
         assertEquals("1.0.0", (metadataMap["version"] as PassableValue.StringValue).value)
-        assertEquals(1625097600000UL, (metadataMap["timestamp"] as PassableValue.UIntValue).value)
+        assertEquals(1625097600000L, (metadataMap["timestamp"] as PassableValue.IntValue).value)
 
         assertTrue(metadataMap["settings"] is PassableValue.MapValue)
         val settingsMap = (metadataMap["settings"] as PassableValue.MapValue).value
 
         assertEquals(2, settingsMap.size)
         assertEquals(true, (settingsMap["darkMode"] as PassableValue.BoolValue).value)
-        assertEquals(14, (settingsMap["fontSize"] as PassableValue.IntValue).value)
+        assertEquals(14L, (settingsMap["fontSize"] as PassableValue.IntValue).value)
 
         assertTrue(resultMap["tags"] is PassableValue.ListValue)
         val tagsList = (resultMap["tags"] as PassableValue.ListValue).value
@@ -330,7 +331,7 @@ class JsonElementToPassableValueTest {
         val tagMap = (tagsList[2] as PassableValue.MapValue).value
 
         assertEquals(2, tagMap.size)
-        assertEquals(1, (tagMap["id"] as PassableValue.IntValue).value)
+        assertEquals(1L, (tagMap["id"] as PassableValue.IntValue).value)
         assertEquals("special", (tagMap["name"] as PassableValue.StringValue).value)
     }
 }
