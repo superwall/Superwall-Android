@@ -103,7 +103,7 @@ class PaywallViewTest {
         messageHandler = mockk(relaxed = true)
         fakeWebUI = FakePaywallWebUI(messageHandler)
         sendMessages = RecordingSendMessages()
-        redeemer = mockk()
+        redeemer = mockk(relaxed = true)
 
         factory = mockk(relaxed = true)
         delegateAdapter = mockk(relaxed = true)

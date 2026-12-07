@@ -13,6 +13,7 @@ import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.misc.toResult
+import com.superwall.sdk.paywall.presentation.PaywallInfo
 import com.superwall.sdk.utilities.withErrorTracking
 import com.superwall.sdk.web.WebPaywallRedeemer
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +28,10 @@ class DeepLinkRouter internal constructor(
     val debugManager: DebugManager,
     val track: suspend (TrackableSuperwallEvent) -> Unit,
     private val configurationState: () -> Flow<ConfigurationStatus>,
+    // The info of the presented paywall, if one is presented.
+    private val presentedPaywallInfo: () -> PaywallInfo? = { null },
+    // A return link brought the user back from a teleported web flow, for the reason it gave.
+    private val teleportReturned: (reason: String?) -> Unit = {},
 ) {
     companion object {
         private var unhandledDeepLinks = ConcurrentLinkedDeque<Uri>()
@@ -49,7 +54,9 @@ class DeepLinkRouter internal constructor(
             )
 
             val handled =
-                uri.redeemableCode.isSuccess || DebugManager.outcomeForDeepLink(uri).isSuccess
+                uri.isSuperwallReturnLink ||
+                    uri.redeemableCode.isSuccess ||
+                    DebugManager.outcomeForDeepLink(uri).isSuccess
 
             if (handled) {
                 return Result.success(true)
@@ -78,6 +85,10 @@ class DeepLinkRouter internal constructor(
 
     fun handleDeepLink(uri: Uri): Result<Boolean> =
         withErrorTracking<Boolean> {
+            if (uri.isSuperwallReturnLink) {
+                handleReturnLink(uri)
+                return@withErrorTracking true
+            }
             ioScope.launch {
                 track(InternalSuperwallEvent.DeepLink(uri = URI.create(uri.toString())))
             }
@@ -98,7 +109,44 @@ class DeepLinkRouter internal constructor(
                 }
             result
         }.toResult()
+
+    /**
+     * A return link brings the user back from a teleported web flow, such as a paywall's
+     * checkout page, and leaves the paywall open. It's tracked as `teleport_return` instead of
+     * `deepLink_open`, with the presented paywall's info if there is one.
+     */
+    private fun handleReturnLink(uri: Uri) {
+        val reason = uri.superwallReturnReason
+        // The paywall that teleported takes its waiting screen down and checks the teleport.
+        teleportReturned(reason)
+        val paywallInfo = presentedPaywallInfo()
+        ioScope.launch {
+            track(InternalSuperwallEvent.TeleportReturn(paywallInfo = paywallInfo, reason = reason))
+        }
+    }
 }
+
+/**
+ * Whether this link brings the user back to the app from a teleported Superwall web flow, such
+ * as a paywall's checkout page. Matches `scheme://superwall/return` and
+ * `https://<subdomain>.superwall.link/app-link/superwall/return`.
+ */
+internal val Uri.isSuperwallReturnLink: Boolean
+    get() {
+        val isWebLink = scheme == "http" || scheme == "https"
+        return if (isWebLink) {
+            host?.endsWith(".superwall.link") == true && path == "/app-link/superwall/return"
+        } else {
+            host == "superwall" && path == "/return"
+        }
+    }
+
+/**
+ * Why the web flow sent the user back, when it says, such as `purchased` after paying on a
+ * checkout page or `closed` when they closed it instead.
+ */
+internal val Uri.superwallReturnReason: String?
+    get() = runCatching { getQueryParameter("reason") }.getOrNull()
 
 internal val Uri.redeemableCode: Result<String>
     get() {

@@ -26,6 +26,9 @@ import com.superwall.sdk.models.internal.WebRedemptionResponse
 import com.superwall.sdk.models.paywall.Paywall
 import com.superwall.sdk.store.testmode.models.SuperwallProductsResponse
 import com.superwall.sdk.utilities.DateUtils
+import com.superwall.sdk.web.CheckoutStatusResponse
+import com.superwall.sdk.web.PollRedemptionResultResponse
+import com.superwall.sdk.web.TeleportStatusResponse
 import com.superwall.sdk.utilities.dateFormat
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -233,6 +236,25 @@ open class Network(
         subscriptionService
             .redeemToken(codes, userId, aliasId, vendorId, receipts, externalAccountId, attributionProps)
             .logError("/redeem")
+
+    internal open suspend fun teleportStatus(teleportId: String): Either<TeleportStatusResponse, NetworkError> =
+        subscriptionService
+            .teleportStatus(teleportId)
+            .logError("/checkout/teleport/status")
+
+    internal open suspend fun checkoutStatus(checkoutId: String): Either<CheckoutStatusResponse, NetworkError> =
+        subscriptionService
+            .checkoutStatus(checkoutId)
+            .logError("/checkout/status")
+
+    internal open suspend fun pollRedemptionResult(
+        checkoutContextId: String,
+        userId: UserId?,
+        vendorId: DeviceVendorId,
+    ): Either<PollRedemptionResultResponse, NetworkError> =
+        subscriptionService
+            .pollRedemptionResult(checkoutContextId, userId, vendorId)
+            .logError("/checkout/session/poll-redemption-result")
 
     override suspend fun webEntitlementsByUserId(
         userId: UserId,

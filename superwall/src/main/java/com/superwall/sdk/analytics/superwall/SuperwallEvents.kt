@@ -67,6 +67,8 @@ enum class SuperwallEvents(
     PaywallPreloadStart("paywallPreload_start"),
     PaywallPreloadComplete("paywallPreload_complete"),
     PaywallPageView("paywall_page_view"),
+    TeleportOpen("teleport_open"),
+    TeleportReturn("teleport_return"),
     TestModeModalOpen("testModeModal_open"),
     TestModeModalClose("testModeModal_close"),
     CustomerCenterOpen("customerCenter_open"),

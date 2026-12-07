@@ -539,6 +539,32 @@ sealed class InternalSuperwallEvent(
         }
     }
 
+    class TeleportOpen(
+        val paywallInfo: PaywallInfo,
+    ) : InternalSuperwallEvent(SuperwallEvent.TeleportOpen(paywallInfo)) {
+        override val audienceFilterParams: Map<String, Any>
+            get() = paywallInfo.audienceFilterParams()
+
+        // No URL: a teleport link's path carries its sealed teleport.
+        override suspend fun getSuperwallParameters(): HashMap<String, Any> = HashMap(paywallInfo.eventParams())
+    }
+
+    class TeleportReturn(
+        // The info of the presented paywall, if one is presented when the return link opens the app.
+        val paywallInfo: PaywallInfo?,
+        // Why the web flow sent the user back, as it put it in the link, such as `purchased` or `closed`.
+        val reason: String?,
+    ) : InternalSuperwallEvent(SuperwallEvent.TeleportReturn(paywallInfo)) {
+        override val audienceFilterParams: Map<String, Any>
+            get() = paywallInfo?.audienceFilterParams() ?: emptyMap()
+
+        override suspend fun getSuperwallParameters(): HashMap<String, Any> {
+            val params = HashMap<String, Any>(paywallInfo?.eventParams() ?: emptyMap())
+            reason?.let { params["reason"] = it }
+            return params
+        }
+    }
+
     class Transaction(
         val state: State,
         val paywallInfo: PaywallInfo,

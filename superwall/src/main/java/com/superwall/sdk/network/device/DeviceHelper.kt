@@ -611,6 +611,7 @@ class DeviceHelper internal constructor(
             Capability.PaywallEventReceiver(),
             Capability.MultiplePaywallUrls,
             Capability.ConfigCaching,
+            Capability.Teleport,
         )
 
     private val capabilitiesConfig: JsonElement by lazy { capabilities.toJson() }

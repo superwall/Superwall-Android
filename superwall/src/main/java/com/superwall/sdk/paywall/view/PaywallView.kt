@@ -72,6 +72,8 @@ import com.superwall.sdk.paywall.view.webview.messaging.PaywallStateDelegate
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallWebEvent
 import com.superwall.sdk.storage.LocalStorage
 import com.superwall.sdk.utilities.withErrorTracking
+import com.superwall.sdk.web.PendingTeleport
+import com.superwall.sdk.web.TeleportScripts
 import com.superwall.sdk.web.WebPaywallRedeemer
 import com.superwall.sdk.misc.primitives.StateActor
 import kotlinx.coroutines.CoroutineScope
@@ -83,11 +85,14 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNamingStrategy
 import java.lang.ref.WeakReference
 import java.util.Date
+import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
 
@@ -603,6 +608,9 @@ class PaywallView internal constructor(
         // Ensure we stop listening to state changes when being destroyed
         stopStateListener()
 
+        // The page may not get to report how a teleport it opened went, so it's checked here on.
+        webView.messageHandler.takeOpenTeleportId()?.let { redeemer.teleports.pageWentAway(it) }
+
         // A paywall closed for background already tracked its paywall_close when it left the
         // screen. It is torn down without coming back, e.g. its activity was finished while
         // stopped, so tracking another close would count the same close twice.
@@ -1109,6 +1117,71 @@ class PaywallView internal constructor(
 
     override fun openDeepLink(url: String) =
         externalNavigator.dispatch(ExternalNavigationState.Actions.OpenDeepLink(url))
+
+    //region Teleport
+
+    /**
+     * Opens a teleport's [url] in the user's browser. When [drawsWaitingScreen], the page is
+     * first asked to draw its waiting screen, so it's in place if the user switches back to the
+     * app by hand. The browser opens once the page has started drawing, or after
+     * [TeleportScripts.DRAW_WAIT_MS] if it doesn't answer.
+     */
+    override fun presentTeleport(
+        url: String,
+        drawsWaitingScreen: Boolean,
+    ) {
+        if (!drawsWaitingScreen) {
+            presentBrowserExternal(url)
+            return
+        }
+        mainScope.launch {
+            withTimeoutOrNull(TeleportScripts.DRAW_WAIT_MS) {
+                suspendCancellableCoroutine { continuation ->
+                    webView.evaluate(TeleportScripts.SHOW_WAITING_SCREEN) {
+                        if (continuation.isActive) continuation.resume(Unit)
+                    }
+                }
+            }
+            presentBrowserExternal(url)
+        }
+    }
+
+    /**
+     * A return link brought the user back from the teleport this paywall opened: its page takes
+     * the waiting screen down and checks the teleport. [reason] is why the web flow sent the
+     * user back, when it says, such as `purchased` or `closed`.
+     */
+    internal fun handleTeleportReturn(reason: String?) {
+        mainScope.launch {
+            webView.evaluate(TeleportScripts.handleReturn(reason), null)
+        }
+    }
+
+    override fun teleportDidOpen(
+        teleportId: String,
+        productId: String,
+        shouldDismiss: Boolean?,
+    ) = redeemer.teleports.teleportOpened(
+        PendingTeleport(
+            teleportId = teleportId,
+            productId = productId,
+            shouldDismiss = shouldDismiss,
+            openedAt = System.currentTimeMillis(),
+        ),
+    )
+
+    override fun teleportCheckoutCompleted(
+        teleportId: String?,
+        checkoutContextId: String,
+        productId: String,
+        shouldDismiss: Boolean?,
+    ) = redeemer.teleports.checkoutCompleted(teleportId, checkoutContextId, productId, shouldDismiss)
+
+    override fun teleportCheckoutAbandoned(teleportId: String?) = redeemer.teleports.checkoutAbandoned(teleportId)
+
+    override fun teleportPageWentAway(teleportId: String) = redeemer.teleports.pageWentAway(teleportId)
+
+    //endregion
 
     //region GameController
     override fun gameControllerEventOccured(event: GameControllerEvent) {

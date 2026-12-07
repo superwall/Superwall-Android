@@ -880,4 +880,224 @@ class PaywallMessageHandlerTest {
                 }
             }
         }
+
+    private class TeleportDelegate(
+        initial: PaywallViewState,
+    ) : FakeDelegate(initial) {
+        val calls = mutableListOf<String>()
+
+        override fun presentBrowserExternal(url: String) {
+            calls += "external $url"
+        }
+
+        override fun presentTeleport(
+            url: String,
+            drawsWaitingScreen: Boolean,
+        ) {
+            calls += "teleport $url waitingScreen=$drawsWaitingScreen"
+        }
+
+        override fun teleportDidOpen(
+            teleportId: String,
+            productId: String,
+            shouldDismiss: Boolean?,
+        ) {
+            calls += "opened $teleportId $productId $shouldDismiss"
+        }
+
+        override fun teleportCheckoutCompleted(
+            teleportId: String?,
+            checkoutContextId: String,
+            productId: String,
+            shouldDismiss: Boolean?,
+        ) {
+            calls += "completed $teleportId $checkoutContextId $productId $shouldDismiss"
+        }
+
+        override fun teleportCheckoutAbandoned(teleportId: String?) {
+            calls += "abandoned $teleportId"
+        }
+
+        override fun teleportPageWentAway(teleportId: String) {
+            calls += "pageWentAway $teleportId"
+        }
+    }
+
+    private val teleportUrl = "https://pay.example.com/sw-teleport/abc"
+
+    /** A handler whose page is ready, with what it tracked and what it asked of its delegate. */
+    private fun kotlinx.coroutines.test.TestScope.readyTeleportHandler(): Triple<PaywallMessageHandler, TeleportDelegate, List<String>> {
+        val delegate = TeleportDelegate(PaywallViewState(paywall = Paywall.stub(), locale = "en-US"))
+        val tracked = mutableListOf<String>()
+        val handler = createHandler(track = { tracked += it.superwallPlacement.rawName })
+        handler.messageHandler = delegate
+        handler.handle(PaywallMessage.OnReady("4.0.0"))
+        advanceUntilIdle()
+        return Triple(handler, delegate, tracked)
+    }
+
+    /** What the paywall page sends when it teleports: a checkout start with the teleport's id, then the link. */
+    private fun PaywallMessageHandler.teleport(teleportId: String = "tp_1") {
+        handle(PaywallMessage.StripeCheckoutStart(checkoutContextId = teleportId, productId = "pro"))
+        handle(PaywallMessage.OpenUrlInBrowser(URI(teleportUrl), isTeleport = true, drawsWaitingScreen = true))
+    }
+
+    @Test
+    fun teleport_isOpenedTrackedAndRemembered() =
+        runTest {
+            Given("a ready paywall page") {
+                val (handler, delegate, tracked) = readyTeleportHandler()
+
+                When("it teleports") {
+                    handler.teleport()
+                    advanceUntilIdle()
+
+                    Then("the teleport is remembered under the checkout start's id, tracked and opened") {
+                        assertEquals(
+                            listOf("opened tp_1 pro null", "teleport $teleportUrl waitingScreen=true"),
+                            delegate.calls,
+                        )
+                        assertEquals(listOf("teleport_open"), tracked.filter { it.startsWith("teleport") })
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun teleport_namedByTheLinkItself_usesItsDetails() =
+        runTest {
+            Given("a ready paywall page that names the teleport on the link") {
+                val (handler, delegate, _) = readyTeleportHandler()
+
+                When("it teleports") {
+                    handler.handle(
+                        PaywallMessage.OpenUrlInBrowser(
+                            URI(teleportUrl),
+                            isTeleport = true,
+                            teleport = PaywallMessage.OpenUrlInBrowser.TeleportOpening("tp_9", "annual", false),
+                        ),
+                    )
+
+                    Then("those details are remembered") {
+                        assertEquals("opened tp_9 annual false", delegate.calls.first())
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun plainExternalLink_isNotATeleport() =
+        runTest {
+            Given("a ready paywall page") {
+                val (handler, delegate, tracked) = readyTeleportHandler()
+
+                When("it opens an ordinary link in the browser") {
+                    handler.handle(PaywallMessage.OpenUrlInBrowser(URI("https://example.com")))
+                    advanceUntilIdle()
+
+                    Then("it's opened as before and no teleport is tracked") {
+                        assertEquals(listOf("external https://example.com"), delegate.calls)
+                        assertEquals(emptyList<String>(), tracked.filter { it.startsWith("teleport") })
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun teleport_paidCheckout_isReportedWithItsTeleport() =
+        runTest {
+            Given("a page that has teleported") {
+                val (handler, delegate, _) = readyTeleportHandler()
+                handler.teleport()
+                delegate.calls.clear()
+
+                When("it reports the checkout paid, twice") {
+                    handler.handle(PaywallMessage.StripeCheckoutComplete("cc_1", "pro", shouldDismiss = false))
+                    handler.handle(PaywallMessage.StripeCheckoutComplete("cc_1", "pro", shouldDismiss = false))
+
+                    Then("the first names the teleport it settles, and the second has none left") {
+                        assertEquals(
+                            listOf("completed tp_1 cc_1 pro false", "completed null cc_1 pro false"),
+                            delegate.calls,
+                        )
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun teleport_abandoned_isReported() =
+        runTest {
+            Given("a page that has teleported") {
+                val (handler, delegate, _) = readyTeleportHandler()
+                handler.teleport()
+                delegate.calls.clear()
+
+                When("it gives up on the teleport") {
+                    handler.handle(PaywallMessage.StripeCheckoutAbandon("tp_1", "pro"))
+
+                    Then("the teleport is reported abandoned") {
+                        assertEquals(listOf("abandoned tp_1"), delegate.calls)
+                        assertEquals(null, handler.takeOpenTeleportId())
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun webCheckoutWithoutTeleport_isLeftToThePage() =
+        runTest {
+            Given("a page that runs a web checkout without teleporting") {
+                val (handler, delegate, _) = readyTeleportHandler()
+                handler.handle(PaywallMessage.StripeCheckoutStart("cc_1", "pro"))
+
+                When("it reports the checkout paid or abandoned") {
+                    handler.handle(PaywallMessage.StripeCheckoutComplete("cc_1", "pro", shouldDismiss = true))
+                    handler.handle(PaywallMessage.StripeCheckoutAbandon("cc_1", "pro"))
+
+                    Then("nothing is redeemed here: the page redeems it with a deep link") {
+                        assertEquals(emptyList<String>(), delegate.calls)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun teleport_pageLoadingAgain_handsItsTeleportOver() =
+        runTest {
+            Given("a page that has teleported") {
+                val (handler, delegate, _) = readyTeleportHandler()
+                handler.teleport()
+                delegate.calls.clear()
+
+                When("the page loads again, then reports a paid checkout") {
+                    handler.handle(PaywallMessage.OnReady("4.0.0"))
+                    advanceUntilIdle()
+                    handler.handle(PaywallMessage.StripeCheckoutComplete("cc_1", "pro", shouldDismiss = true))
+
+                    Then("the old page's teleport is handed over and the new page hasn't teleported") {
+                        assertEquals(listOf("pageWentAway tp_1"), delegate.calls)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun teleport_dismissedPaywall_takesItsOpenTeleport() =
+        runTest {
+            Given("a page that has teleported") {
+                val (handler, _, _) = readyTeleportHandler()
+                handler.teleport()
+
+                When("the open teleport is taken, as when the paywall is dismissed") {
+                    val first = handler.takeOpenTeleportId()
+                    val second = handler.takeOpenTeleportId()
+
+                    Then("it is handed over once") {
+                        assertEquals("tp_1", first)
+                        assertEquals(null, second)
+                    }
+                }
+            }
+        }
 }

@@ -80,6 +80,15 @@ Device regression coverage: `PaywallActivityInsetsTest` in `superwall/src/androi
 run with three-button navigation and `-e navigationMode threebutton` to require a
 landscape side bar, then repeat with gesture navigation.
 
+**Teleport**: `superwall/src/main/java/com/superwall/sdk/web/TeleportManager.kt`
+- A paywall page teleports (opens its checkout page in the browser) only for SDKs that advertise the `teleport` capability (`Capability.Teleport`); the paywall runtime gates on it in `sdkSupportsTeleport` (paywall-next), not on the version, since Android is on its own version line.
+- The page sends `stripe_checkout_start` with the teleport's id, then `open_url_external` with `teleport: true`. `PaywallMessageHandler` remembers the id, tracks `teleport_open` and has `PaywallView.presentTeleport` draw the page's waiting screen before the browser opens. When the page finds the teleport paid it sends `stripe_checkout_complete`, and `WebPaywallRedeemer.redeemCheckout` polls `checkout/session/poll-redemption-result` until the server has redeemed the code, then finishes it in the paywall as a purchase (`transaction_complete`, dismissed only if the paywall says so).
+- Act on `stripe_checkout_complete` / `_abandon` only from a page that has teleported (`TeleportProgress.hasTeleported`). On other web checkouts the page redeems the code itself and sends `open_deep_link` with a redeem link, so acting on both would redeem twice.
+- Page messages arrive on the WebView's bridge thread, not the main thread: keep the handler's teleport state behind `updateTeleport` and hop to `mainScope` before touching views.
+- The open teleport is saved in user-specific storage (`PendingTeleportStorage`) because the page isn't always there to finish it: the process can die in the browser, and a return link can destroy the paywall's activity. `TeleportManager.recover()` reads `checkout/teleport/status` on a return link, on foreground and when the page goes away, and skips it while the page that opened it is still on screen. Keep it user-specific, so a reset never credits the next user.
+- Return links (`scheme://superwall/return`, `https://<sub>.superwall.link/app-link/superwall/return`) are handled by `DeepLinkRouter` before anything else: tracked as `teleport_return`, never as `deepLink_open`, and they don't dismiss the paywall. The SDK doesn't bring the paywall's activity back to the front; the app's deep link activity does whatever it does.
+- `teleport_watch_start` / `_end` are parsed and ignored (iOS checks the teleport natively while the page is frozen behind Safari; here `recover()` covers it).
+
 **Rule Evaluation**: `superwall/src/main/java/com/superwall/sdk/paywall/presentation/rule_logic/`
 - CEL (Common Expression Language) evaluator for complex rules
 - JavaScript fallback for rule evaluation

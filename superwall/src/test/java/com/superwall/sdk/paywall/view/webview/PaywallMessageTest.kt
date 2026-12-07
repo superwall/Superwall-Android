@@ -9,6 +9,7 @@ import com.superwall.sdk.store.ProductReplacement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.net.URI
 
 class PaywallMessageTest {
     private fun parsePurchase(extraFields: String): PaywallMessage.Purchase {
@@ -134,4 +135,117 @@ class PaywallMessageTest {
 //    }
 
     // Similar tests for other types...
+
+    private fun parseEvent(event: String): PaywallMessage =
+        parseWrappedPaywallMessages("""{"version":1,"payload":{"events":[$event]}}""")
+            .getOrThrow()
+            .payload.messages
+            .single()
+
+    @Test
+    fun openUrlExternal_withoutTeleport_isAPlainLink() {
+        Given("an external link message from a paywall that isn't teleporting") {
+            val message =
+                When("it is parsed") {
+                    parseEvent("""{"event_name":"open_url_external","url":"https://example.com"}""")
+                }
+
+            Then("it is not a teleport") {
+                assertEquals(PaywallMessage.OpenUrlInBrowser(URI("https://example.com")), message)
+            }
+        }
+    }
+
+    @Test
+    fun openUrlExternal_withTeleport_parsesTheTeleport() {
+        Given("an external link message that opens a teleport and says what it knows of it") {
+            val message =
+                When("it is parsed") {
+                    parseEvent(
+                        """{"event_name":"open_url_external","url":"https://pay.example.com/sw-teleport/abc",
+                        "teleport":true,"waiting_screen":true,"teleport_id":"tp_1",
+                        "product_identifier":"pro","should_dismiss":false}""",
+                    )
+                }
+
+            Then("the teleport, its waiting screen and its details are set") {
+                assertEquals(
+                    PaywallMessage.OpenUrlInBrowser(
+                        url = URI("https://pay.example.com/sw-teleport/abc"),
+                        isTeleport = true,
+                        drawsWaitingScreen = true,
+                        teleport =
+                            PaywallMessage.OpenUrlInBrowser.TeleportOpening(
+                                teleportId = "tp_1",
+                                productId = "pro",
+                                shouldDismiss = false,
+                            ),
+                    ),
+                    message,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun openUrlExternal_withTeleportAlone_hasNoDetails() {
+        Given("a teleport link message that says nothing more about the teleport") {
+            val message =
+                When("it is parsed") {
+                    parseEvent("""{"event_name":"open_url_external","url":"https://pay.example.com","teleport":true}""")
+                } as PaywallMessage.OpenUrlInBrowser
+
+            Then("it is a teleport without details or a waiting screen to draw") {
+                assertEquals(true, message.isTeleport)
+                assertEquals(false, message.drawsWaitingScreen)
+                assertNull(message.teleport)
+            }
+        }
+    }
+
+    @Test
+    fun stripeCheckoutMessages_areParsed() {
+        Given("the web checkout messages of a paywall page") {
+            When("they are parsed") {
+                val start =
+                    parseEvent("""{"event_name":"stripe_checkout_start","checkout_context_id":"tp_1","product_identifier":"pro"}""")
+                val complete =
+                    parseEvent(
+                        """{"event_name":"stripe_checkout_complete","checkout_context_id":"cc_1",
+                        "product_identifier":"pro","should_dismiss":false}""",
+                    )
+                val completeWithoutDetails =
+                    parseEvent("""{"event_name":"stripe_checkout_complete","checkout_context_id":"cc_1"}""")
+                val abandon =
+                    parseEvent("""{"event_name":"stripe_checkout_abandon","checkout_context_id":"tp_1","product_identifier":"pro"}""")
+
+                Then("each carries its checkout and product") {
+                    assertEquals(PaywallMessage.StripeCheckoutStart("tp_1", "pro"), start)
+                    assertEquals(PaywallMessage.StripeCheckoutComplete("cc_1", "pro", false), complete)
+                    assertEquals(PaywallMessage.StripeCheckoutComplete("cc_1", "", null), completeWithoutDetails)
+                    assertEquals(PaywallMessage.StripeCheckoutAbandon("tp_1", "pro"), abandon)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun teleportWatchMessages_areParsed() {
+        Given("the teleport watch messages of a paywall page") {
+            When("they are parsed") {
+                val start =
+                    parseEvent(
+                        """{"event_name":"teleport_watch_start","teleport_id":"tp_1",
+                        "teleport_status_url":"https://example.com/a","checkout_status_url":"https://example.com/b",
+                        "public_api_key":"pk"}""",
+                    )
+                val end = parseEvent("""{"event_name":"teleport_watch_end"}""")
+
+                Then("they are known messages") {
+                    assertEquals(PaywallMessage.TeleportWatchStart, start)
+                    assertEquals(PaywallMessage.TeleportWatchEnd, end)
+                }
+            }
+        }
+    }
 }

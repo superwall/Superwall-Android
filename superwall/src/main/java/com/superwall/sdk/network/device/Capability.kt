@@ -36,6 +36,12 @@ internal sealed class Capability(
     object MultiplePaywallUrls : Capability("multiple_paywall_urls")
 
     object ConfigCaching : Capability("config_caching")
+
+    /**
+     * The SDK can teleport: it opens a paywall's web flow, such as its checkout page, in the
+     * browser, handles the return link and finishes the purchase the page reports.
+     */
+    object Teleport : Capability("teleport")
 }
 
 internal fun List<Capability>.toJson(): JsonElement =

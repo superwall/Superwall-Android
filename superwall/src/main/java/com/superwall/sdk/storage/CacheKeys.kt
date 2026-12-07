@@ -19,6 +19,7 @@ import com.superwall.sdk.store.testmode.ui.EntitlementSelection
 import com.superwall.sdk.utilities.DateUtils
 import com.superwall.sdk.utilities.ErrorTracking
 import com.superwall.sdk.utilities.dateFormat
+import com.superwall.sdk.web.PendingTeleport
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -157,6 +158,22 @@ object DidCompleteMMPInstallAttributionRequest : Storable<Boolean> {
 
     override val serializer: KSerializer<Boolean>
         get() = Boolean.serializer()
+}
+
+/**
+ * The teleport the paywall last opened in the browser, until its purchase is redeemed or it
+ * can no longer be paid. User-specific: its checkout is redeemed for whoever is logged in, so
+ * it's forgotten on reset rather than credited to the next user.
+ */
+internal object PendingTeleportStorage : Storable<PendingTeleport> {
+    override val key: String
+        get() = "store.pendingTeleport"
+
+    override val directory: SearchPathDirectory
+        get() = SearchPathDirectory.USER_SPECIFIC_DOCUMENTS
+
+    override val serializer: KSerializer<PendingTeleport>
+        get() = PendingTeleport.serializer()
 }
 
 /** The install-referrer redemption code already handed to the redeemer, so it's redeemed once per install. */

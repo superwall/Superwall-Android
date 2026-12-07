@@ -59,7 +59,56 @@ sealed class PaywallMessage {
 
     data class OpenUrlInBrowser(
         val url: URI,
+        // Whether the link teleports the user to a web flow in the browser, such as the
+        // paywall's checkout page, which is tracked as `teleport_open`.
+        val isTeleport: Boolean = false,
+        // Whether the page wants its waiting screen drawn before the browser opens.
+        val drawsWaitingScreen: Boolean = false,
+        // What the page says about the teleport it opens, from pages that send it.
+        val teleport: TeleportOpening? = null,
+    ) : PaywallMessage() {
+        data class TeleportOpening(
+            val teleportId: String?,
+            val productId: String?,
+            val shouldDismiss: Boolean?,
+        ) {
+            val isEmpty: Boolean
+                get() = teleportId == null && productId == null && shouldDismiss == null
+        }
+    }
+
+    /**
+     * The page started a web checkout. A teleport sends one with its own id just before it
+     * opens, which is how a page that doesn't name the teleport on `open_url_external` still
+     * says which one it opened.
+     */
+    data class StripeCheckoutStart(
+        val checkoutContextId: String,
+        val productId: String,
     ) : PaywallMessage()
+
+    /** The page found a web checkout paid. */
+    data class StripeCheckoutComplete(
+        val checkoutContextId: String,
+        val productId: String,
+        // Null when the page didn't say whether the paywall dismisses after the purchase.
+        val shouldDismiss: Boolean?,
+    ) : PaywallMessage()
+
+    /** The page gave up on a web checkout: the user left it, or it expired unpaid. */
+    data class StripeCheckoutAbandon(
+        val checkoutContextId: String,
+        val productId: String,
+    ) : PaywallMessage()
+
+    /**
+     * The page's teleport waiting screen went up or came down. iOS checks the teleport itself
+     * meanwhile, since its pages can't run in the background. Here the page checks when the
+     * paywall is back on screen, so these need no handling.
+     */
+    object TeleportWatchStart : PaywallMessage()
+
+    object TeleportWatchEnd : PaywallMessage()
 
     data class OpenDeepLink(
         val url: URI,
@@ -219,7 +268,44 @@ private fun parsePaywallMessage(json: JsonObject): PaywallMessage? {
                 },
             )
 
-        "open_url_external" -> PaywallMessage.OpenUrlInBrowser(URI(json["url"]!!.jsonPrimitive.content))
+        "open_url_external" -> {
+            val isTeleport = json["teleport"]?.jsonPrimitive?.booleanOrNull ?: false
+            val opening =
+                PaywallMessage.OpenUrlInBrowser.TeleportOpening(
+                    teleportId = json["teleport_id"]?.jsonPrimitive?.contentOrNull,
+                    productId = json["product_identifier"]?.jsonPrimitive?.contentOrNull,
+                    shouldDismiss = json["should_dismiss"]?.jsonPrimitive?.booleanOrNull,
+                )
+            PaywallMessage.OpenUrlInBrowser(
+                url = URI(json["url"]!!.jsonPrimitive.content),
+                isTeleport = isTeleport,
+                drawsWaitingScreen = json["waiting_screen"]?.jsonPrimitive?.booleanOrNull ?: false,
+                teleport = opening.takeIf { isTeleport && !it.isEmpty },
+            )
+        }
+
+        "stripe_checkout_start" ->
+            PaywallMessage.StripeCheckoutStart(
+                checkoutContextId = json["checkout_context_id"]!!.jsonPrimitive.content,
+                productId = json["product_identifier"]?.jsonPrimitive?.contentOrNull ?: "",
+            )
+
+        "stripe_checkout_complete" ->
+            PaywallMessage.StripeCheckoutComplete(
+                checkoutContextId = json["checkout_context_id"]!!.jsonPrimitive.content,
+                productId = json["product_identifier"]?.jsonPrimitive?.contentOrNull ?: "",
+                shouldDismiss = json["should_dismiss"]?.jsonPrimitive?.booleanOrNull,
+            )
+
+        "stripe_checkout_abandon" ->
+            PaywallMessage.StripeCheckoutAbandon(
+                checkoutContextId = json["checkout_context_id"]!!.jsonPrimitive.content,
+                productId = json["product_identifier"]?.jsonPrimitive?.contentOrNull ?: "",
+            )
+
+        "teleport_watch_start" -> PaywallMessage.TeleportWatchStart
+        "teleport_watch_end" -> PaywallMessage.TeleportWatchEnd
+
         "open_deep_link" -> PaywallMessage.OpenDeepLink(URI(json["link"]!!.jsonPrimitive.content))
         "purchase" ->
             PaywallMessage.Purchase(
