@@ -1,5 +1,6 @@
 package com.superwall.sdk.utilities
 
+import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -15,12 +16,15 @@ internal object DateUtils {
     val SIMPLE = "yyyy-MM-dd HH:mm:ss"
     val yyyy_MM_dd = "yyyy-MM-dd"
     val HH_mm_ss = "HH:mm:ss"
-    val MMM_dd_yyyy = "MMM dd, yyyy"
 }
 
 internal fun dateFormat(format: String = DateUtils.ISO_MILLIS) = SimpleDateFormat(format, Locale.US)
 
-internal fun localizedDateFormat(format: String = DateUtils.MMM_dd_yyyy) = SimpleDateFormat(format, Locale.getDefault())
+/**
+ * The device locale's medium date style ("Dec 7, 2026", "07.12.2026"), as iOS's
+ * `DateFormatter.dateStyle = .medium`. Used for `trialPeriodEndDate`.
+ */
+internal fun localizedMediumDateFormat(): DateFormat = DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.getDefault())
 
 internal val DateFormatterUtil = dateFormat()
 
