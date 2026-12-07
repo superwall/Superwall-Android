@@ -229,8 +229,9 @@ class DeviceHelper internal constructor(
 
     val locale: String
         get() {
-            val localeIdentifier = factory.makeLocaleIdentifier()
-            return localeIdentifier ?: Locale.getDefault().toString()
+            // An empty override means none, as on iOS.
+            val localeIdentifier = factory.makeLocaleIdentifier()?.takeIf { it.isNotEmpty() }
+            return localeIdentifier ?: Locale.getDefault().identifier()
         }
 
     val appVersion: String by lazy {

@@ -125,7 +125,7 @@ class WaitForSubsStatusAndConfigTest {
     fun `configOrThrow succeeds immediately when Retrying transitions to Retrieved within 1s`() =
         runTest {
             Given("config starts Retrying and transitions to Retrieved at 500ms") {
-                val state = MutableStateFlow<ConfigState>(ConfigState.Retrying)
+                val state = MutableStateFlow<ConfigState>(ConfigState.Retrying())
                 backgroundScope.launch {
                     delay(500.milliseconds)
                     state.value = ConfigState.Retrieved(Config.stub())

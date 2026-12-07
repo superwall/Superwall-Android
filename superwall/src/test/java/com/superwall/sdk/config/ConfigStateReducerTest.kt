@@ -24,7 +24,7 @@ class ConfigStateReducerTest {
             listOf(
                 ConfigState.None,
                 ConfigState.Retrieving,
-                ConfigState.Retrying,
+                ConfigState.Retrying(),
                 ConfigState.Retrieved(stubConfig),
                 ConfigState.Failed(stubError),
             )
@@ -35,14 +35,35 @@ class ConfigStateReducerTest {
     }
 
     @Test
-    fun `SetRetrying moves a fetch in progress to Retrying and leaves any other state`() {
-        listOf(ConfigState.Retrieving, ConfigState.Retrying).forEach { input ->
-            assertSame("SetRetrying from $input", ConfigState.Retrying, ConfigState.Updates.SetRetrying.reduce(input))
-        }
+    fun `CountRetry counts the retries of a fetch in progress and leaves any other state`() {
+        val count = ConfigState.Updates.CountRetry
+        assertEquals(ConfigState.Retrying(1), count.reduce(ConfigState.Retrieving))
+        assertEquals(ConfigState.Retrying(3), count.reduce(ConfigState.Retrying(2)))
         // A late retry of a request that lost the cached path's deadline, after the saved config is in use.
         listOf(ConfigState.None, ConfigState.Retrieved(stubConfig), ConfigState.Failed(stubError)).forEach { input ->
-            assertSame("SetRetrying from $input", input, ConfigState.Updates.SetRetrying.reduce(input))
+            assertSame("CountRetry from $input", input, count.reduce(input))
         }
+    }
+
+    @Test
+    fun `CountRetry counts the retries of a refresh, starting from zero`() {
+        val refreshing =
+            ConfigState.Updates.StartRefresh.reduce(ConfigState.Retrieved(stubConfig, requestRetryCount = 4))
+        assertEquals(0, refreshing.requestRetryCount)
+
+        val retried = ConfigState.Updates.CountRetry.reduce(ConfigState.Updates.CountRetry.reduce(refreshing))
+        assertEquals(2, retried.requestRetryCount)
+        assertEquals(stubConfig, (retried as ConfigState.Retrieved).config)
+        assertTrue(retried.refreshing)
+    }
+
+    @Test
+    fun `the request's retry count outlives the request`() {
+        val retrying = ConfigState.Retrying(3)
+        assertEquals(3, ConfigState.Updates.SetRetrieved(stubConfig).reduce(retrying).requestRetryCount)
+        assertEquals(3, ConfigState.Updates.SetFailed(stubError, retryCount = 1).reduce(retrying).requestRetryCount)
+        // A new fetch starts counting again.
+        assertEquals(0, ConfigState.Updates.SetRetrieving.reduce(ConfigState.Failed(stubError, 1, 3)).requestRetryCount)
     }
 
     @Test
