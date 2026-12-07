@@ -46,6 +46,7 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Fixes `preloadPaywalls(forPlacements:)` preloading the paywalls of audiences set never to preload, or whose filter doesn't match, and preloading the paywall on screen again. `preloadAllPaywalls()` no longer preloads the paywall on screen either.
 - Fixes an occurrence limit in minutes with no number of minutes never applying. It now applies for all time, as on iOS.
 - Fixes `PaywallInfo.localNotifications` listing notifications of a type the SDK can't schedule.
+- Fixes paywall notifications replacing each other in the notification shade, and any other notification of the app posted with ID `0` and no tag. Each is now posted with its notification ID as the tag.
 - Fixes a product with a `null` composite ID getting the ID `"null"` instead of its store product ID.
 - Fixes the paywall closing after any web checkout link was redeemed, including an invalid, expired or failed one, and closing even when `automaticallyDismiss` was off. As on iOS, only a code that restores every entitlement the paywall offers completes the restore and dismisses it; anything else keeps the paywall open with the restore failed alert. Opening the same link twice while the first was still being redeemed no longer redeems it twice.
 - Fixes a successful web redemption starting a Google Play restore on the paywall.
