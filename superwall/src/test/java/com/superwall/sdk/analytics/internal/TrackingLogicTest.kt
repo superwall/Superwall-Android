@@ -260,6 +260,30 @@ class TrackingLogicTest {
         }
 
     @Test
+    fun processParameters_sendsANullInsideAMapAsNull() =
+        runBlocking {
+            val trackable =
+                TrackableTestUtils.fakeTrackable(
+                    rawName = "evt",
+                    audienceParams = mapOf("m" to mapOf("n" to null, "s" to "x")),
+                    superwallParams = emptyMap(),
+                )
+
+            val parameters = TrackingLogic.processParameters(trackable, appSessionId = "s")
+
+            assertEquals(mapOf("n" to null, "s" to "x"), parameters.audienceFilterParams["m"])
+            assertEquals(mapOf("n" to null, "s" to "x"), parameters.delegateParams["m"])
+
+            val body =
+                JsonFactory.JSON.encodeToString(
+                    EventsRequest(
+                        listOf(EventData(name = "evt", parameters = parameters.audienceFilterParams, createdAt = java.util.Date(0))),
+                    ),
+                )
+            assertTrue(body, body.contains("\"m\":{\"n\":null,\"s\":\"x\"}"))
+        }
+
+    @Test
     fun eventData_createdAtIsUtcWithZoneDesignator() {
         val body =
             com.superwall.sdk.network.JsonFactory.JSON.encodeToString(

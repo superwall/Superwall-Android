@@ -42,12 +42,10 @@ object AnySerializer : KSerializer<Any> {
                 encoder.encodeSerializableValue(serializer, value)
             }
             is Map<*, *> -> {
-                val convertedMap =
-                    value.entries
-                        .filter { it.value != null }
-                        .associate { it.key.toString() to it.value!! }
+                // A null value stays in the map, as it does in a list.
+                val convertedMap = value.entries.associate { it.key.toString() to it.value }
 
-                val mapSerializer = MapSerializer(String.serializer(), AnySerializer)
+                val mapSerializer = MapSerializer(String.serializer(), AnySerializer.nullable)
                 encoder.encodeSerializableValue(mapSerializer, convertedMap)
             }
             null -> encoder.encodeNull()
@@ -85,10 +83,11 @@ object AnySerializer : KSerializer<Any> {
             else -> throw SerializationException("Unknown primitive type")
         }
 
-    private fun deserializeObject(element: JsonObject): Map<String, Any> =
+    private fun deserializeObject(element: JsonObject): Map<String, Any?> =
         element
             .mapValues { (_, value) ->
                 when (value) {
+                    is JsonNull -> null
                     is JsonPrimitive -> deserializePrimitive(value)
                     is JsonObject -> deserializeObject(value)
                     is JsonArray -> deserializeArray(value)
