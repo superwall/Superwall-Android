@@ -1,8 +1,7 @@
 package com.superwall.sdk.store.transactions
 
+import com.superwall.sdk.R
 import com.superwall.sdk.delegate.RestorationResult
-import com.superwall.sdk.models.entitlements.Entitlement
-import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.paywall.presentation.PaywallInfo
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
@@ -25,44 +24,62 @@ class RestoreStateTest {
         assertEquals(RestoreState.Idle, RestoreState.Updates.Finish.reduce(RestoreState.Idle))
     }
 
-    private val pro = Entitlement("pro")
-
     private fun outcome(
         result: RestorationResult = RestorationResult.Restored(),
-        status: SubscriptionStatus = SubscriptionStatus.Inactive,
-        web: Set<Entitlement> = emptySet(),
-        paywall: List<Entitlement> = listOf(pro),
-        webToApp: Boolean = false,
-    ) = RestoreOutcome.of(result, status, web, paywall, webToApp)
+        active: Set<String> = emptySet(),
+        paywall: Set<String>? = setOf("pro"),
+        offersWebRestore: Boolean = false,
+    ) = RestoreOutcome.of(result, active, paywall, offersWebRestore)
 
     @Test
-    fun `restored with the paywall's entitlement is restored`() {
-        assertEquals(RestoreOutcome.Restored, outcome(status = SubscriptionStatus.Active(setOf(pro)), webToApp = true))
+    fun `restored with an active entitlement is restored`() {
+        assertEquals(RestoreOutcome.Restored, outcome(active = setOf("pro"), offersWebRestore = true))
+        assertEquals(RestoreOutcome.Restored, outcome(active = setOf("basic")))
+        assertEquals(RestoreOutcome.Restored, outcome(active = setOf("basic"), paywall = null, offersWebRestore = true))
     }
 
     @Test
-    fun `web entitlements count as restored`() {
-        assertEquals(RestoreOutcome.Restored, outcome(web = setOf(pro), webToApp = true))
+    fun `restored but missing the paywall's entitlements asks about the web only when it's offered`() {
+        assertEquals(
+            RestoreOutcome.MissingWebEntitlements(hasEntitlements = true),
+            outcome(active = setOf("basic"), offersWebRestore = true),
+        )
+        assertEquals(RestoreOutcome.MissingWebEntitlements(hasEntitlements = false), outcome(offersWebRestore = true))
     }
 
     @Test
-    fun `restored but missing the paywall's entitlement asks about the web only when web checkout is on`() {
-        val active = SubscriptionStatus.Active(setOf(Entitlement("basic")))
-        assertEquals(RestoreOutcome.MissingWebEntitlements, outcome(status = active, webToApp = true))
-        assertEquals(RestoreOutcome.Restored, outcome(status = active, webToApp = false))
+    fun `a paywall offering no entitlements needs an active entitlement to be restored`() {
+        assertTrue(outcome(paywall = emptySet(), offersWebRestore = true) is RestoreOutcome.Failed)
+        assertEquals(RestoreOutcome.Restored, outcome(active = setOf("pro"), paywall = emptySet(), offersWebRestore = true))
     }
 
     @Test
-    fun `nothing to restore fails and offers the web only when web checkout is on`() {
-        val failed = outcome(webToApp = true)
-        assertTrue(failed is RestoreOutcome.Failed && failed.offerWebRestore)
-        val noWeb = outcome(result = RestorationResult.Failed(null), status = SubscriptionStatus.Active(setOf(pro)))
-        assertTrue(noWeb is RestoreOutcome.Failed && !noWeb.offerWebRestore)
+    fun `a failed restore fails even when the web restore is offered`() {
+        assertTrue(
+            outcome(result = RestorationResult.Failed(null), active = setOf("pro"), offersWebRestore = true) is RestoreOutcome.Failed,
+        )
+        assertTrue(outcome(result = RestorationResult.Failed(null), active = setOf("pro")) is RestoreOutcome.Failed)
+    }
+
+    @Test
+    fun `restored with nothing active fails outside a web restore`() {
+        val failed = outcome() as RestoreOutcome.Failed
+        assertEquals(
+            "Transactions Failed to Restore. The restoration result is \"restored\" but there are no active " +
+                "entitlements. Ensure the active entitlements are set before confirming successful restoration.",
+            failed.message,
+        )
+        assertEquals(
+            "Transactions Failed to Restore.",
+            (outcome(result = RestorationResult.Failed(null), active = setOf("pro")) as RestoreOutcome.Failed).message,
+        )
     }
 
     @Test
     fun `the web prompt is worded for whether Play restored anything`() {
-        assertEquals("Restore via the web?", webRestorePrompt(true) {}.title)
-        assertEquals("No Subscription Found", webRestorePrompt(false) {}.title)
+        val string: (Int) -> String = { "string:$it" }
+        assertEquals("string:${R.string.superwall_restore_web_has_subs_title}", webRestorePrompt(true, string) {}.title)
+        assertEquals("string:${R.string.superwall_restore_web_no_subs_title}", webRestorePrompt(false, string) {}.title)
+        assertEquals("string:${R.string.superwall_restore_web_action_cancel}", webRestorePrompt(false, string) {}.closeActionTitle)
     }
 }

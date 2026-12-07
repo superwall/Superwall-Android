@@ -93,7 +93,6 @@ class WebRedemptionTrialTest {
         }
         coEvery { factory.scheduleTrialNotifications(any()) } coAnswers { order += "schedule" }
         coEvery { factory.triggerRestoreInPaywall() } coAnswers { order += "restore" }
-        every { factory.closePaywallIfExists() } answers { order += "close" }
         every { factory.didRedeemLink(any()) } answers { order += "callback" }
         every { storage.read(LatestRedemptionResponse) } returns null
         coEvery { network.redeemToken(any(), any(), any(), any(), any(), any(), any()) } coAnswers { Either.Success(response) }
@@ -141,7 +140,7 @@ class WebRedemptionTrialTest {
             runCurrent()
             assertTrue(job.isCompleted)
             verify(exactly = 1) { factory.didRedeemLink(result) }
-            verify(exactly = 1) { factory.closePaywallIfExists() }
+            coVerify(exactly = 1) { factory.triggerRestoreInPaywall() }
         }
 
     @Test
@@ -234,7 +233,7 @@ class WebRedemptionTrialTest {
     fun `eligible redemption exposes product and tracks original trial data before either dismissal`() =
         runTest {
             redeem()
-            assertEquals(listOf("access", "trial", "schedule", "restore", "close", "callback"), order)
+            assertEquals(listOf("access", "trial", "schedule", "restore", "callback"), order)
             verify(exactly = 1) { factory.didRedeemLink(result) }
             verify { factory.internallySetSubscriptionStatus(SubscriptionStatus.Active(response.customerInfo!!.entitlements.toSet())) }
             coVerify(exactly = 1) {
@@ -364,10 +363,9 @@ class WebRedemptionTrialTest {
             runCurrent()
             verify { factory.internallySetSubscriptionStatus(SubscriptionStatus.Active(response.customerInfo!!.entitlements.toSet())) }
             coVerify(exactly = 0) { factory.triggerRestoreInPaywall() }
-            verify(exactly = 0) { factory.closePaywallIfExists() }
             permissionResult.complete(Unit)
             job.join()
             verify(exactly = 1) { factory.didRedeemLink(result) }
-            verify(exactly = 1) { factory.closePaywallIfExists() }
+            coVerify(exactly = 1) { factory.triggerRestoreInPaywall() }
         }
 }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">एक त्रुटि हुई</string>
+    <string name="superwall_purchase_pending_title">स्वीकृति की प्रतीक्षा</string>
+    <string name="superwall_purchase_pending_message">धन्यवाद! यह खरीदारी आपके अभिभावक की स्वीकृति की प्रतीक्षा में है। कृपया स्वीकृति मिलने के बाद पुनः प्रयास करें।</string>
+    <string name="superwall_restore_web_has_subs_title">वेब से पुनर्स्थापित करें?</string>
+    <string name="superwall_restore_web_has_subs_message">आपकी Play Store सदस्यताएँ पुनर्स्थापित कर दी गई हैं। क्या आप वेब पर और जाँचना चाहेंगे?</string>
+    <string name="superwall_restore_web_no_subs_title">कोई सदस्यता नहीं मिली</string>
+    <string name="superwall_restore_web_no_subs_message">Play Store पर कोई सदस्यता नहीं मिली, क्या आप वेब पर जाँचना चाहेंगे?</string>
+    <string name="superwall_restore_web_action_yes">हाँ</string>
+    <string name="superwall_restore_web_action_cancel">रद्द करें</string>
+</resources>

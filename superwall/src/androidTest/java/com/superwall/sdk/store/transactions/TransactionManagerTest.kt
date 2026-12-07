@@ -230,6 +230,8 @@ class TransactionManagerTest {
                 setSubscriptionStatus = null,
                 activeDeviceEntitlements = { emptySet() },
                 openRestoreOnWeb = {},
+                notifyPaywall = { _, _ -> },
+                localizedString = { "string:$it" },
             ),
         )
     }
@@ -463,6 +465,10 @@ class TransactionManagerTest {
                         },
                         options = {
                             paywalls.automaticallyDismiss = true
+                            // The fixture has a web restore page and the paywall's entitlement isn't
+                            // in the status, so as on iOS the restore would ask about the web instead
+                            // (purchases-9). This test is about the plain restore.
+                            paywalls.shouldShowWebRestorationAlert = false
                         },
                         dismiss = { paywallId, res ->
                             assert(paywallId == paywallView.state.cacheKey)
@@ -787,6 +793,9 @@ class TransactionManagerTest {
                             events.update { it + e }
                         },
                         subscriptionStatus = { SubscriptionStatus.Active(entitlements) },
+                        // Without this, the uncovered paywall entitlement and the fixture's web restore
+                        // page make the restore ask about the web, as on iOS (purchases-9).
+                        options = { paywalls.shouldShowWebRestorationAlert = false },
                     )
                 coEvery { purchaseController.restorePurchases() } returns RestorationResult.Restored()
 
@@ -882,6 +891,10 @@ class TransactionManagerTest {
                             events.update { it + e }
                         },
                         subscriptionStatus = { SubscriptionStatus.Inactive },
+                        // With the fixture's web restore page, a restore that leaves nothing active
+                        // asks about the web instead of failing, as on iOS (purchases-9). This test
+                        // is about the failure.
+                        options = { paywalls.shouldShowWebRestorationAlert = false },
                     )
 
                 coEvery { purchaseController.restorePurchases() } returns RestorationResult.Restored()
@@ -899,7 +912,8 @@ class TransactionManagerTest {
                                 restoreEvents
                                     .mapNotNull { it.state as? InternalSuperwallEvent.Restore.State.Failure }
                                     .single()
-                            assert(failure.reason.contains("\"inactive\""))
+                            // Worded as on iOS since purchases-9.
+                            assert(failure.reason.contains("there are no active entitlements"))
                         }
                     }
                 }

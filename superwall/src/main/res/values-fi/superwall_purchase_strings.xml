@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Tapahtui virhe</string>
+    <string name="superwall_purchase_pending_title">Odottaa hyväksyntää</string>
+    <string name="superwall_purchase_pending_message">Kiitos! Tämä ostos odottaa vanhempasi hyväksyntää. Yritä uudelleen, kun se on hyväksytty.</string>
+    <string name="superwall_restore_web_has_subs_title">Palauta webin kautta?</string>
+    <string name="superwall_restore_web_has_subs_message">Play Store -tilauksesi on palautettu. Haluatko tarkistaa lisää verkossa?</string>
+    <string name="superwall_restore_web_no_subs_title">Tilausta ei löytynyt</string>
+    <string name="superwall_restore_web_no_subs_message">Play Store -tilausta ei löytynyt. Haluatko tarkistaa verkossa?</string>
+    <string name="superwall_restore_web_action_yes">Kyllä</string>
+    <string name="superwall_restore_web_action_cancel">Peruuta</string>
+</resources>

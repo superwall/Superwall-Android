@@ -46,6 +46,12 @@ sealed class PaywallMessage {
         val message: String,
     ) : PaywallMessage()
 
+    /** SDK-originated: tells the paywall a restore started, as `restore_start`. */
+    object RestoreStart : PaywallMessage()
+
+    /** SDK-originated: tells the paywall a restore succeeded, as `restore_complete`. */
+    object RestoreComplete : PaywallMessage()
+
     data class OpenUrl(
         val url: URI,
         var browserType: BrowserType?,
@@ -98,6 +104,12 @@ sealed class PaywallMessage {
     object TransactionStart : PaywallMessage()
 
     object TransactionAbandon : PaywallMessage()
+
+    /** SDK-originated: a purchase failed or is waiting on approval, as `transaction_fail`. */
+    object TransactionFail : PaywallMessage()
+
+    /** SDK-originated: a restore went through, as `transaction_restore`. */
+    object TransactionRestore : PaywallMessage()
 
     data class TransactionComplete(
         val productIdentifier: String,

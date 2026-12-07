@@ -82,7 +82,9 @@ data class EntitlementsState(
         ) : Updates({ state ->
                 state.copy(
                     status = SubscriptionStatus.Active(entitlements),
-                    backingActive = state.backingActive + entitlements.filter { it.isActive },
+                    // Replaced, not added to: an entitlement the new status leaves out (a
+                    // downgrade, refund or tier switch) is no longer active.
+                    backingActive = entitlements.filter { it.isActive }.toSet(),
                     allTracked = state.allTracked + entitlements,
                 )
             })
