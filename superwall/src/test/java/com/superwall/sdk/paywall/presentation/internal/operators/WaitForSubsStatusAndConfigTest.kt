@@ -247,30 +247,30 @@ class WaitForSubsStatusAndConfigTest {
     fun `config that never arrives fails with no_config at the wait limit`() {
         val outcome = runWait(configAt = null, statusAt = 0.seconds)
         assertEquals("no_config", outcome.reason)
-        assertEquals(6_000L, outcome.elapsedMs)
+        assertEquals(10_000L, outcome.elapsedMs)
         assertEquals(104, outcome.errorCode)
     }
 
     @Test
     fun `config arriving just inside the wait limit still presents`() {
-        val outcome = runWait(configAt = 5.9.seconds, statusAt = 0.seconds)
+        val outcome = runWait(configAt = 9.9.seconds, statusAt = 0.seconds)
         assertEquals("ok", outcome.reason)
-        assertEquals(5_900L, outcome.elapsedMs)
+        assertEquals(9_900L, outcome.elapsedMs)
     }
 
     @Test
     fun `config arriving after the wait limit is too late for the request`() {
         val outcome = runWait(configAt = 13.seconds, statusAt = 0.seconds)
         assertEquals("no_config", outcome.reason)
-        assertEquals(6_000L, outcome.elapsedMs)
+        assertEquals(10_000L, outcome.elapsedMs)
     }
 
     @Test
     fun `the status window still starts when config arrives late in its own`() {
-        // config at 5s, status at 9s: neither window has run out.
-        val outcome = runWait(configAt = 5.seconds, statusAt = 9.seconds)
+        // config at 9s, status at 13s: neither window has run out.
+        val outcome = runWait(configAt = 9.seconds, statusAt = 13.seconds)
         assertEquals("ok", outcome.reason)
-        assertEquals(9_000L, outcome.elapsedMs)
+        assertEquals(13_000L, outcome.elapsedMs)
     }
 
     @Test

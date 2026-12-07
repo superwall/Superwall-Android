@@ -24,10 +24,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * How long a presentation waits for a config that is still being fetched before it fails with
- * error 104. iOS has no such limit, but there a fetch with no network fails within a minute or
- * so; here it can take several, and the request holds the serial queue while it waits.
+ * error 104. The limit is the one agreed with iOS. A fetch that fails ends the wait sooner.
  */
-internal val CONFIG_WAIT_LIMIT = 6.seconds
+internal val CONFIG_WAIT_LIMIT = 10.seconds
 
 /**
  * Waits for [ConfigState.Retrieved]. Throws the throwable of a fetch that fails while this

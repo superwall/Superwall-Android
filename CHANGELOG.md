@@ -118,7 +118,7 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Fixes a gated feature unlocking without a purchase when an implicit placement such as `transaction_abandon` showed a non-gated paywall in place of a gated one and the user closed it. The paywall that replaces another now keeps the replaced paywall's gating, as on iOS.
 - Fixes paywalls failing with a subscription status timeout (error 105) when config took a few seconds to load. The 5 second wait for the subscription status now starts once config has loaded, as on iOS.
 - Config that fails to load now fails the presentation with error 104 as soon as the fetch fails, instead of after a 5 second wait reported as a subscription status timeout.
-- A paywall request that is still waiting for config after 6 seconds now fails with the `no_config` error (104). Previously the wait could last up to 12 seconds when the subscription status was also slow to arrive.
+- A paywall request that is still waiting for config after 10 seconds now fails with the `no_config` error (104). Previously the wait could last up to 12 seconds when the subscription status was also slow to arrive.
 - A subscription status timeout is now tracked once, with the reason `subscriptionStatus_timeout` as on iOS, instead of twice with the reason `subscription_status_timeout`.
 - `register` and `getPaywall` with the name of a standard Superwall event now report an error to the handler or result, as on iOS, instead of doing nothing.
 - Implicit placements that show a paywall in place of another (`transaction_abandon`, `transaction_fail`, `paywall_decline`, `custom_placement`, `survey_response`) now confirm holdout and paywall assignments and track `trigger_fire`, as on iOS.
