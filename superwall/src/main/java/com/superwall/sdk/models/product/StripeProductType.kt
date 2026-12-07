@@ -3,8 +3,7 @@ package com.superwall.sdk.models.product
 import com.superwall.sdk.models.serialization.BigDecimalSerializer
 import com.superwall.sdk.store.abstractions.product.StoreProductType
 import com.superwall.sdk.store.abstractions.product.SubscriptionPeriod
-import com.superwall.sdk.utilities.DateUtils
-import com.superwall.sdk.utilities.localizedDateFormat
+import com.superwall.sdk.utilities.localizedMediumDateFormat
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.math.BigDecimal
@@ -224,7 +223,7 @@ data class StripeProductType(
         }
 
     override val trialPeriodEndDateString: String
-        get() = trialPeriodEndDate?.let { localizedDateFormat(DateUtils.MMM_dd_yyyy).format(it) } ?: ""
+        get() = trialPeriodEndDate?.let { localizedMediumDateFormat().format(it) } ?: ""
 
     override val trialPeriodDays: Int
         get() =

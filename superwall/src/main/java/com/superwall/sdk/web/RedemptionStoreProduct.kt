@@ -70,7 +70,7 @@ internal class RedemptionStoreProduct(
     override val currencySymbol = product.currencySymbol
     override val regionCode: String? = null
     override val subscriptionPeriod =
-        product.periodDays.takeIf { it > 0 }?.let { SubscriptionPeriod(it, SubscriptionPeriod.Unit.day).normalized() }
+        product.periodDays.takeIf { it > 0 }?.let { SubscriptionPeriod.fromApproximateDays(it) }
     override val productType = if (subscriptionPeriod != null) "subs" else "inapp"
 
     override fun trialPeriodPricePerUnit(unit: SubscriptionPeriod.Unit): String =
