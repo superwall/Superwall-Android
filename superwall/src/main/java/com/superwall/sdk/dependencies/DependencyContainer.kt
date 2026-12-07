@@ -1180,6 +1180,8 @@ class DependencyContainer internal constructor(
                 }
             }, vendorId = { VendorId(deviceHelper.vendorId) }, startIpCollection = {
                 deviceHelper.startIpCollectionIfEnabled()
+            }, userAttributes = { identityManager.userAttributes }, setUserAttributes = {
+                identityManager.mergeUserAttributes(cleanAttributes(it))
             })
 
         mmpAttributionManager =
