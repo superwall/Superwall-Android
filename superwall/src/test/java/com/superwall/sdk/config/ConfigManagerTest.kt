@@ -268,17 +268,18 @@ class ConfigManagerTest {
             assertTrue(s.manager.configState.value is ConfigState.Failed)
 
             // The fetch it starts fails too: no automatic retry follows, the budget is spent.
-            assertTrue(s.manager.fetchConfigurationIfFailed())
+            s.manager.fetchConfigurationIfFailed()
             advanceUntilIdle()
             assertEquals(3, calls.get())
             assertTrue(s.manager.configState.value is ConfigState.Failed)
 
-            assertTrue(s.manager.fetchConfigurationIfFailed())
+            s.manager.fetchConfigurationIfFailed()
             advanceUntilIdle()
             assertEquals(4, calls.get())
             assertTrue(s.manager.configState.value is ConfigState.Retrieved)
 
-            assertFalse("Only a failed fetch is fetched again", s.manager.fetchConfigurationIfFailed())
+            // Only a failed fetch is fetched again.
+            s.manager.fetchConfigurationIfFailed()
             advanceUntilIdle()
             assertEquals(4, calls.get())
         }
@@ -305,10 +306,11 @@ class ConfigManagerTest {
             assertTrue(s.manager.configState.value is ConfigState.Failed)
 
             // A register straight after must wait for the new fetch, not see Failed.
-            assertTrue(s.manager.fetchConfigurationIfFailed())
+            s.manager.fetchConfigurationIfFailed()
             val state = s.manager.configState.value
             assertTrue("Expected Retrieving, got $state", state is ConfigState.Retrieving)
-            assertFalse("A second call doesn't start another fetch", s.manager.fetchConfigurationIfFailed())
+            // A second call doesn't start another fetch.
+            s.manager.fetchConfigurationIfFailed()
             // Nor does a read of the config, or a new session.
             assertEquals(null, s.manager.config)
             s.manager.refreshConfiguration()
@@ -1444,6 +1446,57 @@ class ConfigManagerTest {
         }
 
     @Test
+    fun `the config request's retries are counted in the state and reported with the config`() =
+        runTest(timeout = 30.seconds) {
+            val s = setup(
+                backgroundScope,
+                networkConfigAnswer = { cb ->
+                    cb()
+                    cb()
+                    Either.Success(Config.stub())
+                },
+            )
+            val seen = CopyOnWriteArrayList<ConfigState>()
+            val collector = CoroutineScope(Dispatchers.Unconfined).launch {
+                s.manager.configState.collect { seen.add(it) }
+            }
+            s.manager.fetchConfiguration()
+            advanceUntilIdle()
+            collector.cancel()
+
+            assertTrue("Expected the second retry in $seen", ConfigState.Retrying(2) in seen)
+            // What X-Retry-Count sends, during the request and after it.
+            assertEquals(2, s.manager.configRetryCount)
+            val refresh = s.tracked.filterIsInstance<InternalSuperwallEvent.ConfigRefresh>().single()
+            assertEquals(2, refresh.retryCount)
+        }
+
+    @Test
+    fun `several retries asked for one failure fetch once`() =
+        runTest(timeout = 30.seconds) {
+            val calls = AtomicInteger(0)
+            val s = setup(
+                backgroundScope,
+                networkConfigAnswer = {
+                    calls.incrementAndGet()
+                    Either.Failure(NetworkError.Unknown())
+                },
+            )
+            s.manager.fetchConfiguration()
+            advanceUntilIdle()
+            assertEquals("Cold-start = initial + 1 retry", 2, calls.get())
+
+            // A return to the foreground, a new session and a read of the config each ask for
+            // the same failure to be retried: the fetch fails again, and isn't repeated for each.
+            val failure = s.manager.configState.value as ConfigState.Failed
+            repeat(3) { s.manager.effect(ConfigState.Actions.RetryFailedFetch(failure)) }
+            advanceUntilIdle()
+
+            assertEquals(3, calls.get())
+            assertTrue(s.manager.configState.value is ConfigState.Failed)
+        }
+
+    @Test
     fun `cached config success preloads before refresh`() =
         runTest(timeout = 30.seconds) {
             val cached = config(buildId = "cached", enableRefresh = true)
@@ -1842,8 +1895,10 @@ class ConfigManagerTest {
                 },
             )
             // A retry dispatched while the config was failed, run once another has loaded it.
+            val failure = ConfigState.Failed(Exception("boom"))
+            s.manager.setConfigStateForTesting(failure)
             s.manager.applyRetrievedConfigForTesting(Config.stub())
-            s.manager.effect(ConfigState.Actions.RetryFailedFetch)
+            s.manager.effect(ConfigState.Actions.RetryFailedFetch(failure))
             advanceUntilIdle()
 
             assertEquals(0, calls.get())

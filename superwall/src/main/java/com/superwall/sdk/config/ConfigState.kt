@@ -28,11 +28,19 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 sealed class ConfigState {
+    /**
+     * How many times the config request behind this state has been retried: the one in flight
+     * while fetching or refreshing, otherwise the last one. Sent as `X-Retry-Count`.
+     */
+    internal open val requestRetryCount: Int get() = 0
+
     object None : ConfigState()
 
     object Retrieving : ConfigState()
 
-    object Retrying : ConfigState()
+    data class Retrying(
+        override val requestRetryCount: Int = 1,
+    ) : ConfigState()
 
     data class Retrieved(
         val config: Config,
@@ -40,11 +48,14 @@ sealed class ConfigState {
         internal val refreshing: Boolean = false,
         /** A refresh asked for while one was in flight, run once it ends: null if none, else its `force`. */
         internal val queuedRefresh: Boolean? = null,
+        override val requestRetryCount: Int = 0,
     ) : ConfigState()
 
     data class Failed(
         val throwable: Throwable,
+        /** How many fetches in a row have failed. Not the retries within one request. */
         val retryCount: Int = 0,
+        override val requestRetryCount: Int = 0,
     ) : ConfigState()
 
     internal sealed class Updates(
@@ -52,20 +63,31 @@ sealed class ConfigState {
     ) : Reducer<ConfigState> {
         object SetRetrieving : Updates({ Retrieving })
 
-        // Only while fetching: a request that lost the cached path's deadline can still retry
-        // after the saved config is in use, and must not take it away.
-        object SetRetrying : Updates({ if (it is Retrieving || it is Retrying) Retrying else it })
+        /**
+         * The config request in flight is being retried. Counted only while fetching or
+         * refreshing: a request that lost the cached path's deadline can still retry after the
+         * saved config is in use, and must not take it away.
+         */
+        object CountRetry : Updates({
+            when (it) {
+                is Retrieving, is Retrying -> Retrying(it.requestRetryCount + 1)
+                is Retrieved -> if (it.refreshing) it.copy(requestRetryCount = it.requestRetryCount + 1) else it
+                else -> it
+            }
+        })
 
-        data class SetRetrieved(val config: Config) : Updates({ Retrieved(config) })
+        data class SetRetrieved(val config: Config) : Updates({
+            Retrieved(config, requestRetryCount = it.requestRetryCount)
+        })
 
         data class SetFailed(
             val error: Throwable,
             val retryCount: Int = 0,
-        ) : Updates({ Failed(error, retryCount) })
+        ) : Updates({ Failed(error, retryCount, requestRetryCount = it.requestRetryCount) })
 
         data class Set(val state: ConfigState) : Updates({ state })
 
-        object StartRefresh : Updates({ (it as? Retrieved)?.copy(refreshing = true) ?: it })
+        object StartRefresh : Updates({ (it as? Retrieved)?.copy(refreshing = true, requestRetryCount = 0) ?: it })
 
         data class QueueRefresh(val force: Boolean) : Updates({
             (it as? Retrieved)?.copy(queuedRefresh = (it.queuedRefresh ?: false) || force) ?: it
@@ -89,24 +111,13 @@ sealed class ConfigState {
         })
 
         /**
-         * Fetches the config again after a failed fetch. [ConfigManager.fetchConfigurationIfFailed]
-         * has already moved the state from [Failed] to [Retrieving], so that a `register` waiting
-         * on it waits for this fetch rather than failing straight away. [priorRetries] is the
-         * failed state's count, so the automatic retry in [HandleFetchFailure] stays bounded.
+         * Fetches again only if [failure] is still the state when this runs. Several of these
+         * can be queued for one failure before the first one runs (a return to the foreground,
+         * a `register`, each read of [ConfigManager.config]): the first one fetches, and the rest
+         * find its config, or its newer failure, and must not fetch again.
          */
-        data class RetryFetchConfig(val priorRetries: Int) : Actions(exec@{
-            // Another fetch got there first (the claim raced one already on its way).
-            if (state.value !is Retrieving) return@exec
-            fetchConfig(priorRetries)
-        })
-
-        /**
-         * Fetches again only if the config is still failed when this runs. Several of these can
-         * be queued before the first one runs (each read of [ConfigManager.config] while failed
-         * dispatches one): once one has brought a config, the rest must not fetch over it.
-         */
-        object RetryFailedFetch : Actions({
-            if (state.value is Failed) immediate(FetchConfig)
+        data class RetryFailedFetch(val failure: Failed) : Actions({
+            if (state.value == failure) immediate(FetchConfig)
         })
 
         data class HandleFetchFailure(
@@ -117,8 +128,9 @@ sealed class ConfigState {
             error.printStackTrace()
             val newRetries = priorRetries + 1
             update(Updates.SetFailed(error, retryCount = newRetries))
-            if (!isConfigFromCache && newRetries <= 1) {
-                effect(RetryFailedFetch)
+            val failure = state.value as? Failed
+            if (failure != null && !isConfigFromCache && newRetries <= 1) {
+                effect(RetryFailedFetch(failure))
             }
             track(InternalSuperwallEvent.ConfigFail(error.message ?: "Unknown error"))
             Logger.debug(
@@ -150,11 +162,10 @@ sealed class ConfigState {
                 // would otherwise fetch again from the config this one is about to replace.
                 var handedOver = false
                 try {
-                    configRetryCount.set(0)
                     val startTime = System.currentTimeMillis()
                     network
                         .getConfig {
-                            configRetryCount.incrementAndGet()
+                            update(Updates.CountRetry)
                             awaitUtilNetwork()
                         }.fold(
                             onSuccess = { newConfig ->
@@ -162,7 +173,6 @@ sealed class ConfigState {
                                     ApplyRefreshedConfig(
                                         newConfig,
                                         fetchDuration = System.currentTimeMillis() - startTime,
-                                        retryCount = configRetryCount.get(),
                                     ),
                                 )
                                 handedOver = true
@@ -190,10 +200,10 @@ sealed class ConfigState {
         data class ApplyRefreshedConfig(
             val newConfig: Config,
             val fetchDuration: Long,
-            val retryCount: Int,
         ) : Actions({
             // Before SetRetrieved replaces the state, and with it the refresh asked for meanwhile.
             val queued = (state.value as? Retrieved)?.queuedRefresh
+            val retryCount = state.value.requestRetryCount
             try {
                 Either
                     .Success<Config, Throwable>(newConfig)
@@ -424,7 +434,6 @@ private suspend fun ConfigContext.fetchConfig(priorRetries: Int) {
 
     var isConfigFromCache = false
     var isEnrichmentFromCache = false
-    configRetryCount.set(0)
     var configDuration = 0L
 
     val configDeferred =
@@ -441,8 +450,7 @@ private suspend fun ConfigContext.fetchConfig(priorRetries: Int) {
                     val call =
                         scope.async {
                             network.getConfig {
-                                update(ConfigState.Updates.SetRetrying)
-                                configRetryCount.incrementAndGet()
+                                update(ConfigState.Updates.CountRetry)
                                 awaitUtilNetwork()
                             }
                         }
@@ -465,8 +473,7 @@ private suspend fun ConfigContext.fetchConfig(priorRetries: Int) {
                     }
                 } else {
                     network.getConfig {
-                        update(ConfigState.Updates.SetRetrying)
-                        configRetryCount.incrementAndGet()
+                        update(ConfigState.Updates.CountRetry)
                         awaitUtilNetwork()
                     }
                 }
@@ -518,7 +525,7 @@ private suspend fun ConfigContext.fetchConfig(priorRetries: Int) {
                         isCached = isConfigFromCache,
                         buildId = config.buildId,
                         fetchDuration = configDuration,
-                        retryCount = configRetryCount.get(),
+                        retryCount = state.value.requestRetryCount,
                     ),
                 )
             }

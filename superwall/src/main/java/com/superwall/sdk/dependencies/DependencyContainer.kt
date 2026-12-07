@@ -1274,7 +1274,7 @@ class DependencyContainer internal constructor(
                 "X-Entitlements" to entitlements.active.joinToString(",") { it.id },
                 "Content-Type" to "application/json",
                 "X-Current-Time" to Date().isoUtcString(),
-                "X-Retry-Count" to configManager.configRetryCount.get().toString(),
+                "X-Retry-Count" to configManager.configRetryCount.toString(),
                 "X-Static-Config-Build-Id" to (configManager.config?.buildId ?: ""),
             )
 

@@ -60,7 +60,9 @@ class AppSessionManager internal constructor(
             track(InternalSuperwallEvent.AppOpen())
         }
         // A config that failed to load is fetched again on each return to the foreground.
-        configManager.fetchConfigurationIfFailed()
+        backgroundScope.launch {
+            configManager.fetchConfigurationIfFailed()
+        }
         // A new session sends fresh device attributes, which already carry the current consent.
         val willSendDeviceAttributes =
             didTrackAppLaunch && AppSessionLogic.didStartNewSession(lastAppClose, appSessionTimeout)

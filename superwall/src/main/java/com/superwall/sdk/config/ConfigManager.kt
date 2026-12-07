@@ -36,7 +36,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.take
-import java.util.concurrent.atomic.AtomicInteger
 
 open class ConfigManager(
     override val context: Context,
@@ -85,14 +84,13 @@ open class ConfigManager(
         get() {
             val current = actor.state.value
             if (current is ConfigState.Failed) {
-                effect(ConfigState.Actions.RetryFailedFetch)
+                effect(ConfigState.Actions.RetryFailedFetch(current))
             }
             return current.getConfig()
         }
 
-    override val configRetryCount = AtomicInteger(0)
-
-    private val retryClaimLock = Any()
+    /** How many times the last config request was retried. Sent as `X-Retry-Count`. */
+    internal val configRetryCount: Int get() = actor.state.value.requestRetryCount
 
     val hasConfig: Flow<Config> =
         actor.state
@@ -124,18 +122,12 @@ open class ConfigManager(
      * returns to the foreground and when `register` needs the config, so a temporary outage at
      * launch doesn't leave the SDK without a config until the app restarts.
      *
-     * The state moves to [ConfigState.Retrieving] before this returns, so a caller can wait on
-     * the fetch straight away. Returns whether it started one.
+     * The retry runs on the actor, and this returns once it has moved the state on from the
+     * failure, so a caller can wait on the fetch straight away.
      */
-    fun fetchConfigurationIfFailed(): Boolean {
-        val priorRetries =
-            synchronized(retryClaimLock) {
-                val failed = actor.state.value as? ConfigState.Failed ?: return false
-                actor.update(ConfigState.Updates.SetRetrieving)
-                failed.retryCount
-            }
-        effect(ConfigState.Actions.RetryFetchConfig(priorRetries))
-        return true
+    suspend fun fetchConfigurationIfFailed() {
+        val failure = actor.state.value as? ConfigState.Failed ?: return
+        immediateUntil(ConfigState.Actions.RetryFailedFetch(failure)) { it != failure }
     }
 
     // Sync on caller for the mutation; preload follow-up goes through the actor.
@@ -205,8 +197,8 @@ open class ConfigManager(
 
     internal suspend fun refreshConfiguration(force: Boolean = false) {
         // A config that is still failed is fetched again by a new session too.
-        if (actor.state.value is ConfigState.Failed) {
-            immediate(ConfigState.Actions.RetryFailedFetch)
+        (actor.state.value as? ConfigState.Failed)?.let { failure ->
+            immediate(ConfigState.Actions.RetryFailedFetch(failure))
             return
         }
         if (actor.state.value.getConfig() == null) return
