@@ -183,8 +183,6 @@ class WebPaywallRedeemerTest {
 
         override fun getIntegrationProps(): Map<String, Any> = getIntegrationPropsFn()
 
-        override fun closePaywallIfExists() {}
-
         override fun isPaymentSheetOpen(): Boolean = false
     }
 

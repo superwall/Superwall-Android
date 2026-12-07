@@ -163,12 +163,9 @@ data class Entitlement(
      * entitlement was revoked.
      *
      * This is `null` if there aren't any transactions that unlock this entitlement.
-     *
-     * Note: In Android, revocation is tracked at the transaction level rather than
-     * as a subscription state, so this property returns `null` for now.
      */
     val isRevoked: Boolean?
-        get() = null // Android doesn't have a direct revoked state in LatestSubscriptionState
+        get() = state?.let { it == LatestSubscriptionState.REVOKED }
 
     /**
      * The `Date` at which the subscription renews, if at all.
@@ -195,9 +192,10 @@ data class Entitlement(
      * Returns `true` if this entitlement differs from [other] on any field other than
      * the product identifiers (`productIds`, `latestProductId`).
      *
-     * Used to dedupe re-emissions where billing enrichment refills product fields but
-     * the user-facing entitlement state (id, active, dates, renewal, store, …) is unchanged.
+     * The SDK no longer uses it: subscription status changes are deduped on each
+     * entitlement's id, type and `isActive` alone, as on iOS.
      */
+    @Deprecated("No longer used by the SDK; compare id, type and isActive instead.")
     fun isDistinct(other: Entitlement): Boolean =
         id != other.id ||
             type != other.type ||

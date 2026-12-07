@@ -13,6 +13,7 @@ import com.superwall.sdk.config.options.toMap
 import com.superwall.sdk.models.config.ComputedPropertyRequest
 import com.superwall.sdk.models.config.FeatureFlags
 import com.superwall.sdk.models.enrichment.Enrichment
+import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.models.events.EventData
 import com.superwall.sdk.models.paywall.PaywallPresentationInfo
@@ -657,7 +658,7 @@ class InternalSuperwallEventTest {
             Given("an active subscription") {
                 val event =
                     InternalSuperwallEvent.SubscriptionStatusDidChange(
-                        subscriptionStatus = SubscriptionStatus.Active(emptySet()),
+                        subscriptionStatus = SubscriptionStatus.Active(setOf(Entitlement("pro"))),
                     )
 
                 When("parameters are requested") {
@@ -668,6 +669,49 @@ class InternalSuperwallEventTest {
                     }
                 }
             }
+        }
+
+    @Test
+    fun subscriptionStatusDidChange_legacyKeyReportsTheSameStatusAsStatus() =
+        runTest {
+            suspend fun params(of: SubscriptionStatus) =
+                InternalSuperwallEvent.SubscriptionStatusDidChange(subscriptionStatus = of).getSuperwallParameters()
+
+            val statuses =
+                listOf(
+                    SubscriptionStatus.Active(setOf(Entitlement("pro"))),
+                    SubscriptionStatus.Active(setOf(Entitlement(id = "gold", isActive = false))),
+                    SubscriptionStatus.Active(emptySet()),
+                    SubscriptionStatus.Inactive,
+                    SubscriptionStatus.Unknown,
+                )
+            for (status in statuses) {
+                val params = params(status)
+                assertEquals(
+                    "subscription_status for $status",
+                    (params["status"] as String).lowercase(),
+                    params["subscription_status"],
+                )
+            }
+            // An active status with no active entitlement is not active, under either key.
+            assertEquals(
+                "inactive",
+                params(SubscriptionStatus.Active(setOf(Entitlement(id = "gold", isActive = false))))["subscription_status"],
+            )
+            assertEquals("inactive", params(SubscriptionStatus.Active(emptySet()))["subscription_status"])
+        }
+
+    @Test
+    fun subscriptionStatusDidChange_sendsTheIosStatusKeyAndValues() =
+        runTest {
+            suspend fun status(of: SubscriptionStatus) =
+                InternalSuperwallEvent.SubscriptionStatusDidChange(subscriptionStatus = of).getSuperwallParameters()["status"]
+
+            assertEquals("ACTIVE", status(SubscriptionStatus.Active(setOf(Entitlement("pro")))))
+            assertEquals("INACTIVE", status(SubscriptionStatus.Active(setOf(Entitlement(id = "gold", isActive = false)))))
+            assertEquals("INACTIVE", status(SubscriptionStatus.Active(emptySet())))
+            assertEquals("INACTIVE", status(SubscriptionStatus.Inactive))
+            assertEquals("UNKNOWN", status(SubscriptionStatus.Unknown))
         }
 
     @Test

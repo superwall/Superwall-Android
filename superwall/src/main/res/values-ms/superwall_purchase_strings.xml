@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Ralat berlaku</string>
+    <string name="superwall_purchase_pending_title">Menunggu Kelulusan</string>
+    <string name="superwall_purchase_pending_message">Terima kasih! Pembelian ini sedang menunggu kelulusan daripada ibu bapa anda. Sila cuba lagi selepas ia diluluskan.</string>
+    <string name="superwall_restore_web_has_subs_title">Pulihkan melalui web?</string>
+    <string name="superwall_restore_web_has_subs_message">Langganan Play Store anda telah dipulihkan. Adakah anda ingin menyemak lagi di web?</string>
+    <string name="superwall_restore_web_no_subs_title">Langganan Tidak Ditemui</string>
+    <string name="superwall_restore_web_no_subs_message">Langganan Play Store tidak ditemui. Adakah anda ingin menyemak di web?</string>
+    <string name="superwall_restore_web_action_yes">Ya</string>
+    <string name="superwall_restore_web_action_cancel">Batal</string>
+</resources>

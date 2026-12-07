@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">حدث خطأ</string>
+    <string name="superwall_purchase_pending_title">في انتظار الموافقة</string>
+    <string name="superwall_purchase_pending_message">شكراً لك! هذه العملية بانتظار موافقة ولي أمرك. يرجى المحاولة مرة أخرى بعد الموافقة عليها.</string>
+    <string name="superwall_restore_web_has_subs_title">استعادة عبر الويب؟</string>
+    <string name="superwall_restore_web_has_subs_message">تم استعادة اشتراكات Play Store الخاصة بك. هل ترغب في التحقق من المزيد عبر الويب؟</string>
+    <string name="superwall_restore_web_no_subs_title">لم يتم العثور على اشتراك</string>
+    <string name="superwall_restore_web_no_subs_message">لم يتم العثور على اشتراك في Play Store، هل ترغب في التحقق عبر الويب؟</string>
+    <string name="superwall_restore_web_action_yes">نعم</string>
+    <string name="superwall_restore_web_action_cancel">إلغاء</string>
+</resources>

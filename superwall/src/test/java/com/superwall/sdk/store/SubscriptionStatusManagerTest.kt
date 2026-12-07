@@ -3,11 +3,21 @@ package com.superwall.sdk.store
 import com.superwall.sdk.Given
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
+import com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent
 import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
+import com.superwall.sdk.storage.LatestRedemptionResponse
+import com.superwall.sdk.storage.Storage
+import com.superwall.sdk.storage.StoredEntitlementsByProductId
+import com.superwall.sdk.storage.StoredSubscriptionStatus
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SubscriptionStatusManagerTest {
@@ -133,6 +143,41 @@ class SubscriptionStatusManagerTest {
                 Then("the status is Unknown") {
                     verify { entitlements.setSubscriptionStatus(SubscriptionStatus.Unknown) }
                 }
+            }
+        }
+
+    /** Entitlements the app builds itself are active, so every public setter grants access (F4). */
+    @Test
+    fun `statuses the app sets through every public path are active`() =
+        runTest {
+            val storage: Storage =
+                mockk(relaxUnitFun = true) {
+                    every { read(LatestRedemptionResponse) } returns null
+                    every { read(StoredSubscriptionStatus) } returns null
+                    every { read(StoredEntitlementsByProductId) } returns null
+                }
+            val viaIds = makeEntitlements(storage, CoroutineScope(Dispatchers.Unconfined))
+            manager(viaIds).setSubscriptionStatus(arrayOf("pro"))
+
+            val viaSet = makeEntitlements(storage, CoroutineScope(Dispatchers.Unconfined))
+            manager(viaSet).setSubscriptionStatus(SubscriptionStatus.Active(setOf(Entitlement("pro"))))
+
+            val viaNamed = makeEntitlements(storage, CoroutineScope(Dispatchers.Unconfined))
+            manager(viaNamed).setSubscriptionStatus(SubscriptionStatus.Active(setOf(Entitlement(id = "pro"))))
+
+            val viaType = makeEntitlements(storage, CoroutineScope(Dispatchers.Unconfined))
+            manager(viaType).setSubscriptionStatus(
+                SubscriptionStatus.Active(setOf(Entitlement("pro", Entitlement.Type.SERVICE_LEVEL))),
+            )
+
+            listOf(viaIds, viaSet, viaNamed, viaType).forEach { entitlements ->
+                val status = entitlements.status.value
+                assertTrue(status.isActive)
+                assertEquals(setOf("pro"), entitlements.active.map { it.id }.toSet())
+                assertEquals(
+                    "ACTIVE",
+                    InternalSuperwallEvent.SubscriptionStatusDidChange(status).getSuperwallParameters()["status"],
+                )
             }
         }
 }
