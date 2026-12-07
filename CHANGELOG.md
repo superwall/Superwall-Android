@@ -127,6 +127,8 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - While the paywall debugger is open, `getPaywall`, `getPresentationResult` and implicit placements no longer fail. Only `register` is blocked, as on iOS.
 - When the Android System WebView is disabled, the register handler now gets `onError`, instead of no callback. A Google Play Billing error while loading a paywall is now reported as `no_paywall_view_controller`, not a subscription status timeout.
 - A paywall shown by `transaction_abandon`, `transaction_fail`, `paywall_decline` or `custom_placement` can no longer be replaced by another exit offer, and `session_start`, `app_launch` and other standard events no longer try to show a paywall while one is on screen, as on iOS.
+- Fixes trial reminders and other paywall notifications never arriving when the user hadn't granted the notification permission at purchase, even if they granted it later. They are now scheduled whatever the answer, and the notification worker checks the permission when they fire, as it already did. A permission prompt left unanswered when the paywall closed no longer drops them either.
+- Fixes the notification permission prompt being skipped for a user who had denied it once, the one case where Android still allows asking again. The SDK now always asks, and Android answers "denied" without a prompt after a permanent denial.
 
 ## 2.11.0
 

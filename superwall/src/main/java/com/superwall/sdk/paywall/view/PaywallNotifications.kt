@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
-import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -30,6 +29,10 @@ import kotlin.coroutines.resumeWithException
  * [requestPermission] shows the system permission prompt and reports the user's answer through
  * the callback it's given, or later through [onPermissionResult]. A grant that arrives after the
  * waiting caller was cancelled still schedules, once.
+ *
+ * The notifications are scheduled whatever the answer. `NotificationWorker` checks the permission
+ * when a notification fires, so a user who denies it at purchase and grants it later still gets
+ * the reminders that are due after that.
  */
 internal class PaywallNotifications(
     activity: Activity,
@@ -113,16 +116,16 @@ internal class PaywallNotifications(
                 override fun invoke(granted: Boolean) {
                     if (permissionCallback === this) permissionCallback = null
                     try {
-                        if (granted) {
-                            scheduleGrantedNotifications(
-                                activity,
-                                notifications,
-                                factory,
-                                cancelExisting,
-                                applySandboxScaling,
-                                permissionRequestedAt,
-                            )
-                        }
+                        // Scheduled even when denied: NotificationWorker checks the permission
+                        // when the notification fires.
+                        scheduleNotifications(
+                            activity,
+                            notifications,
+                            factory,
+                            cancelExisting,
+                            applySandboxScaling,
+                            permissionRequestedAt,
+                        )
                     } catch (e: Exception) {
                         if (continuation.isActive) continuation.resumeWithException(e)
                         return
@@ -146,10 +149,13 @@ internal class PaywallNotifications(
         permissionCallback?.invoke(granted)
     }
 
-    /** Releases a pending permission waiter without scheduling, e.g. when the host goes away. */
+    /**
+     * Releases a pending permission waiter, e.g. when the host goes away and the answer can no
+     * longer arrive. Its notifications are still scheduled, as for a denial.
+     */
     fun release() = onPermissionResult(false)
 
-    private fun scheduleGrantedNotifications(
+    private fun scheduleNotifications(
         context: Context,
         notifications: List<LocalNotification>,
         factory: DeviceHelperFactory,
@@ -204,17 +210,10 @@ internal class PaywallNotifications(
                     Manifest.permission.POST_NOTIFICATIONS,
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
-                if (!ActivityCompat.shouldShowRequestPermissionRationale(
-                        activity,
-                        Manifest.permission.POST_NOTIFICATIONS,
-                    )
-                ) {
-                    // First time asking or user previously denied without 'Don't ask again'
-                    requestPermission(callback)
-                } else {
-                    // Permission previously denied with 'Don't ask again'
-                    callback(false)
-                }
+                // Always ask: the system shows the prompt while it still may (never asked, or
+                // denied once, when shouldShowRequestPermissionRationale is true) and answers
+                // "denied" at once, without a prompt, after a permanent denial.
+                requestPermission(callback)
             } else {
                 callback(true)
             }
