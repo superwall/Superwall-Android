@@ -157,20 +157,20 @@ class PaywallPreload
             ?.paywall
             ?.identifier
 
-    // Preloads paywalls referenced by triggers.
-    private suspend fun preloadPaywalls(paywallIdentifiers: Set<String>) {
+    // Preloads paywalls referenced by triggers. Nothing is tracked, and the WebView isn't asked
+    // for, until the app has been in the foreground.
+    private fun preloadPaywalls(paywallIdentifiers: Set<String>) {
         val paywallCount = paywallIdentifiers.size
-        track(
-            InternalSuperwallEvent.PaywallPreload(
-                state = InternalSuperwallEvent.PaywallPreload.State.Start,
-                paywallCount = paywallCount,
-            ),
-        )
+        scope.launchWithTracking {
+            awaitFirstForeground()
+            track(
+                InternalSuperwallEvent.PaywallPreload(
+                    state = InternalSuperwallEvent.PaywallPreload.State.Start,
+                    paywallCount = paywallCount,
+                ),
+            )
 
-        val webviewExists = WebviewChecker.webviewExists
-        if (webviewExists) {
-            scope.launchWithTracking {
-                awaitFirstForeground()
+            if (WebviewChecker.webviewExists) {
                 // List to hold all the Deferred objects
                 val tasks = mutableListOf<Deferred<Any>>()
 
