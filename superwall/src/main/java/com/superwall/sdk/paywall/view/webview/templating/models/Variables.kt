@@ -1,7 +1,6 @@
 package com.superwall.sdk.paywall.view.webview.templating.models
 
 import com.superwall.sdk.models.product.ProductVariable
-import com.superwall.sdk.models.serialization.AnySerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -9,33 +8,33 @@ import kotlinx.serialization.Serializable
 data class Variables(
     val user: Map<
         String,
-        @Serializable(with = AnySerializer::class)
+        @Serializable(with = TemplateValueSerializer::class)
         Any?,
     >,
     val device: Map<
         String,
-        @Serializable(with = AnySerializer::class)
+        @Serializable(with = TemplateValueSerializer::class)
         Any?,
     >,
     val params: Map<
         String,
-        @Serializable(with = AnySerializer::class)
+        @Serializable(with = TemplateValueSerializer::class)
         Any?,
     >,
     var products: List<ProductVariable> = emptyList(),
     var primary: Map<
         String,
-        @Serializable(with = AnySerializer::class)
+        @Serializable(with = TemplateValueSerializer::class)
         Any?,
     > = emptyMap(),
     var secondary: Map<
         String,
-        @Serializable(with = AnySerializer::class)
+        @Serializable(with = TemplateValueSerializer::class)
         Any?,
     > = emptyMap(),
     var tertiary: Map<
         String,
-        @Serializable(with = AnySerializer::class)
+        @Serializable(with = TemplateValueSerializer::class)
         Any?,
     > = emptyMap(),
 ) {
