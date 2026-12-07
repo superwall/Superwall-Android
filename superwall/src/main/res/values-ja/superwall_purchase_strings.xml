@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">エラーが発生しました</string>
+    <string name="superwall_purchase_pending_title">承認待ち</string>
+    <string name="superwall_purchase_pending_message">ありがとうございます！この購入は保護者の承認待ちです。承認後にもう一度お試しください。</string>
+    <string name="superwall_restore_web_has_subs_title">ウェブから復元しますか？</string>
+    <string name="superwall_restore_web_has_subs_message">Play Storeのサブスクリプションが復元されました。ウェブで他のサブスクリプションを確認しますか？</string>
+    <string name="superwall_restore_web_no_subs_title">サブスクリプションが見つかりません</string>
+    <string name="superwall_restore_web_no_subs_message">Play Storeのサブスクリプションが見つかりませんでした。ウェブで確認しますか？</string>
+    <string name="superwall_restore_web_action_yes">はい</string>
+    <string name="superwall_restore_web_action_cancel">キャンセル</string>
+</resources>

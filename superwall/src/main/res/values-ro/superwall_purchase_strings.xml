@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">A apărut o eroare</string>
+    <string name="superwall_purchase_pending_title">Se așteaptă aprobarea</string>
+    <string name="superwall_purchase_pending_message">Mulțumim! Această achiziție așteaptă aprobarea părintelui dvs. Vă rugăm să încercați din nou după aprobare.</string>
+    <string name="superwall_restore_web_has_subs_title">Restaurați prin web?</string>
+    <string name="superwall_restore_web_has_subs_message">Abonamentele dvs. din Play Store au fost restaurate. Doriți să verificați și pe web?</string>
+    <string name="superwall_restore_web_no_subs_title">Niciun abonament găsit</string>
+    <string name="superwall_restore_web_no_subs_message">Nu a fost găsit niciun abonament din Play Store. Doriți să verificați pe web?</string>
+    <string name="superwall_restore_web_action_yes">Da</string>
+    <string name="superwall_restore_web_action_cancel">Anulare</string>
+</resources>

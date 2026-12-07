@@ -51,6 +51,8 @@ class TransactionContextTest {
         setSubscriptionStatus = null,
         activeDeviceEntitlements = { emptySet() },
         openRestoreOnWeb = {},
+        notifyPaywall = { _, _ -> },
+        localizedString = { "string:$it" },
     )
 
     private class TestTransactionContext(

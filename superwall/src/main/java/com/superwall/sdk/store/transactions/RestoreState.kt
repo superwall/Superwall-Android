@@ -1,18 +1,19 @@
 package com.superwall.sdk.store.transactions
 
+import com.superwall.sdk.R
 import com.superwall.sdk.config.options.localized
 import com.superwall.sdk.delegate.RestorationResult
 import com.superwall.sdk.misc.AlertControllerFactory.AlertProps
 import com.superwall.sdk.misc.launchWithTracking
 import com.superwall.sdk.misc.primitives.Reducer
 import com.superwall.sdk.misc.primitives.TypedAction
-import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.paywall.presentation.PaywallInfo
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallResult
 import com.superwall.sdk.paywall.view.PaywallView
 import com.superwall.sdk.paywall.view.PaywallViewState
 import com.superwall.sdk.paywall.view.delegate.PaywallLoadingState
+import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 import com.superwall.sdk.store.transactions.TransactionManager.PurchaseSource
 import kotlinx.coroutines.CompletableDeferred
@@ -96,26 +97,35 @@ internal sealed class RestoreState {
                 try {
                     paywallView?.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.LoadingPurchase))
                     dependencies.track(TransactionAnalytics.restoreStart(paywallInfo))
+                    paywallView?.handle(PaywallMessage.RestoreStart)
                     val restorationResult = dependencies.purchaseController.restorePurchases()
 
                     val status = dependencies.subscriptionStatus()
                     val webEntitlements = dependencies.webEntitlements()
                     dependencies.storeManager.loadPurchasedProducts(dependencies.allEntitlementsByProductId())
-                    val paywallEntitlements =
+                    val paywallEntitlementIds =
                         paywallView
                             ?.state
                             ?.paywall
                             ?.productIds
                             ?.flatMap { dependencies.entitlementsById(it) }
-                            .orEmpty()
+                            ?.map { it.id }
+                            ?.toSet()
+                    val statusEntitlements = (status as? SubscriptionStatus.Active)?.entitlements.orEmpty()
+                    val activeEntitlementIds =
+                        (statusEntitlements + webEntitlements)
+                            .filter { it.isActive }
+                            .map { it.id }
+                            .toSet()
 
+                    val factory = dependencies.factory
+                    val showsWebRestoreAlert = factory.makeSuperwallOptions().paywalls.shouldShowWebRestorationAlert
                     val outcome =
                         RestoreOutcome.of(
                             restorationResult = restorationResult,
-                            status = status,
-                            webEntitlements = webEntitlements,
-                            paywallEntitlements = paywallEntitlements,
-                            webToAppEnabled = dependencies.factory.isWebToAppEnabled(),
+                            activeEntitlementIds = activeEntitlementIds,
+                            paywallEntitlementIds = paywallEntitlementIds,
+                            offersWebRestore = showsWebRestoreAlert && factory.restoreUrl().isNotBlank(),
                         )
                     runInline(Settle(outcome, paywallView, presentsFailureAlert))
                     result.complete(restorationResult)
@@ -124,7 +134,10 @@ internal sealed class RestoreState {
                 }
             })
 
-        /** Acts on a finished restore: tracks it, and dismisses, prompts or alerts as [outcome] calls for. */
+        /**
+         * Acts on a finished restore, as iOS does: tracks it, tells the paywall, and dismisses,
+         * prompts or alerts as [outcome] calls for.
+         */
         data class Settle(
             val outcome: RestoreOutcome,
             val paywallView: PaywallView?,
@@ -137,27 +150,38 @@ internal sealed class RestoreState {
                         dependencies.track(TransactionAnalytics.restoreComplete(paywallInfo))
                         if (paywallView != null) {
                             runInline(Restored(null, PurchaseSource.Internal("", paywallView.state)))
+                            paywallView.handle(PaywallMessage.RestoreComplete)
+                        } else {
+                            runInline(RestoredExternally)
                         }
                     }
 
-                    RestoreOutcome.MissingWebEntitlements -> {
-                        paywallView?.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.Ready))
-                        if (presentsFailureAlert) runInline(AskToRestoreFromWeb)
+                    is RestoreOutcome.MissingWebEntitlements -> {
+                        if (paywallView != null) {
+                            paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.Ready))
+                            runInline(AskToRestoreFromWeb(outcome.hasEntitlements))
+                        }
                     }
 
                     is RestoreOutcome.Failed -> {
                         transactionLog(message = outcome.message)
                         dependencies.track(TransactionAnalytics.restoreFailure(outcome.message, paywallInfo))
-                        if (presentsFailureAlert) {
-                            if (outcome.offerWebRestore) {
-                                runInline(AskToRestoreFromWeb)
-                            } else {
-                                runInline(ShowFailureAlert(paywallView))
-                            }
-                        }
+                        paywallView?.handle(PaywallMessage.RestoreFailed(outcome.message))
+                        if (presentsFailureAlert) runInline(ShowFailureAlert(paywallView))
                     }
                 }
             })
+
+        /** A restore the app started outside a paywall went through: tracks it and tells the backend. */
+        object RestoredExternally : Actions({
+            dependencies.track(
+                TransactionAnalytics.restoredExternally(
+                    observesPurchases = dependencies.observesPurchases,
+                    demand = dependencies.demand(),
+                ),
+            )
+            dependencies.ioScope.launchWithTracking { dependencies.notifyBackendOfReceipts() }
+        })
 
         /**
          * A restore went through: tracks it, dismisses the paywall when the options ask for it
@@ -185,6 +209,9 @@ internal sealed class RestoreState {
                         demand = dependencies.demand(),
                     ),
                 )
+                if (source is PurchaseSource.Internal) {
+                    dependencies.notifyPaywall(source.paywallInfo.cacheKey, PaywallMessage.TransactionRestore)
+                }
 
                 if (dependencies.factory.makeSuperwallOptions().paywalls.automaticallyDismiss &&
                     source is PurchaseSource.Internal
@@ -215,62 +242,81 @@ internal sealed class RestoreState {
             })
 
         /** Offers to look for more subscriptions on the web, worded for whether Play restored any. */
-        object AskToRestoreFromWeb : Actions({
-            dependencies.showAlert(webRestorePrompt(dependencies.activeDeviceEntitlements().isNotEmpty()) {
-                dependencies.openRestoreOnWeb()
+        data class AskToRestoreFromWeb(
+            val hasEntitlements: Boolean,
+        ) : Actions({
+                dependencies.showAlert(
+                    webRestorePrompt(hasEntitlements, dependencies.localizedString) {
+                        dependencies.openRestoreOnWeb()
+                    },
+                )
             })
-        })
     }
 }
 
-/** What a finished restore calls for, decided from what the user is entitled to afterwards. */
+/** What a finished restore calls for, decided as iOS decides it. */
 internal sealed class RestoreOutcome {
-    /** The restore went through and covers what the paywall offers. */
+    /** The restore went through: the user has an active entitlement, and the paywall's when asked. */
     object Restored : RestoreOutcome()
 
-    /** The restore went through but the paywall's entitlements may be on the web: offer to look there. */
-    object MissingWebEntitlements : RestoreOutcome()
+    /**
+     * The restore went through but doesn't cover the paywall's entitlements, which may be on the
+     * web: offer to look there. [hasEntitlements] when the restore found any.
+     */
+    data class MissingWebEntitlements(
+        val hasEntitlements: Boolean,
+    ) : RestoreOutcome()
 
-    /** Nothing was restored. [offerWebRestore] when web checkout could hold the subscription instead. */
+    /** Nothing was restored. */
     data class Failed(
         val message: String,
-        val offerWebRestore: Boolean,
     ) : RestoreOutcome()
 
     companion object {
+        /**
+         * @param paywallEntitlementIds the entitlements of the paywall that restored, or `null`
+         * outside a paywall. Empty is treated like `null`.
+         * @param offersWebRestore web checkout has a restore page and the app shows the web
+         * restoration alert.
+         */
         fun of(
             restorationResult: RestorationResult,
-            status: SubscriptionStatus,
-            webEntitlements: Set<Entitlement>,
-            paywallEntitlements: List<Entitlement>,
-            webToAppEnabled: Boolean,
+            activeEntitlementIds: Set<String>,
+            paywallEntitlementIds: Set<String>?,
+            offersWebRestore: Boolean,
         ): RestoreOutcome {
-            val hasEntitlements = status is SubscriptionStatus.Active || webEntitlements.isNotEmpty()
-            if (restorationResult !is RestorationResult.Restored || !hasEntitlements) {
-                return Failed(
-                    message = TransactionAnalytics.restoreFailureMessage(restorationResult, hasEntitlements),
-                    offerWebRestore = webToAppEnabled,
-                )
+            val hasRestored = restorationResult is RestorationResult.Restored
+            // A paywall offering no entitlements can't be covered, so it gets the plain check below:
+            // a restore that leaves nothing active is a failure.
+            if (offersWebRestore && hasRestored && !paywallEntitlementIds.isNullOrEmpty()) {
+                return if (activeEntitlementIds.containsAll(paywallEntitlementIds)) {
+                    Restored
+                } else {
+                    MissingWebEntitlements(hasEntitlements = activeEntitlementIds.isNotEmpty())
+                }
             }
-            val existing = ((status as? SubscriptionStatus.Active)?.entitlements ?: emptySet()) + webEntitlements
-            return if (existing.containsAll(paywallEntitlements) || !webToAppEnabled) Restored else MissingWebEntitlements
+            val hasEntitlements = activeEntitlementIds.isNotEmpty()
+            if (hasRestored && hasEntitlements) return Restored
+            return Failed(TransactionAnalytics.restoreFailureMessage(restorationResult, hasEntitlements))
         }
     }
 }
 
-/** The restore-on-web prompt; [hasDeviceEntitlements] when Play already restored something. */
+/** The restore-on-web prompt, in the device's language; [hasDeviceEntitlements] when Play already restored something. */
 internal fun webRestorePrompt(
     hasDeviceEntitlements: Boolean,
+    string: (Int) -> String,
     openRestoreOnWeb: () -> Unit,
 ) = AlertProps(
-    title = if (hasDeviceEntitlements) "Restore via the web?" else "No Subscription Found",
+    title =
+        string(
+            if (hasDeviceEntitlements) R.string.superwall_restore_web_has_subs_title else R.string.superwall_restore_web_no_subs_title,
+        ),
     message =
-        if (hasDeviceEntitlements) {
-            "Your Play Store subscriptions were restored. Would you like to check for more on the web?"
-        } else {
-            "No Play Store subscription found, would you like to check on the web?"
-        },
-    closeActionTitle = "Close",
-    actionTitle = "Yes",
+        string(
+            if (hasDeviceEntitlements) R.string.superwall_restore_web_has_subs_message else R.string.superwall_restore_web_no_subs_message,
+        ),
+    closeActionTitle = string(R.string.superwall_restore_web_action_cancel),
+    actionTitle = string(R.string.superwall_restore_web_action_yes),
     action = { openRestoreOnWeb() },
 )

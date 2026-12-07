@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Det oppstod ein feil</string>
+    <string name="superwall_purchase_pending_title">Ventar på godkjenning</string>
+    <string name="superwall_purchase_pending_message">Takk! Dette kjøpet ventar på godkjenning frå føresette. Ver venleg og prøv igjen når det er godkjent.</string>
+    <string name="superwall_restore_web_has_subs_title">Gjenopprett via nettet?</string>
+    <string name="superwall_restore_web_has_subs_message">Play Store-abonnementa dine er gjenoppretta. Vil du sjekke etter fleire på nettet?</string>
+    <string name="superwall_restore_web_no_subs_title">Ingen abonnement funne</string>
+    <string name="superwall_restore_web_no_subs_message">Ingen Play Store-abonnement funne. Vil du sjekke på nettet?</string>
+    <string name="superwall_restore_web_action_yes">Ja</string>
+    <string name="superwall_restore_web_action_cancel">Avbryt</string>
+</resources>

@@ -1,6 +1,7 @@
 package com.superwall.sdk.store.transactions
 
 import com.superwall.sdk.Given
+import com.superwall.sdk.R
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
 import com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent
@@ -16,6 +17,7 @@ import com.superwall.sdk.paywall.presentation.internal.state.PaywallResult
 import com.superwall.sdk.paywall.view.PaywallView
 import com.superwall.sdk.paywall.view.PaywallViewState
 import com.superwall.sdk.paywall.view.delegate.PaywallLoadingState
+import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.store.transactions.TransactionManager.PurchaseSource
 import io.mockk.coEvery
 import io.mockk.every
@@ -24,6 +26,9 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +43,7 @@ class RestoreFlowTest {
     private var web: Set<Entitlement> = emptySet()
     private var device: Set<Entitlement> = emptySet()
     private var webOpened = 0
+    private val paywallMessages = mutableListOf<Pair<String, PaywallMessage>>()
     private val purchaseController = mockk<PurchaseController>()
     private val factory =
         mockk<TransactionManager.Factory>(relaxed = true) {
@@ -74,6 +80,8 @@ class RestoreFlowTest {
                 setSubscriptionStatus = null,
                 activeDeviceEntitlements = { device },
                 openRestoreOnWeb = { webOpened++ },
+                notifyPaywall = { key, message -> paywallMessages += key to message },
+                localizedString = { "string:$it" },
             ),
         )
 
@@ -130,21 +138,161 @@ class RestoreFlowTest {
             }
         }
 
+    private fun offerWebRestore() {
+        every { factory.restoreUrl() } returns "https://example.com/restore"
+        every { factory.makeSuperwallOptions().paywalls.shouldShowWebRestorationAlert } returns true
+    }
+
     @Test
-    fun `a failed restore with web checkout offers to restore on the web`() =
+    fun `a failed restore with web checkout shows the failure alert, not the web prompt`() =
         runTest {
-            Given("a restore that restores nothing, with web checkout on") {
+            Given("a restore that fails, with a web restore page") {
+                coEvery { purchaseController.restorePurchases() } returns RestorationResult.Failed(null)
+                offerWebRestore()
+                val view = paywall("pro")
+
+                When("the paywall restores") {
+                    flow.restore(view, presentsFailureAlert = true)
+
+                    Then("the paywall hears restore_fail and shows the restore failed alert") {
+                        verify { view.handle(match { it is PaywallMessage.RestoreFailed }) }
+                        verify { view.showAlert(any(), any(), any(), any(), any(), any()) }
+                        assertTrue(alerts.isEmpty())
+                        assertEquals(0, webOpened)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `the web prompt needs a restore page and the option`() =
+        runTest {
+            Given("a restore that leaves the user without the paywall's entitlement, web2app on but no restore page") {
                 coEvery { purchaseController.restorePurchases() } returns RestorationResult.Restored()
                 every { factory.isWebToAppEnabled() } returns true
+                status = SubscriptionStatus.Active(setOf(Entitlement("basic")))
+                val view = paywall("pro")
 
-                When("a restore runs outside a paywall") {
+                When("the paywall restores") {
+                    flow.restore(view, presentsFailureAlert = true)
+
+                    Then("it is a plain successful restore, with no prompt") {
+                        assertTrue(alerts.isEmpty())
+                        assertTrue(restoreEvents().any { it is InternalSuperwallEvent.Restore.State.Complete })
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a paywall restore tells the paywall it started and completed`() =
+        runTest {
+            Given("a restore that covers the paywall") {
+                coEvery { purchaseController.restorePurchases() } returns RestorationResult.Restored()
+                status = SubscriptionStatus.Active(setOf(Entitlement("pro")))
+                val view = paywall("pro")
+
+                When("the paywall restores") {
+                    flow.restore(view, presentsFailureAlert = true)
+
+                    Then("it hears restore_start, transaction_restore and restore_complete") {
+                        verify { view.handle(PaywallMessage.RestoreStart) }
+                        verify { view.handle(PaywallMessage.RestoreComplete) }
+                        assertEquals(listOf(PaywallMessage.TransactionRestore), paywallMessages.map { it.second })
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a restore the app starts tracks transaction_restore when it goes through`() =
+        runTest {
+            Given("an app-started restore that leaves the user active") {
+                coEvery { purchaseController.restorePurchases() } returns RestorationResult.Restored()
+                status = SubscriptionStatus.Active(setOf(Entitlement("pro")))
+
+                When("it runs outside a paywall") {
                     flow.restore(null, presentsFailureAlert = true)
 
-                    Then("the no-subscription web prompt shows, and its action opens restore on the web") {
-                        val prompt = alerts.single()
-                        assertEquals("No Subscription Found", prompt.title)
-                        prompt.action!!.invoke()
-                        assertEquals(1, webOpened)
+                    Then("a restore transaction is tracked") {
+                        val transaction = tracked.filterIsInstance<InternalSuperwallEvent.Transaction>().single()
+                        assertTrue(transaction.state is InternalSuperwallEvent.Transaction.State.Restore)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `restores run one at a time`() =
+        runTest {
+            Given("a restore waiting on the purchase controller") {
+                val gate = CompletableDeferred<RestorationResult>()
+                var calls = 0
+                coEvery { purchaseController.restorePurchases() } coAnswers {
+                    calls++
+                    gate.await()
+                }
+                val first = async(Dispatchers.Unconfined) { flow.restore(null, presentsFailureAlert = false) }
+
+                When("a second restore is asked for") {
+                    val second = async(Dispatchers.Unconfined) { flow.restore(null, presentsFailureAlert = false) }
+
+                    Then("it waits until the first finishes") {
+                        assertEquals(1, calls)
+                        gate.complete(RestorationResult.Restored())
+                        first.await()
+                        second.await()
+                        assertEquals(2, calls)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a restore started from inside a restore runs straight away`() =
+        runTest {
+            Given("a purchase controller that restores through the SDK again") {
+                var depth = 0
+                coEvery { purchaseController.restorePurchases() } coAnswers {
+                    depth++
+                    if (depth == 1) flow.restore(null, presentsFailureAlert = false)
+                    RestorationResult.Restored()
+                }
+
+                When("a restore runs") {
+                    val result = flow.restore(null, presentsFailureAlert = false)
+
+                    Then("both finish") {
+                        assertTrue(result is RestorationResult.Restored)
+                        assertEquals(2, depth)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a purchase controller restoring through the callback API from inside a paywall restore doesn't deadlock`() =
+        runTest {
+            Given("an external purchase controller that restores through the SDK from another coroutine") {
+                every { factory.makeHasExternalPurchaseController() } returns true
+                status = SubscriptionStatus.Active(setOf(Entitlement("pro")))
+                var calls = 0
+                coEvery { purchaseController.restorePurchases() } coAnswers {
+                    calls++
+                    if (calls == 1) {
+                        // Superwall.restorePurchases(onFinished) launches on its own scope, so the
+                        // nested restore doesn't carry the outer one's coroutine context.
+                        CoroutineScope(Dispatchers.Default).async { flow.restore(null, presentsFailureAlert = false) }.await()
+                    }
+                    RestorationResult.Restored()
+                }
+
+                When("the paywall restores") {
+                    val result = withContext(Dispatchers.Default) { withTimeout(10_000) { flow.restore(paywall("pro"), presentsFailureAlert = true) } }
+
+                    Then("both restores finish") {
+                        assertTrue(result is RestorationResult.Restored)
+                        assertEquals(2, calls)
                     }
                 }
             }
@@ -155,7 +303,7 @@ class RestoreFlowTest {
         runTest {
             Given("a restore that leaves the user active but without the paywall's entitlement, web checkout on") {
                 coEvery { purchaseController.restorePurchases() } returns RestorationResult.Restored()
-                every { factory.isWebToAppEnabled() } returns true
+                offerWebRestore()
                 status = SubscriptionStatus.Active(setOf(Entitlement("basic")))
                 device = setOf(Entitlement("basic"))
                 val view = paywall("pro")
@@ -169,7 +317,7 @@ class RestoreFlowTest {
                                 match { it is PaywallViewState.Updates.SetLoadingState && it.newState is PaywallLoadingState.Ready },
                             )
                         }
-                        assertEquals("Restore via the web?", alerts.single().title)
+                        assertEquals("string:${R.string.superwall_restore_web_has_subs_title}", alerts.single().title)
                         assertFalse(restoreEvents().any { it is InternalSuperwallEvent.Restore.State.Complete })
                     }
                 }
