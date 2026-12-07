@@ -112,6 +112,7 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - An external store review a paywall asks for now counts toward the review request count and tracks `review_requested`, as on iOS.
 - Opening web checkout from a paywall no longer calls `SuperwallDelegate.paywallWillOpenURL`, as on iOS.
 - Identifiers set with `Superwall.instance.setIntegrationAttributes` are now also saved as user attributes under the same names (`appsflyerId`, `firebaseAppInstanceId`, `mixpanelDistinctId` and so on), which is where Superwall's integrations read them when forwarding a purchase. Until now they were only sent in an `integration_attributes` event, so an integration that needs one, such as AppsFlyer, skipped the purchase unless the app also set it with `setUserAttributes`. An identifier left out of a later call is cleared. `meta`, `amplitude`, `mixpanel`, `googleAds` and `custom` are not copied.
+- Fixes a paywall staying behind as a blank screen after a purchase in web checkout. The SDK closes the paywall when the purchase is redeemed, while the checkout tab is still open over it, and in that case it cleaned the paywall up without finishing its activity. The paywall also stayed counted as presented, so later placements didn't present and `Superwall.instance.dismiss()` never returned.
 
 ## 2.11.0
 
