@@ -2,10 +2,13 @@ package com.superwall.sdk.paywall.presentation.rule_logic.cel
 
 import com.superwall.sdk.models.config.ComputedPropertyRequest
 import com.superwall.sdk.models.config.ComputedPropertyRequest.ComputedPropertyRequestType
+import com.superwall.sdk.models.events.EventData
 import com.superwall.sdk.paywall.presentation.rule_logic.cel.InPeriod.Period.*
 import com.superwall.sdk.paywall.presentation.rule_logic.cel.SuperscriptExposedFunction.Names.*
 import com.superwall.sdk.paywall.presentation.rule_logic.cel.models.PassableValue
 import com.superwall.sdk.storage.core_data.CoreDataManager
+import com.superwall.sdk.storage.core_data.PlacementCountWindow
+import com.superwall.sdk.storage.core_data.countPlacement
 import java.util.Calendar
 import java.util.Date
 
@@ -17,6 +20,7 @@ sealed class SuperscriptExposedFunction {
         HOURS_SINCE("hoursSince"),
         DAYS_SINCE("daysSince"),
         MONTHS_SINCE("monthsSince"),
+        YEARS_SINCE("yearsSince"),
         PLACEMENTS_IN_HOUR("placementsInHour"),
         PLACEMENTS_IN_DAY("placementsInDay"),
         PLACEMENTS_IN_WEEK("placementsInWeek"),
@@ -59,34 +63,29 @@ sealed class SuperscriptExposedFunction {
         override val propertyRequest = ComputedPropertyRequestType.MONTHS_SINCE
     }
 
+    class YearsSince(
+        override val event: String,
+    ) : SuperscriptExposedFunction(),
+        TimeSince {
+        override val propertyRequest = ComputedPropertyRequestType.YEARS_SINCE
+    }
+
     class PlacementCount(
         val event: String,
         val period: InPeriod.Period,
     ) : SuperscriptExposedFunction() {
+        // The placement being evaluated is saved before the count, so it's included.
         suspend operator fun invoke(storage: CoreDataManager): Int? {
-            val now = Date()
-            val startDate =
+            val window =
                 when (period) {
-                    INSTALL -> Date(0) // Start from epoch for install period
-                    else -> {
-                        val calendar = Calendar.getInstance()
-                        calendar.time = now
-                        when (period) {
-                            HOUR -> calendar.add(Calendar.HOUR, -1)
-                            DAY -> calendar.add(Calendar.DAY_OF_YEAR, -1)
-                            WEEK -> calendar.add(Calendar.WEEK_OF_YEAR, -1)
-                            MONTH -> calendar.add(Calendar.MONTH, -1)
-                            else -> return null
-                        }
-                        calendar.time
-                    }
+                    HOUR -> PlacementCountWindow.Hour
+                    DAY -> PlacementCountWindow.Day
+                    WEEK -> PlacementCountWindow.Week
+                    MONTH -> PlacementCountWindow.Month
+                    INSTALL -> PlacementCountWindow.AllTime
+                    YEAR -> return null
                 }
-
-            return storage.countEventsByNameInPeriod(
-                name = event,
-                startDate = startDate,
-                endDate = now,
-            )
+            return storage.countPlacement(event, window)
         }
     }
 
@@ -138,6 +137,7 @@ sealed class SuperscriptExposedFunction {
             HOURS_SINCE.rawName -> HoursSince((args.first() as PassableValue.StringValue).value)
             DAYS_SINCE.rawName -> DaysSince((args.first() as PassableValue.StringValue).value)
             MONTHS_SINCE.rawName -> MonthsSince((args.first() as PassableValue.StringValue).value)
+            YEARS_SINCE.rawName -> YearsSince((args.first() as PassableValue.StringValue).value)
             PLACEMENTS_IN_HOUR.rawName ->
                 PlacementCount(
                     event = (args.first() as PassableValue.StringValue).value,
@@ -199,14 +199,25 @@ sealed interface TimeSince {
     val event: String
     val propertyRequest: ComputedPropertyRequestType
 
-    suspend operator fun invoke(storage: CoreDataManager): Int =
+    /**
+     * The time since [event] last happened, or `null` if it never has, so a
+     * comparison with it doesn't match.
+     *
+     * [evaluating] is the placement the audience filter is checked for. It has
+     * already been saved, so the time since that same placement is measured from
+     * the one before it, and reads 0 the first time it happens.
+     */
+    suspend operator fun invoke(
+        storage: CoreDataManager,
+        evaluating: EventData? = null,
+    ): Int? =
         storage.getComputedPropertySinceEvent(
-            null,
+            evaluating,
             ComputedPropertyRequest(
                 propertyRequest,
                 event,
             ),
-        ) ?: 0
+        ) ?: if (evaluating?.name == event) 0 else null
 }
 
 sealed interface InPeriod {
