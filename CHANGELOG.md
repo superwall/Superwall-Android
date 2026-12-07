@@ -12,8 +12,13 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Paywalls now hear `restore_start`, `restore_complete`, `restore_fail`, `transaction_start`, `transaction_fail` and `transaction_restore`, as on iOS, so paywall actions bound to them run. A failed purchase and one waiting on approval both send `transaction_fail`.
 - `subscriptionStatus_didChange` now sends `status`, as `ACTIVE`, `INACTIVE` or `UNKNOWN`, with the same key and values as iOS. `subscription_status` is still sent, with the same status in lower case (so an active status with no active entitlement is now `inactive` there too), but will be removed in a future release, so move dashboards and audience filters to `status`.
 - The purchase failed, purchase pending and web restore alerts are now shown in the device's language.
+<<<<<<< HEAD
 - Adds `PaywallPresentationHandler.onWillDismiss` and `PaywallState.WillDismiss`, called when a paywall is about to be dismissed, as on iOS. If you `when` over `PaywallState` without an `else` branch, add a branch for `WillDismiss`.
 - Presentation errors sent to `onError` and in `PaywallState.PresentationError` are now a `PaywallPresentationError` with the same `code` as on iOS (101 debugger presented, 102 paywall already presented, 103 no Activity, 104 no config, 105 subscription status timeout, 106 webview failed to load) and the `SWKPresentationError` domain, which some errors had as `SWPresentationError`. It's still a `RuntimeException` with the same message, so existing code keeps working.
+=======
+- Tracks `stripeCheckout_start`, `stripeCheckout_submit`, `stripeCheckout_complete` and `stripeCheckout_fail` for a Stripe checkout embedded in a paywall, and `teleport_open` when a paywall sends the user to a web flow, as on iOS. They're available as `SuperwallEvent.StripeCheckoutStart`, `StripeCheckoutSubmit`, `StripeCheckoutComplete`, `StripeCheckoutFail` and `TeleportOpen`.
+- A paywall's `paywall_open` now says how the paywall was presented, so the web checkouts and teleports it starts are attributed to that presentation, as on iOS.
+>>>>>>> origin/develop
 
 ## Fixes
 - Fixes the paywall page never being told that the paywall closed. The SDK advertises `paywall_close` to the page but never sent it, so the page's close handling, such as ending a custom store checkout, never ran on Android. The page is now told `paywall_close` when the paywall is dismissed or the app goes to the background, as it is told `paywall_open` when it shows again.
@@ -81,6 +86,7 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Placement counts in audience filters, such as `device.placementsInDay_<name>`, are now the number of times the placement happened, as `device.placementsInDay("<name>")` already was. They were the days since it, under a key without the underscore.
 - Audience filters no longer count paywall preloading and loading events, and they're no longer saved on the device, as on iOS.
 - `PassableValue.IntValue` now holds a `Long`. Code constructing it with an `Int` still compiles; code reading `value` as an `Int` needs `.toInt()`. `ComputedPropertyRequestType.calendarComponent` and `dateComponent` are deprecated and no longer used.
+<<<<<<< HEAD
 - Fixes a gated feature unlocking without a purchase when an implicit placement such as `transaction_abandon` showed a non-gated paywall in place of a gated one and the user closed it. The paywall that replaces another now keeps the replaced paywall's gating, as on iOS.
 - Fixes paywalls failing with a subscription status timeout (error 105) when config took a few seconds to load. The 5 second wait for the subscription status now starts once config has loaded, as on iOS.
 - Config that fails to load now fails the presentation with error 104 straight away, instead of after a 5 second wait reported as a subscription status timeout.
@@ -92,6 +98,17 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - While the paywall debugger is open, `getPaywall`, `getPresentationResult` and implicit placements no longer fail. Only `register` is blocked, as on iOS.
 - When the Android System WebView is disabled, the register handler now gets `onError`, instead of no callback. A Google Play Billing error while loading a paywall is now reported as `no_paywall_view_controller`, not a subscription status timeout.
 - A paywall shown by `transaction_abandon`, `transaction_fail`, `paywall_decline` or `custom_placement` can no longer be replaced by another exit offer, and `session_start`, `app_launch` and other standard events no longer try to show a paywall while one is on screen, as on iOS.
+=======
+- Fixes a deep link opened from a paywall leaving the paywall on top of the screen the link opened. The paywall now closes, as on iOS, with a declined result. A web checkout redemption link still leaves it open, and so does a link no installed app can open.
+- Fixes a paywall that asked for a permission Android doesn't have, such as App Tracking Transparency, waiting forever. The SDK now answers `unsupported` right away, so the paywall runs what it does when the permission isn't granted.
+- Fixes links from a paywall that contain spaces, quotes or other characters a URL can't hold being ignored. They're now encoded and opened, as on iOS. An internationalized host keeps the domain it names: `faß.de` opens `xn--fa-hia.de`, not `fass.de`.
+- Fixes whole numbers a paywall sends, in user attributes, custom callback variables and custom placement params, reaching the app as decimals (`30.0` instead of `30`).
+- Fixes a user attribute a paywall clears being saved as an empty string instead of removed, and one malformed attribute dropping every other attribute in the same update.
+- Fixes `null`s inside lists and maps in user attributes or placement params being left out of what a paywall receives, which shifted the positions of the remaining items in a list.
+- Fixes paywall messages with a missing or malformed value, such as a `null` link or an unknown notification type, being acted on with a placeholder value. They're now ignored, as on iOS. A notification with a fractional delay is now scheduled instead of being skipped.
+- An external store review a paywall asks for now counts toward the review request count and tracks `review_requested`, as on iOS.
+- Opening web checkout from a paywall no longer calls `SuperwallDelegate.paywallWillOpenURL`, as on iOS.
+>>>>>>> origin/develop
 
 ## 2.11.0
 

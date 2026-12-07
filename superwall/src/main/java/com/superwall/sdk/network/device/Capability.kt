@@ -17,6 +17,8 @@ internal sealed class Capability(
     val name: String,
 ) {
     class PaywallEventReceiver : Capability("paywall_event_receiver") {
+        // Only the events the SDK actually sends to the page (PaywallMessageHandler). iOS also
+        // sends transaction_timeout; add it here once Android sends it.
         val eventNames =
             listOf(
                 SuperwallEvents.TransactionStart,
@@ -27,7 +29,6 @@ internal sealed class Capability(
                 SuperwallEvents.RestoreComplete,
                 SuperwallEvents.TransactionFail,
                 SuperwallEvents.TransactionAbandon,
-                SuperwallEvents.TransactionTimeout,
                 SuperwallEvents.PaywallOpen,
                 SuperwallEvents.PaywallClose,
             ).map { it.rawName }
