@@ -1140,6 +1140,8 @@ public final class com/superwall/sdk/analytics/internal/trackable/InternalSuperw
 	public final fun getStorefrontCountryCode ()Ljava/lang/String;
 	public fun getSuperwallParameters (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getSuperwallPlacement ()Lcom/superwall/sdk/analytics/superwall/SuperwallEvent;
+	public final fun getTransactionType ()Ljava/lang/String;
+	public final fun setTransactionType (Ljava/lang/String;)V
 	public final fun getUserAttributes ()Ljava/util/Map;
 	public final fun isObserved ()Z
 	public final fun setDemandScore (Ljava/lang/Integer;)V

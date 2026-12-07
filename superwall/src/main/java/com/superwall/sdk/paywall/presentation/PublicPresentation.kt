@@ -82,6 +82,8 @@ internal suspend fun performTrackAndPresent(
     try {
         TrackingLogic.checkNotSuperwallEvent(request.placement)
     } catch (e: Throwable) {
+        // Reported to the handler's onError, as on iOS, rather than ignored.
+        request.publisher.emit(PaywallState.PresentationError(e))
         return
     }
 

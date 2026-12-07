@@ -17,6 +17,7 @@ import com.superwall.sdk.dependencies.RuleAttributesFactory
 import com.superwall.sdk.logger.LogLevel
 import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
+import com.superwall.sdk.misc.camelCaseToSnakeCase
 import com.superwall.sdk.models.customer.CustomerInfo
 import com.superwall.sdk.models.enrichment.Enrichment
 import com.superwall.sdk.models.entitlements.Entitlement
@@ -173,60 +174,36 @@ sealed class InternalSuperwallEvent(
         override suspend fun getSuperwallParameters(): HashMap<String, Any> = HashMap()
     }
 
-    class DeepLink(
+    class DeepLink private constructor(
         val uri: URI,
+        private val link: DeepLinkUrl,
     ) : InternalSuperwallEvent(SuperwallEvent.DeepLink(uri)) {
+        constructor(uri: URI) : this(uri, DeepLinkUrl.parse(uri.toString()))
+
+        /** Accepts any link, including ones `java.net.URI` rejects, such as `myapp://`. */
+        internal constructor(url: String) : this(DeepLinkUrl.parse(url))
+
+        private constructor(link: DeepLinkUrl) : this(link.toUri(), link)
+
         private fun extractedParams(): HashMap<String, Any> =
             hashMapOf(
-                "url" to uri.toString(),
-                "path" to (uri.path ?: ""),
-                "pathExtension" to (
-                    uri.path?.substringAfterLast("/")?.substringAfterLast('.')
-                        ?: ""
-                ),
-                "lastPathComponent" to (uri.path?.substringAfterLast("/") ?: ""),
-                "host" to (uri.host ?: ""),
-                "query" to (uri.query ?: ""),
-                "fragment" to (uri.fragment ?: ""),
+                "url" to link.absoluteString,
+                "path" to link.path,
+                "pathExtension" to link.pathExtension,
+                "lastPathComponent" to link.lastPathComponent,
+                "host" to (link.host ?: ""),
+                "query" to (link.query ?: ""),
+                "fragment" to (link.fragment ?: ""),
             )
 
         override suspend fun getSuperwallParameters(): HashMap<String, Any> = extractedParams()
 
+        // Query items are applied last, so they win over the base keys, as on iOS.
         override var audienceFilterParams: HashMap<String, Any> =
-            HashMap(extractQueryParameters(uri).plus(extractedParams()))
+            HashMap(extractedParams().plus(link.queryParameters))
 
-        companion object {
-            private fun extractQueryParameters(uri: URI): HashMap<String, Any> =
-                HashMap(
-                    (uri.query ?: "")
-                        .split("&")
-                        .associate {
-                            it.split("=").let {
-                                it[0] to it.getOrNull(1)
-                            }
-                        }.map { (paramName, paramValue) ->
-                            when {
-                                paramValue == null -> null
-                                paramValue.equals("true", ignoreCase = true) ->
-                                    paramName to true
-
-                                paramValue.equals("false", ignoreCase = true) ->
-                                    paramName to false
-
-                                paramValue.toIntOrNull() != null ->
-                                    paramName to
-                                        paramValue.toInt()
-
-                                paramValue.toDoubleOrNull() != null ->
-                                    paramName to
-                                        paramValue.toDouble()
-
-                                else -> paramName to paramValue
-                            }
-                        }.filterNotNull()
-                        .toMap<String, Any>(),
-                )
-        }
+        // Kept so the public API (and its binary dump) doesn't change.
+        companion object
     }
 
     class FirstSeen(
@@ -399,6 +376,9 @@ sealed class InternalSuperwallEvent(
                 is InternalTriggerResult.NoAudienceMatch -> {
                     params.apply {
                         this["result"] = "no_rule_match"
+                        triggerResult.unmatchedRules.forEach { rule ->
+                            this["unmatched_audience_${rule.experimentId}"] = rule.source.rawValue
+                        }
                     }
                 }
 
@@ -453,6 +433,9 @@ sealed class InternalSuperwallEvent(
             FeatureFlagsFactory,
             ComputedPropertyRequestsFactory
 
+        // iOS also sends `expression_params` (every audience filter attribute, user
+        // attributes included) behind `enable_expression_params`. It isn't ported: this event
+        // reaches the delegate and logs, so it needs a server-only path first.
         override suspend fun getSuperwallParameters(): HashMap<String, Any> =
             hashMapOf(
                 "source_event_name" to (eventData?.name ?: ""),
@@ -603,6 +586,13 @@ sealed class InternalSuperwallEvent(
         var store: String = "PLAY_STORE",
         val storefrontCountryCode: String? = null,
     ) : TrackableSuperwallEvent {
+        /**
+         * On a completed transaction, the kind of purchase, as iOS names it (e.g.
+         * `SUBSCRIPTION_START`). A property rather than a constructor parameter, so the public
+         * constructors keep their signatures.
+         */
+        var transactionType: String? = null
+
         enum class TransactionSource(
             val raw: String,
         ) {
@@ -690,13 +680,16 @@ sealed class InternalSuperwallEvent(
 
         override val audienceFilterParams: Map<String, Any>
             get() {
-                return paywallInfo.audienceFilterParams().let {
-                    if (superwallPlacement is SuperwallEvent.TransactionAbandon) {
-                        it.plus("abandoned_product_id" to (product?.fullIdentifier ?: ""))
-                    } else {
-                        it
-                    }
-                }
+                val params = paywallInfo.audienceFilterParams()
+                if (state !is State.Abandon) return params
+                // As on iOS: the abandoned product's id and every attribute, such as
+                // abandoned_product_period or abandoned_product_trial_period_days.
+                val product = product ?: return params
+                return params +
+                    ("abandoned_product_id" to product.fullIdentifier) +
+                    product.attributes
+                        .filterKeys { it != "identifier" }
+                        .mapKeys { (key, _) -> "abandoned_product_${key.camelCaseToSnakeCase()}" }
             }
 
         override val superwallPlacement: SuperwallEvent
@@ -750,6 +743,7 @@ sealed class InternalSuperwallEvent(
                         eventParams.putAll(transactionDict)
                     }
                     eventParams["store"] = store
+                    eventParams["source"] = source.raw
                     eventParams["restore_via_purchase_attempt"] = model != null
                     eventParams
                 }
@@ -774,6 +768,7 @@ sealed class InternalSuperwallEvent(
                     if (state is State.Complete) {
                         eventParams["user_attributes"] = userAttributes
                         eventParams["storefront_countryCode"] = storefrontCountryCode ?: ""
+                        transactionType?.let { eventParams["transaction_type"] = it }
                     }
 
                     eventParams
@@ -799,6 +794,7 @@ sealed class InternalSuperwallEvent(
                                 eventParams["attr_demandTier"] = demandTier
                             }
                             eventParams["store"] = store
+                            eventParams["source"] = source.raw
                             eventParams
                         }
                     }
@@ -1116,15 +1112,17 @@ sealed class InternalSuperwallEvent(
         override val rawName: String
             get() = superwallPlacement.rawName
 
+        // `visible_duration` is on the complete event only, 0 when unknown, as on iOS.
+        // `preloading_enabled` and `unit` are Android additions.
         override suspend fun getSuperwallParameters(): Map<String, Any> =
-            mapOf(
-                "paywall_id" to paywallId,
-                "preloading_enabled" to preloadingEnabled,
-                "visible_duration" to visibleDuration,
-                "unit" to "ms",
-            ).map { (key, value) -> if (value != null) key to value else null }
-                .filterNotNull()
-                .toMap()
+            buildMap {
+                put("paywall_id", paywallId)
+                put("preloading_enabled", preloadingEnabled)
+                if (state == State.Complete) {
+                    put("visible_duration", visibleDuration ?: 0.0)
+                }
+                put("unit", "ms")
+            }
 
         override val canImplicitlyTriggerPaywall: Boolean = false
     }

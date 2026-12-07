@@ -130,6 +130,7 @@ internal object TransactionAnalytics {
         demand: Demand,
         userAttributes: Map<String, Any>?,
         storefrontCountryCode: String?,
+        didStartFreeTrial: Boolean = false,
     ) = InternalSuperwallEvent.Transaction(
         state = InternalSuperwallEvent.Transaction.State.Complete(product, transaction),
         paywallInfo = paywallInfoOf(purchaseSource),
@@ -142,7 +143,21 @@ internal object TransactionAnalytics {
         store = storeOf(product),
         userAttributes = userAttributes,
         storefrontCountryCode = storefrontCountryCode,
-    )
+    ).apply { transactionType = transactionTypeOf(product, didStartFreeTrial) }
+
+    /**
+     * The kind of purchase `transaction_complete` reports as `transaction_type`, named as iOS
+     * names it. It matches the event [purchaseKind] sends.
+     */
+    fun transactionTypeOf(
+        product: StoreProduct,
+        didStartFreeTrial: Boolean,
+    ): String =
+        when {
+            product.subscriptionPeriod == null -> "NON_RECURRING_PRODUCT_PURCHASE"
+            didStartFreeTrial -> "FREE_TRIAL_START"
+            else -> "SUBSCRIPTION_START"
+        }
 
     /** The event that says what kind of purchase completed: one-time, trial start or subscription start. */
     fun purchaseKind(

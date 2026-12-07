@@ -148,6 +148,7 @@ import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessageHandler
 import com.superwall.sdk.paywall.view.webview.templating.models.JsonVariables
 import com.superwall.sdk.paywall.view.webview.templating.models.Variables
+import com.superwall.sdk.paywall.view.webview.templating.models.pageDeviceVariables
 import com.superwall.sdk.permissions.PermissionType
 import com.superwall.sdk.permissions.UserPermissions
 import com.superwall.sdk.permissions.UserPermissionsImpl
@@ -1552,8 +1553,7 @@ class DependencyContainer internal constructor(
             // Only the paywall page gets the customer info. The device attributes also go
             // to enrichment and audience filters, so it isn't added to them.
             templateDeviceDictionary =
-                templateDeviceDictionary +
-                    ("customerInfo" to customerInfoManager.customerInfo.value.toTemplateParams()),
+                pageDeviceVariables(templateDeviceDictionary, customerInfoManager.customerInfo.value),
         ).templated()
     }
 
