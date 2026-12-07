@@ -103,7 +103,12 @@ internal class DeepLinkUrl private constructor(
 
     companion object {
         private val urlPattern =
-            Regex("^(?:([A-Za-z][A-Za-z0-9+.-]*):)?(?://([^/?#]*))?([^?#]*)(?:\\?([^#]*))?(?:#(.*))?$")
+            // DOT_MATCHES_ALL so a line break in the fragment is encoded like any other character
+            // instead of failing the match.
+            Regex(
+                "^(?:([A-Za-z][A-Za-z0-9+.-]*):)?(?://([^/?#]*))?([^?#]*)(?:\\?([^#]*))?(?:#(.*))?$",
+                RegexOption.DOT_MATCHES_ALL,
+            )
 
         private const val UNRESERVED_AND_SUB_DELIMS =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;="

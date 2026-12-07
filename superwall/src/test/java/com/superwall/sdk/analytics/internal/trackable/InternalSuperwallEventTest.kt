@@ -329,6 +329,11 @@ class InternalSuperwallEventTest {
             assertEquals("myapp://h/%C3%BC%2520", mixed.getSuperwallParameters()["url"])
             assertEquals("/ü%20", mixed.getSuperwallParameters()["path"])
             assertEquals("h", mixed.uri.host)
+
+            // A line break is encoded wherever it is, the fragment included.
+            val lineBreaks = InternalSuperwallEvent.DeepLink(url = "myapp://host/a\nb?q=1\n2#a\nb")
+            assertEquals("myapp://host/a%0Ab?q=1%0A2#a%0Ab", lineBreaks.getSuperwallParameters()["url"])
+            assertEquals("/a\nb", lineBreaks.getSuperwallParameters()["path"])
         }
 
     @Test
