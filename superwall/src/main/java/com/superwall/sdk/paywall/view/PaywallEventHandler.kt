@@ -255,11 +255,18 @@ internal class PaywallEventHandler(
 internal fun isRedemptionLink(url: String): Boolean {
     val uri = parsePaywallUrl(url) ?: return false
     if (uri.host?.contains("superwall") != true) return false
-    if (uri.path?.trimEnd('/')?.substringAfterLast('/') != "redeem") return false
+    // Split the raw path and decode only the last segment, as Android's `Uri.lastPathSegment`
+    // does: `foo%2Fredeem` is one segment, `foo/redeem`, not a path ending in `redeem`.
+    val lastSegment = uri.rawPath?.trimEnd('/')?.substringAfterLast('/')?.let(::decodeUriComponent)
+    if (lastSegment != "redeem") return false
     val names =
         uri.rawQuery
             ?.split('&')
-            ?.map { it.substringBefore('=') }
+            ?.map { decodeUriComponent(it.substringBefore('=')) }
             .orEmpty()
     return "code" in names || "codes" in names
 }
+
+/** Percent-decodes [value] without turning `+` into a space, as Android's `Uri` does. */
+private fun decodeUriComponent(value: String): String =
+    java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")

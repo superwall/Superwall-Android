@@ -17,13 +17,17 @@ internal sealed class Capability(
     val name: String,
 ) {
     class PaywallEventReceiver : Capability("paywall_event_receiver") {
-        // Only the events the SDK actually sends to the page. iOS also sends transaction_start,
-        // transaction_fail, transaction_timeout, transaction_restore, restore_start and
-        // restore_complete; add each here once Android sends it.
+        // Only the events the SDK actually sends to the page (PaywallMessageHandler). iOS also
+        // sends transaction_timeout; add it here once Android sends it.
         val eventNames =
             listOf(
+                SuperwallEvents.TransactionStart,
+                SuperwallEvents.TransactionRestore,
                 SuperwallEvents.TransactionComplete,
+                SuperwallEvents.RestoreStart,
                 SuperwallEvents.RestoreFail,
+                SuperwallEvents.RestoreComplete,
+                SuperwallEvents.TransactionFail,
                 SuperwallEvents.TransactionAbandon,
                 SuperwallEvents.PaywallOpen,
                 SuperwallEvents.PaywallClose,

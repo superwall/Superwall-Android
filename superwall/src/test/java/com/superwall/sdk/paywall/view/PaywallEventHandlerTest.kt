@@ -382,6 +382,9 @@ class PaywallEventHandlerTest {
         assert(!isRedemptionLink("myapp://superwall/redeem"))
         assert(!isRedemptionLink("myapp://settings/redeem?code=abc"))
         assert(!isRedemptionLink("myapp://superwall/paywall?code=abc"))
+        // An encoded slash is part of the segment, so the last segment is `foo/redeem`.
+        assert(!isRedemptionLink("myapp://superwall/foo%2Fredeem?code=abc"))
+        assert(isRedemptionLink("myapp://superwall/re%64eem/?code=abc"))
     }
 
     @Test
