@@ -689,6 +689,7 @@ internal suspend fun TransactionContext.trackTransactionDidSucceed(
             demand = dependencies.demand(),
             userAttributes = dependencies.factory.getCurrentUserAttributes(),
             storefrontCountryCode = dependencies.storeManager.storefrontCountryCode,
+            didStartFreeTrial = didStartFreeTrial,
         ),
     )
     dependencies.eventsQueue.flushInternal()

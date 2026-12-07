@@ -1,5 +1,6 @@
 package com.superwall.sdk.paywall.view.webview.templating.models
 
+import com.superwall.sdk.models.customer.CustomerInfo
 import com.superwall.sdk.models.product.ProductVariable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -66,6 +67,32 @@ data class Variables(
             variables = this,
         )
 }
+
+/**
+ * The device variables the paywall page gets: the device attributes and the customer info, which
+ * only the page gets, with the SDK's own objects as [withoutUnknownFieldsOfSdkObjects] leaves them.
+ */
+internal fun pageDeviceVariables(
+    deviceAttributes: Map<String, Any?>,
+    customerInfo: CustomerInfo,
+): Map<String, Any?> = (deviceAttributes + ("customerInfo" to customerInfo.toTemplateParams())).withoutUnknownFieldsOfSdkObjects()
+
+/**
+ * The device variables as the paywall page gets them. The SDK's own entitlement and customer
+ * info objects leave out a field that has no value, as they do on iOS: only an audience filter
+ * reads such a field as `null`. A `null` the app or the server put inside a map stays.
+ */
+internal fun Map<String, Any?>.withoutUnknownFieldsOfSdkObjects(): Map<String, Any?> =
+    mapValues { (key, value) -> if (key in SDK_OBJECT_KEYS) value.withoutNullFields() else value }
+
+private val SDK_OBJECT_KEYS = setOf("activeEntitlementObjects", "customerInfo")
+
+private fun Any?.withoutNullFields(): Any? =
+    when (this) {
+        is Map<*, *> -> entries.filter { it.value != null }.associate { it.key to it.value.withoutNullFields() }
+        is List<*> -> map { it.withoutNullFields() }
+        else -> this
+    }
 
 @Serializable
 data class JsonVariables(

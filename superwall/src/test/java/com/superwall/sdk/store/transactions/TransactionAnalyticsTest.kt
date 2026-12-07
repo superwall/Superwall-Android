@@ -227,6 +227,29 @@ class TransactionAnalyticsTest {
     }
 
     @Test
+    fun `transaction_complete sends transaction_type as iOS names it`() =
+        runTest {
+            Given("three completed purchases") {
+                suspend fun typeOf(
+                    product: StoreProduct,
+                    didStartFreeTrial: Boolean,
+                ) = TransactionAnalytics
+                    .complete(product, null, internal, demand, null, null, didStartFreeTrial)
+                    .getSuperwallParameters()["transaction_type"]
+                When("their parameters are built") {
+                    val oneTime = typeOf(product(subscription = false), didStartFreeTrial = true)
+                    val trial = typeOf(product(), didStartFreeTrial = true)
+                    val sub = typeOf(product(), didStartFreeTrial = false)
+                    Then("the type matches the purchase kind event") {
+                        assertEquals("NON_RECURRING_PRODUCT_PURCHASE", oneTime)
+                        assertEquals("FREE_TRIAL_START", trial)
+                        assertEquals("SUBSCRIPTION_START", sub)
+                    }
+                }
+            }
+        }
+
+    @Test
     fun `restored keeps observer mode as its own source`() {
         Given("a restore found during an observed purchase") {
             val product = product()

@@ -79,6 +79,8 @@ class AppSessionManager internal constructor(
     // Called when the app goes to the background
     override fun onStop(owner: LifecycleOwner) {
         super.onStop(owner)
+        // After the first background, the device is no longer on its first app open.
+        storage.recordFirstSessionTracked()
         backgroundScope.launch {
             track(InternalSuperwallEvent.AppClose())
             // Sends what's queued, app_close included, before the process can be frozen or killed.

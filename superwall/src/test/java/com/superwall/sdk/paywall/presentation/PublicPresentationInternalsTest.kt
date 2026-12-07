@@ -160,6 +160,45 @@ class PublicPresentationInternalsTest {
         }
 
     @Test
+    fun performTrackAndPresent_reportsAReservedPlacementNameAsAnError() =
+        runTest(testDispatcher) {
+            Given("a placement named after a Superwall event") {
+                val tracked = mutableListOf<UserInitiatedEvent.Track>()
+                val publisher = MutableSharedFlow<PaywallState>(replay = 1)
+                val context =
+                    TrackAndPresentContext(
+                        track = { event ->
+                            tracked += event
+                            Result.success(TrackingResult(EventData.stub(), TrackingParameters.stub()))
+                        },
+                        makePresentationRequest = { _, _, _, _ -> mockk() },
+                        isPaywallPresented = { false },
+                        present = { _, _ -> },
+                    )
+
+                When("it is registered") {
+                    performTrackAndPresent(
+                        context,
+                        TrackAndPresentRequest(
+                            placement = "reset",
+                            params = null,
+                            paywallOverrides = null,
+                            isFeatureGatable = false,
+                            publisher = publisher,
+                        ),
+                    )
+                    testScheduler.advanceUntilIdle()
+
+                    Then("the handler gets a presentation error, as on iOS, and nothing is tracked") {
+                        val state = publisher.replayCache.single() as PaywallState.PresentationError
+                        assertTrue(state.error.message!!.contains("\"reset\" is the name of a standard Superwall event"))
+                        assertTrue(tracked.isEmpty())
+                    }
+                }
+            }
+        }
+
+    @Test
     fun performTrackAndPresent_emitsErrorWhenTrackingFails() =
         runTest(testDispatcher) {
             Given("a tracking context that fails") {
