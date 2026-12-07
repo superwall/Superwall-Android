@@ -35,6 +35,24 @@ class NetworkRequestData<Response>(
         var bodyData: ByteArray? = null,
     )
 
+    /**
+     * This request with [attemptTimeout] as each attempt's connect and read timeout. For a request
+     * whose caller's deadline ends it: a second longer than the deadline (at most 60 s), so that
+     * the deadline ends the attempt, and close to it, so that an attempt the deadline could not
+     * disconnect ends soon after.
+     */
+    @PublishedApi
+    internal fun withAttemptTimeout(attemptTimeout: Duration): NetworkRequestData<Response> =
+        NetworkRequestData(
+            components = components,
+            url = url,
+            method = method,
+            requestId = requestId,
+            isForDebugging = isForDebugging,
+            factory = factory,
+            timeout = attemptTimeout,
+        )
+
     fun copyWithUrl(newUrl: URI) =
         NetworkRequestData<Response>(
             components =
