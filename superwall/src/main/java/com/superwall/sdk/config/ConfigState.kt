@@ -40,6 +40,12 @@ sealed class ConfigState {
 
     data class Retrying(
         override val requestRetryCount: Int = 1,
+        /**
+         * The failed fetch that the fetch in flight was started to recover from, if any. A fetch
+         * that fails can be retried at once, so [Failed] may be the state only for a moment: this
+         * keeps the failure readable for a `register` that was waiting when it happened.
+         */
+        internal val after: Failed? = null,
     ) : ConfigState()
 
     data class Retrieved(
@@ -61,7 +67,10 @@ sealed class ConfigState {
     internal sealed class Updates(
         override val reduce: (ConfigState) -> ConfigState,
     ) : Reducer<ConfigState> {
-        object SetRetrieving : Updates({ Retrieving })
+        /** A fetch is starting. One that follows a failed fetch is a retry of it, and carries it. */
+        object SetRetrieving : Updates({
+            if (it is Failed) Retrying(requestRetryCount = 0, after = it) else Retrieving
+        })
 
         /**
          * The config request in flight is being retried. Counted only while fetching or
@@ -70,7 +79,8 @@ sealed class ConfigState {
          */
         object CountRetry : Updates({
             when (it) {
-                is Retrieving, is Retrying -> Retrying(it.requestRetryCount + 1)
+                is Retrieving -> Retrying(1)
+                is Retrying -> it.copy(requestRetryCount = it.requestRetryCount + 1)
                 is Retrieved -> if (it.refreshing) it.copy(requestRetryCount = it.requestRetryCount + 1) else it
                 else -> it
             }

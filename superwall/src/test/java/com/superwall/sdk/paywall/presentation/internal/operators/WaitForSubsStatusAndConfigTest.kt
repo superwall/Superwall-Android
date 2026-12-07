@@ -29,7 +29,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
@@ -107,7 +106,7 @@ class WaitForSubsStatusAndConfigTest {
         }
 
     @Test
-    fun `awaitConfigOrThrow keeps waiting past the old 12 second limit`() =
+    fun `awaitConfigOrThrow has no deadline of its own`() =
         runTest {
             Given("config that only arrives after 13 seconds") {
                 val state = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
@@ -245,16 +244,33 @@ class WaitForSubsStatusAndConfigTest {
     }
 
     @Test
-    fun `config that never arrives keeps the request waiting`() {
+    fun `config that never arrives fails with no_config at the wait limit`() {
         val outcome = runWait(configAt = null, statusAt = 0.seconds)
-        assertEquals("hang", outcome.reason)
+        assertEquals("no_config", outcome.reason)
+        assertEquals(6_000L, outcome.elapsedMs)
+        assertEquals(104, outcome.errorCode)
     }
 
     @Test
-    fun `config arriving after 12 seconds still presents`() {
-        val outcome = runWait(configAt = 13.seconds, statusAt = 0.seconds)
+    fun `config arriving just inside the wait limit still presents`() {
+        val outcome = runWait(configAt = 5.9.seconds, statusAt = 0.seconds)
         assertEquals("ok", outcome.reason)
-        assertEquals(13_000L, outcome.elapsedMs)
+        assertEquals(5_900L, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `config arriving after the wait limit is too late for the request`() {
+        val outcome = runWait(configAt = 13.seconds, statusAt = 0.seconds)
+        assertEquals("no_config", outcome.reason)
+        assertEquals(6_000L, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `the status window still starts when config arrives late in its own`() {
+        // config at 5s, status at 9s: neither window has run out.
+        val outcome = runWait(configAt = 5.seconds, statusAt = 9.seconds)
+        assertEquals("ok", outcome.reason)
+        assertEquals(9_000L, outcome.elapsedMs)
     }
 
     @Test
@@ -431,29 +447,40 @@ class WaitForSubsStatusAndConfigTest {
 
             manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
             runCurrent()
-            assertEquals(1, manager.configFailureCount())
+            assertTrue(manager.configState.value is ConfigState.Failed)
         }
 
     @Test
-    fun `a stale state processed after the count rose does not hide a config that is here`() =
+    fun `a failure the fetch in flight was already recovering from does not end a wait that began after it`() =
         runTest {
-            // The state collector has queued Retrieving; before the waiter reads it, a fetch
-            // fails and its retry brings config. The waiter must not report no_config.
+            val earlier = ConfigState.Failed(IllegalStateException("offline"), retryCount = 1)
+            val state = MutableStateFlow<ConfigState>(ConfigState.Retrying(requestRetryCount = 0, after = earlier))
+            val wait = async { state.awaitConfigOrThrow() }
+            runCurrent()
+            assertFalse(wait.isCompleted)
+
+            // Retries of that fetch's request keep the failure it follows, and still don't end the wait.
+            state.value = ConfigState.Updates.CountRetry.reduce(state.value)
+            runCurrent()
+            assertFalse(wait.isCompleted)
+
+            state.value = ConfigState.Retrieved(Config.stub())
+            wait.await()
+        }
+
+    @Test
+    fun `a failure missed while its retry started is read from the retry's state`() =
+        runTest {
             val state = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
-            var count = 0
-            val failures =
-                flow {
-                    emit(count)
-                    count = 1
-                    state.value = ConfigState.Retrieved(Config.stub())
-                    emit(count)
-                }
-            state.awaitConfigOrThrow(
-                failures = failures,
-                failureCount = { count },
-                lastFailure = { IllegalStateException("offline") },
-                failuresAtStart = 0,
-            )
+            val wait = async { runCatching { state.awaitConfigOrThrow() } }
+            runCurrent()
+
+            // Failed is never seen by the waiter: only the retry that follows it.
+            val error = IllegalStateException("offline")
+            state.value = ConfigState.Updates.SetRetrieving.reduce(ConfigState.Failed(error, retryCount = 1))
+            runCurrent()
+
+            assertTrue(wait.await().exceptionOrNull() === error)
         }
 
     @Test

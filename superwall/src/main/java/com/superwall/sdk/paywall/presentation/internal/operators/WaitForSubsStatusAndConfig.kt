@@ -14,77 +14,54 @@ import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationReques
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequest
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallState
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Waits for [ConfigState.Retrieved], with no deadline, as on iOS. Throws the stored throwable
- * as soon as the state is [ConfigState.Failed].
- *
- * A failed fetch can be retried at once, so the state can go from [ConfigState.Failed] back to
- * [ConfigState.Retrieving] before this waiter reads it, and then the state flow does not wake it
- * at all. [failures] emits the number of failed fetches, which only grows: once
- * [failureCount] is past [failuresAtStart], a fetch failed while this waited, and it throws
- * [lastFailure] unless the state reads [ConfigState.Retrieved] by then: a config that is here
- * wins. A failure from before the wait began counts only if the state still reads
- * [ConfigState.Failed].
+ * How long a presentation waits for a config that is still being fetched before it fails with
+ * error 104. iOS has no such limit, but there a fetch with no network fails within a minute or
+ * so; here it can take several, and the request holds the serial queue while it waits.
  */
-internal suspend fun StateFlow<ConfigState>.awaitConfigOrThrow(
-    failures: Flow<Int> = emptyFlow(),
-    failureCount: () -> Int = { 0 },
-    lastFailure: () -> Throwable? = { null },
-    failuresAtStart: Int = failureCount(),
-) {
-    // The failure is thrown here, not from inside the merged flow, so the caller gets the
-    // stored throwable itself.
-    var failure: Throwable? = null
-    merge(this, failures).first { emitted ->
-        // The current state decides first: merge buffers, so the emitted state can be older
-        // than the count, and a config that is here wins over a failure before it.
-        val current = value
-        val state = emitted as? ConfigState
-        when {
-            current is ConfigState.Retrieved -> {
-                true
-            }
+internal val CONFIG_WAIT_LIMIT = 6.seconds
 
-            state is ConfigState.Failed -> {
-                failure = state.throwable
-                true
-            }
-
-            current is ConfigState.Failed -> {
-                failure = current.throwable
-                true
-            }
-
-            failureCount() > failuresAtStart -> {
-                failure = lastFailure() ?: IllegalStateException("The config could not be retrieved.")
-                true
-            }
-
-            else -> {
+/**
+ * Waits for [ConfigState.Retrieved]. Throws the throwable of a fetch that fails while this
+ * waits. It has no deadline of its own: [waitForEntitlementsAndConfig] applies [CONFIG_WAIT_LIMIT].
+ *
+ * A failed fetch can be retried at once, so [ConfigState.Failed] may be the state only for a
+ * moment and a collector can miss it. The retry's state carries the failure it follows
+ * ([ConfigState.Retrying.after]), so it is still read here. A failure the fetch in flight was
+ * already recovering from when the wait began is not this wait's: that fetch is waited for.
+ */
+internal suspend fun StateFlow<ConfigState>.awaitConfigOrThrow() {
+    val failureBeforeWait = (value as? ConfigState.Retrying)?.after
+    first { emitted ->
+        // A config that is here wins, even if the state emitted is an older one.
+        if (value is ConfigState.Retrieved) return@first true
+        when (emitted) {
+            is ConfigState.Retrieved -> true
+            is ConfigState.Failed -> throw emitted.throwable
+            is ConfigState.Retrying -> {
+                val failure = emitted.after
+                if (failure != null && failure != failureBeforeWait) throw failure.throwable
                 false
             }
+            else -> false
         }
     }
-    failure?.let { throw it }
 }
 
 /**
  * Waits for config, then for the subscription status, then for the identity, as on iOS.
  *
- * Config comes first and has no deadline: entitlements come from config, so the subscription
- * status can't be known before it. Its 5 second grace window only starts once config is here,
- * so it measures the status and not the network time for config.
+ * Config comes first, for at most [CONFIG_WAIT_LIMIT]: entitlements come from config, so the
+ * subscription status can't be known before it. Its 5 second grace window only starts once
+ * config is here, so it measures the status and not the network time for config.
  */
 internal suspend fun waitForEntitlementsAndConfig(
     request: PresentationRequest,
@@ -94,34 +71,43 @@ internal suspend fun waitForEntitlementsAndConfig(
     val configManager = dependencyContainer.configManager
     val configState = configManager.configState
     // A config that failed to load is fetched again now, as on iOS, and waited for. This returns
-    // once the state has left that failure, so the count read next doesn't include it: if the new
-    // fetch fails too, the count passes it, or the state reads Failed, and the wait ends with 104.
+    // once the state has left that failure, so the wait is for the new fetch: if that fails too,
+    // the wait ends with 104.
     configManager.fetchConfigurationIfFailed()
-    val failuresAtStart = configManager.configFailureCount()
 
-    try {
-        configState.awaitConfigOrThrow(
-            failures = configManager.configFailures,
-            failureCount = configManager::configFailureCount,
-            lastFailure = configManager::lastConfigFailure,
-            failuresAtStart = failuresAtStart,
-        )
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        Logger.debug(
-            logLevel = LogLevel.info,
-            scope = LogScope.paywallPresentation,
-            message = "The config could not be retrieved.",
-            error = e,
-        )
+    // Null once the config is here; otherwise why it isn't.
+    val noConfig: String? =
+        try {
+            val arrived = withTimeoutOrNull(CONFIG_WAIT_LIMIT) { configState.awaitConfigOrThrow() }
+            if (arrived == null) {
+                Logger.debug(
+                    logLevel = LogLevel.info,
+                    scope = LogScope.paywallPresentation,
+                    message = "Timeout: The config could not be retrieved in a reasonable time.",
+                )
+                "Trying to present paywall without the Superwall config."
+            } else {
+                null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Logger.debug(
+                logLevel = LogLevel.info,
+                scope = LogScope.paywallPresentation,
+                message = "The config could not be retrieved.",
+                error = e,
+            )
+            "Trying to present paywall without the Superwall config. Error: ${e.message}"
+        }
+    if (noConfig != null) {
         paywallStatePublisher?.emit(
             PaywallState.PresentationError(
                 InternalPresentationLogic.presentationError(
                     domain = PaywallPresentationError.DOMAIN,
                     code = 104,
                     title = "No Config",
-                    value = "Trying to present paywall without the Superwall config. Error: ${e.message}",
+                    value = noConfig,
                 ),
             ),
         )
