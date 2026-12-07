@@ -338,7 +338,7 @@ class CELHostContextTest {
                         val resultSlot = slot<String>()
                         verify { callback.onResult(capture(resultSlot)) }
 
-                        val expectedResult = json.encodeToString(PassableValue.IntValue(0))
+                        val expectedResult = json.encodeToString<PassableValue>(PassableValue.NullValue)
                         assertEquals(expectedResult, resultSlot.captured)
                     }
                 }
@@ -423,11 +423,11 @@ class CELHostContextTest {
                 When("deviceProperty is called with hoursSince function") {
                     superscriptHostContext.deviceProperty("hoursSince", args, callback)
 
-                    Then("it should return IntValue with 0") {
+                    Then("it should return NullValue, so a comparison with it does not match") {
                         val resultSlot = slot<String>()
                         verify { callback.onResult(capture(resultSlot)) }
 
-                        val expectedResult = json.encodeToString(PassableValue.IntValue(0))
+                        val expectedResult = json.encodeToString<PassableValue>(PassableValue.NullValue)
                         assertEquals(expectedResult, resultSlot.captured)
                     }
                 }
@@ -446,6 +446,7 @@ class CELHostContextTest {
                         assertTrue(properties.contains("minutesSince"))
                         assertTrue(properties.contains("hoursSince"))
                         assertTrue(properties.contains("monthsSince"))
+                        assertTrue(properties.contains("yearsSince"))
                         assertTrue(properties.contains("placementsInHour"))
                         assertTrue(properties.contains("placementsInDay"))
                         assertTrue(properties.contains("placementsInWeek"))
@@ -453,8 +454,8 @@ class CELHostContextTest {
                         assertTrue(properties.contains("placementsSinceInstall"))
                     }
 
-                    And("it should have exactly 9 properties") {
-                        assertEquals(16, properties.size)
+                    And("it should have every exposed function") {
+                        assertEquals(17, properties.size)
                     }
                 }
             }

@@ -2628,7 +2628,8 @@ public final class com/superwall/sdk/config/ConfigContext$DefaultImpls {
 
 public final class com/superwall/sdk/config/ConfigLogic {
 	public static final field INSTANCE Lcom/superwall/sdk/config/ConfigLogic;
-	public final fun chooseAssignments (Ljava/util/Set;Ljava/util/Map;)Lcom/superwall/sdk/config/ConfigLogic$AssignmentOutcome;
+	public final fun chooseAssignments (Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;)Lcom/superwall/sdk/config/ConfigLogic$AssignmentOutcome;
+	public static synthetic fun chooseAssignments$default (Lcom/superwall/sdk/config/ConfigLogic;Ljava/util/Set;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lcom/superwall/sdk/config/ConfigLogic$AssignmentOutcome;
 	public final fun chooseVariant (Ljava/util/List;Lkotlin/jvm/functions/Function1;)Lcom/superwall/sdk/models/triggers/Experiment$Variant;
 	public static synthetic fun chooseVariant$default (Lcom/superwall/sdk/config/ConfigLogic;Ljava/util/List;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcom/superwall/sdk/models/triggers/Experiment$Variant;
 	public final fun extractAllEntitlementsByProductId (Lcom/superwall/sdk/models/config/Config;)Ljava/util/Map;
@@ -2742,10 +2743,11 @@ public final class com/superwall/sdk/config/ConfigState$None : com/superwall/sdk
 }
 
 public final class com/superwall/sdk/config/ConfigState$Retrieved : com/superwall/sdk/config/ConfigState {
-	public fun <init> (Lcom/superwall/sdk/models/config/Config;)V
+	public fun <init> (Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;)V
+	public synthetic fun <init> (Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lcom/superwall/sdk/models/config/Config;
-	public final fun copy (Lcom/superwall/sdk/models/config/Config;)Lcom/superwall/sdk/config/ConfigState$Retrieved;
-	public static synthetic fun copy$default (Lcom/superwall/sdk/config/ConfigState$Retrieved;Lcom/superwall/sdk/models/config/Config;ILjava/lang/Object;)Lcom/superwall/sdk/config/ConfigState$Retrieved;
+	public final fun copy (Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;)Lcom/superwall/sdk/config/ConfigState$Retrieved;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/config/ConfigState$Retrieved;Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;ILjava/lang/Object;)Lcom/superwall/sdk/config/ConfigState$Retrieved;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getConfig ()Lcom/superwall/sdk/models/config/Config;
 	public fun hashCode ()I
@@ -4570,16 +4572,17 @@ public final class com/superwall/sdk/identity/IdentityOptions {
 
 public final class com/superwall/sdk/identity/IdentityState {
 	public fun <init> ()V
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;ILjava/util/Map;Lcom/superwall/sdk/identity/IdentityState$Phase;Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILjava/util/Map;Lcom/superwall/sdk/identity/IdentityState$Phase;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;ILjava/util/Map;Lcom/superwall/sdk/identity/IdentityState$Phase;Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILjava/util/Map;Lcom/superwall/sdk/identity/IdentityState$Phase;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()I
 	public final fun component4 ()Ljava/util/Map;
 	public final fun component5 ()Lcom/superwall/sdk/identity/IdentityState$Phase;
 	public final fun component6 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;ILjava/util/Map;Lcom/superwall/sdk/identity/IdentityState$Phase;Ljava/lang/String;)Lcom/superwall/sdk/identity/IdentityState;
-	public static synthetic fun copy$default (Lcom/superwall/sdk/identity/IdentityState;Ljava/lang/String;Ljava/lang/String;ILjava/util/Map;Lcom/superwall/sdk/identity/IdentityState$Phase;Ljava/lang/String;ILjava/lang/Object;)Lcom/superwall/sdk/identity/IdentityState;
+	public final fun component7 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;ILjava/util/Map;Lcom/superwall/sdk/identity/IdentityState$Phase;Ljava/lang/String;Z)Lcom/superwall/sdk/identity/IdentityState;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/identity/IdentityState;Ljava/lang/String;Ljava/lang/String;ILjava/util/Map;Lcom/superwall/sdk/identity/IdentityState$Phase;Ljava/lang/String;ZILjava/lang/Object;)Lcom/superwall/sdk/identity/IdentityState;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAliasId ()Ljava/lang/String;
 	public final fun getAppInstalledAtString ()Ljava/lang/String;
@@ -4589,6 +4592,7 @@ public final class com/superwall/sdk/identity/IdentityState {
 	public final fun getPending ()Ljava/util/Set;
 	public final fun getPhase ()Lcom/superwall/sdk/identity/IdentityState$Phase;
 	public final fun getSeed ()I
+	public final fun getSeedAwaitsConfig ()Z
 	public final fun getUserAttributes ()Ljava/util/Map;
 	public final fun getUserId ()Ljava/lang/String;
 	public fun hashCode ()I
@@ -10866,28 +10870,28 @@ public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/Supersc
 	public fun <init> (Ljava/lang/String;)V
 	public fun getEvent ()Ljava/lang/String;
 	public fun getPropertyRequest ()Lcom/superwall/sdk/models/config/ComputedPropertyRequest$ComputedPropertyRequestType;
-	public fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction$HoursSince : com/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction, com/superwall/sdk/paywall/presentation/rule_logic/cel/TimeSince {
 	public fun <init> (Ljava/lang/String;)V
 	public fun getEvent ()Ljava/lang/String;
 	public fun getPropertyRequest ()Lcom/superwall/sdk/models/config/ComputedPropertyRequest$ComputedPropertyRequestType;
-	public fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction$MinutesSince : com/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction, com/superwall/sdk/paywall/presentation/rule_logic/cel/TimeSince {
 	public fun <init> (Ljava/lang/String;)V
 	public fun getEvent ()Ljava/lang/String;
 	public fun getPropertyRequest ()Lcom/superwall/sdk/models/config/ComputedPropertyRequest$ComputedPropertyRequestType;
-	public fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction$MonthsSince : com/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction, com/superwall/sdk/paywall/presentation/rule_logic/cel/TimeSince {
 	public fun <init> (Ljava/lang/String;)V
 	public fun getEvent ()Ljava/lang/String;
 	public fun getPropertyRequest ()Lcom/superwall/sdk/models/config/ComputedPropertyRequest$ComputedPropertyRequestType;
-	public fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction$Names : java/lang/Enum {
@@ -10907,6 +10911,7 @@ public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/Supersc
 	public static final field REVIEW_REQUESTS_IN_WEEK Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction$Names;
 	public static final field REVIEW_REQUESTS_IN_YEAR Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction$Names;
 	public static final field REVIEW_REQUESTS_TOTAL Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction$Names;
+	public static final field YEARS_SINCE Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction$Names;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getRawName ()Ljava/lang/String;
 	public static fun valueOf (Ljava/lang/String;)Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction$Names;
@@ -10931,9 +10936,18 @@ public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/Supersc
 	public final fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction$YearsSince : com/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptExposedFunction, com/superwall/sdk/paywall/presentation/rule_logic/cel/TimeSince {
+	public fun <init> (Ljava/lang/String;)V
+	public fun getEvent ()Ljava/lang/String;
+	public fun getPropertyRequest ()Lcom/superwall/sdk/models/config/ComputedPropertyRequest$ComputedPropertyRequestType;
+	public fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptHostContext : com/superwall/supercel/HostContext {
 	public static final field ComputedProperties Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/SuperscriptHostContext$ComputedProperties;
 	public fun <init> (Lkotlinx/serialization/json/Json;Lcom/superwall/sdk/storage/core_data/CoreDataManager;)V
+	public fun <init> (Lkotlinx/serialization/json/Json;Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;)V
+	public synthetic fun <init> (Lkotlinx/serialization/json/Json;Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun computedProperty (Ljava/lang/String;Ljava/lang/String;Lcom/superwall/supercel/ResultCallback;)V
 	public fun deviceProperty (Ljava/lang/String;Ljava/lang/String;Lcom/superwall/supercel/ResultCallback;)V
 }
@@ -10946,11 +10960,12 @@ public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/Supersc
 public abstract interface class com/superwall/sdk/paywall/presentation/rule_logic/cel/TimeSince {
 	public abstract fun getEvent ()Ljava/lang/String;
 	public abstract fun getPropertyRequest ()Lcom/superwall/sdk/models/config/ComputedPropertyRequest$ComputedPropertyRequestType;
-	public abstract fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun invoke (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/TimeSince$DefaultImpls {
-	public static fun invoke (Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/TimeSince;Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun invoke (Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/TimeSince;Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun invoke$default (Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/TimeSince;Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public abstract class com/superwall/sdk/paywall/presentation/rule_logic/cel/models/CELResult {
@@ -11205,11 +11220,12 @@ public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/models/
 public final class com/superwall/sdk/paywall/presentation/rule_logic/cel/models/PassableValue$IntValue : com/superwall/sdk/paywall/presentation/rule_logic/cel/models/PassableValue {
 	public static final field Companion Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/models/PassableValue$IntValue$Companion;
 	public fun <init> (I)V
-	public final fun component1 ()I
-	public final fun copy (I)Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/models/PassableValue$IntValue;
-	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/models/PassableValue$IntValue;IILjava/lang/Object;)Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/models/PassableValue$IntValue;
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/models/PassableValue$IntValue;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/models/PassableValue$IntValue;JILjava/lang/Object;)Lcom/superwall/sdk/paywall/presentation/rule_logic/cel/models/PassableValue$IntValue;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getValue ()I
+	public final fun getValue ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -13214,12 +13230,14 @@ public class com/superwall/sdk/storage/LocalStorage : com/superwall/sdk/storage/
 	public final fun getDidTrackFirstSeen ()Z
 	public final fun getDidTrackFirstSession ()Z
 	public final fun getNeverCalledStaticConfig ()Z
+	public fun getUnconfirmedAssignments ()Ljava/util/Map;
 	public fun read (Lcom/superwall/sdk/storage/Storable;)Ljava/lang/Object;
 	public final fun recordAppInstall (Lkotlin/jvm/functions/Function2;)V
 	public final fun recordFirstSeenTracked ()V
 	public final fun recordFirstSessionTracked ()V
 	public final fun reset ()V
 	public fun saveConfirmedAssignments (Ljava/util/Map;)V
+	public fun saveUnconfirmedAssignments (Ljava/util/Map;)V
 	public final fun setApiKey (Ljava/lang/String;)V
 	public final fun setDebugKey (Ljava/lang/String;)V
 	public final fun setDidTrackFirstSeen (Z)V
@@ -13312,6 +13330,14 @@ public final class com/superwall/sdk/storage/SearchPathDirectory : java/lang/Enu
 
 public final class com/superwall/sdk/storage/Seed : com/superwall/sdk/storage/Storable {
 	public static final field INSTANCE Lcom/superwall/sdk/storage/Seed;
+	public fun file (Landroid/content/Context;)Ljava/io/File;
+	public fun getDirectory ()Lcom/superwall/sdk/storage/SearchPathDirectory;
+	public fun getKey ()Ljava/lang/String;
+	public fun getSerializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class com/superwall/sdk/storage/SeedAwaitsConfig : com/superwall/sdk/storage/Storable {
+	public static final field INSTANCE Lcom/superwall/sdk/storage/SeedAwaitsConfig;
 	public fun file (Landroid/content/Context;)Ljava/io/File;
 	public fun getDirectory ()Lcom/superwall/sdk/storage/SearchPathDirectory;
 	public fun getKey ()Ljava/lang/String;
@@ -13411,6 +13437,14 @@ public final class com/superwall/sdk/storage/Transactions : com/superwall/sdk/st
 	public fun getSerializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class com/superwall/sdk/storage/UnconfirmedAssignments : com/superwall/sdk/storage/Storable {
+	public static final field INSTANCE Lcom/superwall/sdk/storage/UnconfirmedAssignments;
+	public fun file (Landroid/content/Context;)Ljava/io/File;
+	public fun getDirectory ()Lcom/superwall/sdk/storage/SearchPathDirectory;
+	public fun getKey ()Ljava/lang/String;
+	public fun getSerializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class com/superwall/sdk/storage/UserAttributes : com/superwall/sdk/storage/Storable {
 	public static final field INSTANCE Lcom/superwall/sdk/storage/UserAttributes;
 	public fun file (Landroid/content/Context;)Ljava/io/File;
@@ -13442,6 +13476,7 @@ public final class com/superwall/sdk/storage/core_data/ConvertersKt {
 }
 
 public final class com/superwall/sdk/storage/core_data/CoreDataManager : kotlinx/coroutines/CoroutineScope {
+	public static final field Companion Lcom/superwall/sdk/storage/core_data/CoreDataManager$Companion;
 	public fun <init> (Landroid/content/Context;)V
 	public final fun countEventsByNameInPeriod (Ljava/lang/String;Ljava/util/Date;Ljava/util/Date;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun countTriggerRuleOccurrences (Lcom/superwall/sdk/models/triggers/TriggerRuleOccurrence;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -13452,6 +13487,11 @@ public final class com/superwall/sdk/storage/core_data/CoreDataManager : kotlinx
 	public static synthetic fun save$default (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/triggers/TriggerRuleOccurrence;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 	public final fun saveEventData (Lcom/superwall/sdk/models/events/EventData;Lkotlin/jvm/functions/Function1;)V
 	public static synthetic fun saveEventData$default (Lcom/superwall/sdk/storage/core_data/CoreDataManager;Lcom/superwall/sdk/models/events/EventData;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+}
+
+public final class com/superwall/sdk/storage/core_data/CoreDataManager$Companion {
+	public final fun getUnsavedPlacementNames ()Ljava/util/Set;
+	public final fun isSaved (Ljava/lang/String;)Z
 }
 
 public abstract class com/superwall/sdk/storage/core_data/SuperwallDatabase : androidx/room/RoomDatabase {
