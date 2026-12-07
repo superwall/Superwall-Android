@@ -161,7 +161,58 @@ landscape side bar, then repeat with gesture navigation.
 ### Thread Safety
 - Extensive use of Kotlin Coroutines with proper scoping
 - `IOScope` for network operations, `MainScope` for UI updates
-- Thread-safe operations using single-threaded executors where needed
+- Shared mutable state lives in actors, not behind locks. See "State and concurrency: the actor model" below.
+
+### State and concurrency: the actor model
+
+Identity, config, ad consent, the billing connection, device IP, MMP attribution and the paywall
+cache each keep their state in a `SequentialActor` (`superwall/src/main/java/com/superwall/sdk/misc/primitives/`).
+Code in or around these managers follows these rules. PRs that break them are sent back.
+
+- **No locks.** No `synchronized`, `Mutex`, `ReentrantLock`, lock objects or "claim" flags to
+  coordinate a manager's state. If two callers can race, the decision belongs in an action on the
+  actor's queue, which runs one at a time in dispatch order.
+- **State goes in the state class.** A counter, flag or "in flight" marker that the manager's
+  behaviour depends on is a field of its state (`IdentityState`, `ConfigState`, ...), changed by a
+  reducer. It is not an `AtomicInteger`/`AtomicBoolean`/`@Volatile var` on the manager or its context.
+- **Reducers change state, actions decide.** A `Reducer` (`Updates`) is a pure `(State) -> State`
+  and must be safe to apply at any time: write it so it leaves states it doesn't apply to alone.
+  A `TypedAction` (`Actions`) reads the state, decides, and calls `update(reducer)`.
+- **Never read-then-write outside the queue.** `actor.update(...)` from a caller's thread after
+  reading `actor.state.value` is a race, however it is guarded. Dispatch an action instead.
+- **Slow work leaves the queue.** Requests that can take long go in `sideEffect { }` and report
+  back with `effect(Action)`; the action re-checks the state when it runs, since it may have moved on.
+- **Waiting is on the state.** A caller that needs a transition to have happened uses
+  `immediateUntil(action) { state -> ... }` or `actor.state.first { ... }`; it does not flip the
+  state itself so that it can return synchronously. Such callers are `suspend`.
+- **Queued actions say what they answer.** An action that can be dispatched several times for one
+  event carries what it was dispatched for and does nothing if the state has moved past it
+  (`ConfigState.Actions.RetryFailedFetch(failure)` only fetches while `failure` is still the state).
+- **Dispatch modes.** `effect` queues and returns; `immediate` queues and suspends until the action
+  has finished (inline when already on the queue); `immediateUntil` queues and suspends until the
+  state matches.
+
+Code with no actor (the WebView message handler, `RequestExecutor`) may keep a small lock or
+atomic cell where one already exists, but look first for an existing state holder to put the value in.
+
+### Public API changes
+- Don't add an Android `Context` (or other SDK-internal dependency) to a public method because the
+  implementation happens to need one. Get it from `DependencyContainer`.
+- Extend public classes additively: an optional constructor parameter with `@JvmOverloads` rather
+  than a new overload plus a deprecation. Adding a method to a public `interface`/`fun interface` is a break.
+- `superwall/api/superwall.api` is behind the code and `apiCheck` is not run in CI. Running
+  `./gradlew :superwall:apiDump` regenerates unrelated entries: commit only the lines your change causes.
+- Anything that changes what is stored or sent (attribute keys, storage keys, event params, headers,
+  date formats) must say what happens to an existing install that updates the SDK, and keep sending
+  legacy names where the server or paywalls may still read them.
+
+### Changes and PRs
+- Unreleased changes go under the top heading of `CHANGELOG.md`, which matches `version.env`.
+  Write entries for app developers: what changed for them, not how.
+- Don't reformat code you aren't changing, and don't bulk-run ktlint over existing files.
+- Before pushing to a PR branch, `git fetch` and check whether it moved (contributors and the
+  coverage-badge bot push to it). Merge; don't force-push someone else's branch.
+- When a push changes how something works, update the PR description in the same pass.
 
 ### Network Layer
 - Modular service architecture with retry mechanisms
@@ -185,6 +236,16 @@ landscape side bar, then repeat with gesture navigation.
 - Mock-based testing using MockK
 - Use Given/When/Then DSL (`com/superwall/sdk/utils.kt`)
 - Focus on business logic and data transformations
+- Run with `./gradlew :superwall:testDebugUnitTest` (add `--tests 'com.superwall.sdk.config.*'` to narrow)
+- A fix comes with a test that fails without it. Reducers get direct tests (`ConfigStateReducerTest`, `IdentityStateReducerTest`)
+- Actor tests use the production `SequentialActor` with the manager's interceptors installed
+  (`IdentityPendingInterceptor`, `IdentityPersistenceInterceptor`). Don't assert on state straight
+  after a non-suspending call: wait for it (`actor.state.first { ... }` inside `withTimeout`)
+- An actor on `Dispatchers.Unconfined` (as in `ConfigManagerTest`) runs each action as it is
+  dispatched, so to test several actions queued for one event, dispatch them for the same captured state
+- WebView and renderer behaviour can't be shown with mocks: use a device test in
+  `superwall/src/androidTest`, run with
+  `./gradlew :superwall:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=<fully.qualified.Test>`
 
 ### Integration Tests
 - Located in `app/src/androidTest/`
