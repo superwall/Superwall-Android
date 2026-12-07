@@ -2768,6 +2768,7 @@ public class com/superwall/sdk/config/ConfigManager : com/superwall/sdk/config/C
 	public fun delete (Lcom/superwall/sdk/storage/Storable;)V
 	public fun effect (Lcom/superwall/sdk/misc/primitives/TypedAction;)V
 	public final fun fetchConfiguration (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun fetchConfigurationIfFailed (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getActor ()Lcom/superwall/sdk/misc/primitives/StateActor;
 	public fun getAssignments ()Lcom/superwall/sdk/config/Assignments;
 	public final fun getAssignments (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -2818,12 +2819,12 @@ public abstract class com/superwall/sdk/config/ConfigState {
 }
 
 public final class com/superwall/sdk/config/ConfigState$Failed : com/superwall/sdk/config/ConfigState {
-	public fun <init> (Ljava/lang/Throwable;I)V
-	public synthetic fun <init> (Ljava/lang/Throwable;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/Throwable;II)V
+	public synthetic fun <init> (Ljava/lang/Throwable;IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/Throwable;
 	public final fun component2 ()I
-	public final fun copy (Ljava/lang/Throwable;I)Lcom/superwall/sdk/config/ConfigState$Failed;
-	public static synthetic fun copy$default (Lcom/superwall/sdk/config/ConfigState$Failed;Ljava/lang/Throwable;IILjava/lang/Object;)Lcom/superwall/sdk/config/ConfigState$Failed;
+	public final fun copy (Ljava/lang/Throwable;II)Lcom/superwall/sdk/config/ConfigState$Failed;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/config/ConfigState$Failed;Ljava/lang/Throwable;IIILjava/lang/Object;)Lcom/superwall/sdk/config/ConfigState$Failed;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getRetryCount ()I
 	public final fun getThrowable ()Ljava/lang/Throwable;
@@ -2836,11 +2837,11 @@ public final class com/superwall/sdk/config/ConfigState$None : com/superwall/sdk
 }
 
 public final class com/superwall/sdk/config/ConfigState$Retrieved : com/superwall/sdk/config/ConfigState {
-	public fun <init> (Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;)V
-	public synthetic fun <init> (Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;I)V
+	public synthetic fun <init> (Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lcom/superwall/sdk/models/config/Config;
-	public final fun copy (Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;)Lcom/superwall/sdk/config/ConfigState$Retrieved;
-	public static synthetic fun copy$default (Lcom/superwall/sdk/config/ConfigState$Retrieved;Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;ILjava/lang/Object;)Lcom/superwall/sdk/config/ConfigState$Retrieved;
+	public final fun copy (Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;I)Lcom/superwall/sdk/config/ConfigState$Retrieved;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/config/ConfigState$Retrieved;Lcom/superwall/sdk/models/config/Config;ZLjava/lang/Boolean;IILjava/lang/Object;)Lcom/superwall/sdk/config/ConfigState$Retrieved;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getConfig ()Lcom/superwall/sdk/models/config/Config;
 	public fun hashCode ()I
@@ -2852,7 +2853,14 @@ public final class com/superwall/sdk/config/ConfigState$Retrieving : com/superwa
 }
 
 public final class com/superwall/sdk/config/ConfigState$Retrying : com/superwall/sdk/config/ConfigState {
-	public static final field INSTANCE Lcom/superwall/sdk/config/ConfigState$Retrying;
+	public fun <init> ()V
+	public fun <init> (I)V
+	public synthetic fun <init> (IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun copy (I)Lcom/superwall/sdk/config/ConfigState$Retrying;
+	public static synthetic fun copy$default (Lcom/superwall/sdk/config/ConfigState$Retrying;IILjava/lang/Object;)Lcom/superwall/sdk/config/ConfigState$Retrying;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class com/superwall/sdk/config/PaywallPreload {

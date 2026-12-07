@@ -93,16 +93,13 @@ internal suspend fun waitForEntitlementsAndConfig(
 ) {
     val configManager = dependencyContainer.configManager
     val configState = configManager.configState
-    // Read before the retry below is dispatched: it can move the state on from Failed before
-    // the wait starts, and then this request would wait through the retry's fetch.
+    // A config that failed to load is fetched again now, as on iOS, and waited for. This returns
+    // once the state has left that failure, so the count read next doesn't include it: if the new
+    // fetch fails too, the count passes it, or the state reads Failed, and the wait ends with 104.
+    configManager.fetchConfigurationIfFailed()
     val failuresAtStart = configManager.configFailureCount()
-    val failedAtStart = configState.value as? ConfigState.Failed
-
-    // A failed config is tried again for the next presentation; this one still fails at once.
-    configManager.retryIfFailed()
 
     try {
-        if (failedAtStart != null) throw failedAtStart.throwable
         configState.awaitConfigOrThrow(
             failures = configManager.configFailures,
             failureCount = configManager::configFailureCount,

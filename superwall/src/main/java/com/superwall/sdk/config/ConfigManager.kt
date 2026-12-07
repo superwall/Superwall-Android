@@ -111,14 +111,21 @@ open class ConfigManager(
     internal val configurationStatus: Flow<ConfigurationStatus>
         get() = configState.map { it.toConfigurationStatus() }.distinctUntilChanged()
 
+    /**
+     * The current config, or null while it's being fetched or after the fetch failed. Reading it
+     * while the fetch failed starts another one in the background.
+     */
     val config: Config?
         get() {
             val current = actor.state.value
             if (current is ConfigState.Failed) {
-                effect(ConfigState.Actions.RetryFailedFetch)
+                effect(ConfigState.Actions.RetryFailedFetch(current))
             }
             return current.getConfig()
         }
+
+    /** How many times the last config request was retried. Sent as `X-Retry-Count`. */
+    internal val configRetryCount: Int get() = actor.state.value.requestRetryCount
 
     val hasConfig: Flow<Config> =
         actor.state
@@ -143,6 +150,19 @@ open class ConfigManager(
         val current = actor.state.value
         if (current is ConfigState.Retrieving || current is ConfigState.Retrying) return
         immediate(ConfigState.Actions.FetchConfig)
+    }
+
+    /**
+     * Fetches the config again if the last fetch failed, as iOS does. Called when the app
+     * returns to the foreground and when `register` needs the config, so a temporary outage at
+     * launch doesn't leave the SDK without a config until the app restarts.
+     *
+     * The retry runs on the actor, and this returns once it has moved the state on from the
+     * failure, so a caller can wait on the fetch straight away.
+     */
+    suspend fun fetchConfigurationIfFailed() {
+        val failure = actor.state.value as? ConfigState.Failed ?: return
+        immediateUntil(ConfigState.Actions.RetryFailedFetch(failure)) { it != failure }
     }
 
     // Sync on caller for the mutation; preload follow-up goes through the actor.
@@ -210,17 +230,10 @@ open class ConfigManager(
         immediate(ConfigState.Actions.PreloadByNames(eventNames))
     }
 
-    /** A presentation while the config is failed fetches it again, in the background. */
-    internal fun retryIfFailed() {
-        if (actor.state.value is ConfigState.Failed) {
-            effect(ConfigState.Actions.RetryFailedFetch)
-        }
-    }
-
     internal suspend fun refreshConfiguration(force: Boolean = false) {
         // A config that is still failed is fetched again by a new session too.
-        if (actor.state.value is ConfigState.Failed) {
-            immediate(ConfigState.Actions.RetryFailedFetch)
+        (actor.state.value as? ConfigState.Failed)?.let { failure ->
+            immediate(ConfigState.Actions.RetryFailedFetch(failure))
             return
         }
         if (actor.state.value.getConfig() == null) return

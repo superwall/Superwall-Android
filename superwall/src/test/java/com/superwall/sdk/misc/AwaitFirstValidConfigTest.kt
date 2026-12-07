@@ -52,7 +52,7 @@ class AwaitFirstValidConfigTest {
         assertTrue("awaiter still active after Failed", resultJob.isActive)
 
         // Retry path lands on Retrieved — awaiter resumes with that config.
-        state.value = ConfigState.Retrying
+        state.value = ConfigState.Retrying()
         state.value = ConfigState.Retrieved(laterConfig)
         resultJob.join()
         assertTrue("awaiter completed on Retrieved", resultJob.isCompleted)
@@ -64,7 +64,7 @@ class AwaitFirstValidConfigTest {
             flowOf(
                 ConfigState.None,
                 ConfigState.Retrieving,
-                ConfigState.Retrying,
+                ConfigState.Retrying(),
                 ConfigState.Retrieved(stubConfig),
             )
 

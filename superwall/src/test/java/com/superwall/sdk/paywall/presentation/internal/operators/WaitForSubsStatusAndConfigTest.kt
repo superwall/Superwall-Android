@@ -336,14 +336,35 @@ class WaitForSubsStatusAndConfigTest {
         }
 
     @Test
-    fun `a register made while config is failed fails at once`() =
+    fun `a register made while config is failed fetches it again and waits, as on iOS`() =
         runTest {
             val manager = configManager(ConfigState.Failed(IllegalStateException("offline"), retryCount = 1))
             val wait = startWait(manager)
             runCurrent()
 
+            assertFalse(wait.isCompleted, "the register gave up on the failure instead of fetching config again")
+            assertFalse(manager.configState.value is ConfigState.Failed, "the failed config wasn't fetched again")
+
+            manager.actor.update(ConfigState.Updates.SetRetrieved(Config.stub()))
+            runCurrent()
+            assertEquals("ok", wait.await())
+        }
+
+    @Test
+    fun `a register made while config is failed ends with no_config when the new fetch fails too`() =
+        runTest {
+            val manager = configManager(ConfigState.Failed(IllegalStateException("offline"), retryCount = 1))
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted)
+
+            // The new fetch fails, and its own retry starts before the register reads the state.
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("still offline"), retryCount = 2))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            runCurrent()
+
+            assertTrue(wait.isCompleted, "the register waits through the next fetch too")
             assertEquals("no_config", wait.await())
-            assertEquals(0L, currentTime)
         }
 
     @Test
