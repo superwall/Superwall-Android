@@ -4,8 +4,12 @@ import com.superwall.sdk.Given
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
 import com.superwall.sdk.analytics.internal.track
+import com.superwall.sdk.config.ConfigManager
 import com.superwall.sdk.config.ConfigState
+import com.superwall.sdk.config.options.SuperwallOptions
 import com.superwall.sdk.dependencies.DependencyContainer
+import com.superwall.sdk.misc.IOScope
+import com.superwall.sdk.misc.primitives.SequentialActor
 import com.superwall.sdk.models.config.Config
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.models.events.EventData
@@ -20,16 +24,23 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -252,4 +263,190 @@ class WaitForSubsStatusAndConfigTest {
         assertEquals("ok", outcome.reason)
         assertEquals(4_000L, outcome.elapsedMs)
     }
+
+    // -----------------------------------------------------------------------
+    // A failed fetch retried at once: ConfigManager's own state, not a stand-in
+    // -----------------------------------------------------------------------
+
+    /** A ConfigManager whose actor runs on the test's scheduler; its fetches never run here. */
+    private fun TestScope.configManager(initial: ConfigState): ConfigManager =
+        ConfigManager(
+            context = mockk(relaxed = true),
+            storeManager = mockk(relaxed = true),
+            entitlements = mockk(relaxed = true),
+            storage = mockk(relaxed = true),
+            network = mockk(relaxed = true),
+            deviceHelper = mockk(relaxed = true),
+            options = SuperwallOptions(),
+            paywallManager = mockk(relaxed = true),
+            webPaywallRedeemer = { mockk(relaxed = true) },
+            factory = mockk(relaxed = true),
+            assignments = mockk(relaxed = true),
+            paywallPreload = mockk(relaxed = true),
+            ioScope = IOScope(backgroundScope.coroutineContext),
+            tracker = {},
+            actor = SequentialActor(initial, backgroundScope),
+        )
+
+    /** Starts a register's wait on [manager]'s config, with the status already known. */
+    private fun TestScope.startWait(manager: ConfigManager): Deferred<String> {
+        val dependencyContainer = mockk<DependencyContainer>(relaxed = true)
+        every { dependencyContainer.configManager } returns manager
+        val identityManager = mockk<com.superwall.sdk.identity.IdentityManager>(relaxed = true)
+        coEvery { identityManager.awaitLatestIdentity() } returns mockk(relaxed = true)
+        every { dependencyContainer.identityManager } returns identityManager
+        val request =
+            PresentationRequest(
+                presentationInfo = PresentationInfo.ExplicitTrigger(EventData.stub()),
+                flags =
+                    PresentationRequest.Flags(
+                        isDebuggerLaunched = false,
+                        entitlements = MutableStateFlow<SubscriptionStatus?>(SubscriptionStatus.Inactive),
+                        isPaywallPresented = false,
+                        type = PresentationRequestType.Presentation,
+                    ),
+            )
+        return async {
+            try {
+                waitForEntitlementsAndConfig(request, paywallStatePublisher = null, dependencyContainer = dependencyContainer)
+                "ok"
+            } catch (e: PaywallPresentationRequestStatusReason) {
+                e.description
+            }
+        }
+    }
+
+    @Test
+    fun `a fetch that fails while the register waits ends the wait even when its retry starts at once`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted)
+
+            // What HandleFetchFailure does on a first failure: Failed, then the retry's fetch
+            // sets Retrieving, both before the waiting register gets to read the state.
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            runCurrent()
+
+            assertTrue(wait.isCompleted, "the register still waits, through the retry's whole fetch")
+            assertEquals("no_config", wait.await())
+            assertEquals(0L, currentTime)
+        }
+
+    @Test
+    fun `a register made while config is failed fails at once`() =
+        runTest {
+            val manager = configManager(ConfigState.Failed(IllegalStateException("offline"), retryCount = 1))
+            val wait = startWait(manager)
+            runCurrent()
+
+            assertEquals("no_config", wait.await())
+            assertEquals(0L, currentTime)
+        }
+
+    @Test
+    fun `a failure from before the register waits for the retry in flight, which brings config`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            // The first fetch failed and its retry started before this register was made.
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted, "a failure from before the wait, with the state no longer Failed, ends nothing")
+
+            manager.actor.update(ConfigState.Updates.SetRetrieved(Config.stub()))
+            runCurrent()
+            assertEquals("ok", wait.await())
+        }
+
+    @Test
+    fun `a failure from before the register waits for the retry in flight, which fails`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted)
+
+            // The retry fails, and something has already started another fetch.
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 2))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            runCurrent()
+            assertTrue(wait.isCompleted, "the register still waits, through the next fetch")
+            assertEquals("no_config", wait.await())
+        }
+
+    @Test
+    fun `config that arrives after a counted failure wins, with no yield between`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted)
+
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            manager.actor.update(ConfigState.Updates.SetRetrieved(Config.stub()))
+            runCurrent()
+
+            assertEquals("ok", wait.await())
+        }
+
+    @Test
+    fun `a cancelled wait stops collecting and later failures do not reach it`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            val wait = startWait(manager)
+            runCurrent()
+            wait.cancel()
+            runCurrent()
+            assertTrue(wait.isCancelled)
+
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            runCurrent()
+            assertEquals(1, manager.configFailureCount())
+        }
+
+    @Test
+    fun `a stale state processed after the count rose does not hide a config that is here`() =
+        runTest {
+            // The state collector has queued Retrieving; before the waiter reads it, a fetch
+            // fails and its retry brings config. The waiter must not report no_config.
+            val state = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
+            var count = 0
+            val failures =
+                flow {
+                    emit(count)
+                    count = 1
+                    state.value = ConfigState.Retrieved(Config.stub())
+                    emit(count)
+                }
+            state.awaitConfigOrThrow(
+                failures = failures,
+                failureCount = { count },
+                lastFailure = { IllegalStateException("offline") },
+                failuresAtStart = 0,
+            )
+        }
+
+    @Test
+    fun `two registers waiting at once both end on one failure`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            val first = startWait(manager)
+            val second = startWait(manager)
+            runCurrent()
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            runCurrent()
+            assertTrue(first.isCompleted && second.isCompleted, "a register still waits, through the retry's whole fetch")
+            assertEquals("no_config", first.await())
+            assertEquals("no_config", second.await())
+        }
 }
