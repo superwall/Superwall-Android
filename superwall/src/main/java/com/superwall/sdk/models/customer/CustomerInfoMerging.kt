@@ -10,7 +10,8 @@ import com.superwall.sdk.models.product.Store
  *   transaction already in the list has its `transactionId`, so the device copy wins a clash.
  *   Both lists are sorted by purchase date.
  * - Entitlements sharing an id are merged with the priority rules of
- *   [EntitlementPriorityComparator], and the result is sorted by id.
+ *   [EntitlementPriorityComparator], and the result is sorted by id, in Unicode code point
+ *   order as on iOS.
  * - The result is a placeholder only while both sides are.
  *
  * @param other The CustomerInfo from web2app endpoints containing web purchases/redemptions
@@ -31,7 +32,7 @@ fun CustomerInfo.merge(other: CustomerInfo): CustomerInfo {
         mergeEntitlements(
             this.entitlements,
             other.entitlements,
-        ).sortedBy { it.id }
+        ).sortedById()
 
     // Prefer device userId over web userId
     // Device user ID takes precedence when both are non-blank
@@ -51,6 +52,30 @@ fun CustomerInfo.merge(other: CustomerInfo): CustomerInfo {
         // is real data, so it isn't a placeholder.
         isPlaceholder = this.isPlaceholder && other.isPlaceholder,
     )
+}
+
+/**
+ * These entitlements sorted by id in Unicode code point order, as iOS sorts them. Kotlin's
+ * `String.compareTo` compares UTF-16 code units, which puts an id starting with a character
+ * outside the Basic Multilingual Plane (an emoji, say) before one starting with U+E000–U+FFFF.
+ */
+internal fun List<Entitlement>.sortedById(): List<Entitlement> = sortedWith { a, b -> compareByCodePoint(a.id, b.id) }
+
+/** Compares two strings by Unicode code point, not by UTF-16 code unit. */
+internal fun compareByCodePoint(
+    a: String,
+    b: String,
+): Int {
+    var i = 0
+    var j = 0
+    while (i < a.length && j < b.length) {
+        val ca = a.codePointAt(i)
+        val cb = b.codePointAt(j)
+        if (ca != cb) return ca.compareTo(cb)
+        i += Character.charCount(ca)
+        j += Character.charCount(cb)
+    }
+    return (a.length - i).compareTo(b.length - j)
 }
 
 /** This list, then each of [others] whose key no item already in the list has. */

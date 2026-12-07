@@ -760,4 +760,33 @@ class CustomerInfoMergingTest {
         assertEquals(listOf("alpha", "mid", "zeta"), merged.entitlements.map { it.id })
         assertEquals(listOf(Store.STRIPE, Store.APP_STORE), merged.subscriptions.map { it.store })
     }
+
+    @Test
+    fun `merge sorts entitlement ids by code point, as iOS does`() {
+        // U+1F600 is a surrogate pair in UTF-16 (D83D DE00), so a UTF-16 comparison puts it
+        // before U+E000; by code point it comes after.
+        val emoji = "\uD83D\uDE00"
+        val privateUse = "\uE000"
+        val deviceInfo =
+            CustomerInfo(
+                subscriptions = emptyList(),
+                nonSubscriptions = emptyList(),
+                entitlements = listOf(Entitlement(emoji), Entitlement("pro")),
+                isPlaceholder = false,
+            )
+        val webInfo = deviceInfo.copy(entitlements = listOf(Entitlement(privateUse), Entitlement("")))
+
+        val merged = deviceInfo.merge(webInfo)
+
+        assertEquals(listOf("", "pro", privateUse, emoji), merged.entitlements.map { it.id })
+    }
+
+    @Test
+    fun `compareByCodePoint orders by code point and a prefix first`() {
+        assertTrue(compareByCodePoint("\uE000", "\uD83D\uDE00") < 0)
+        assertTrue(compareByCodePoint("a", "ab") < 0)
+        assertTrue(compareByCodePoint("ab", "a") > 0)
+        assertEquals(0, compareByCodePoint("\uD83D\uDE00x", "\uD83D\uDE00x"))
+        assertTrue(compareByCodePoint("", "a") < 0)
+    }
 }
