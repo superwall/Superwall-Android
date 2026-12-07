@@ -402,6 +402,26 @@ class PaywallMessageHandler(
                     pass(SuperwallEvents.RestoreFail.rawName, paywall)
                 }
 
+            is PaywallMessage.RestoreStart ->
+                ioScope.launch {
+                    pass(SuperwallEvents.RestoreStart.rawName, paywall)
+                }
+
+            is PaywallMessage.RestoreComplete ->
+                ioScope.launch {
+                    pass(SuperwallEvents.RestoreComplete.rawName, paywall)
+                }
+
+            is PaywallMessage.TransactionFail ->
+                ioScope.launch {
+                    pass(SuperwallEvents.TransactionFail.rawName, paywall)
+                }
+
+            is PaywallMessage.TransactionRestore ->
+                ioScope.launch {
+                    pass(SuperwallEvents.TransactionRestore.rawName, paywall)
+                }
+
             is PaywallMessage.RequestReview -> handleRequestReview(message)
 
             is PaywallMessage.TransactionStart -> {

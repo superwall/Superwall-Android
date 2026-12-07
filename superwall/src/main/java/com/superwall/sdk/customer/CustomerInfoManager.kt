@@ -97,14 +97,9 @@ class CustomerInfoManager(
                             "Web: ${webInfo.subscriptions.size} subs",
                 )
 
-                // Merge with optimization: skip merge if one source is blank
-                merged =
-                    when {
-                        deviceInfo.isPlaceholder && webInfo.isPlaceholder -> CustomerInfo.empty()
-                        deviceInfo.isPlaceholder -> webInfo
-                        webInfo.isPlaceholder -> deviceInfo
-                        else -> deviceInfo.merge(webInfo) // Apply priority-based merging
-                    }
+                // Always merge, as iOS does: a side that hasn't loaded is empty, and the result
+                // is a placeholder only while neither side has loaded.
+                merged = deviceInfo.merge(webInfo)
 
                 Logger.debug(
                     logLevel = LogLevel.debug,

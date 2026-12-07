@@ -193,22 +193,40 @@ internal object TransactionAnalytics {
         paywallInfo: PaywallInfo,
     ) = InternalSuperwallEvent.Restore(InternalSuperwallEvent.Restore.State.Failure(message), paywallInfo)
 
-    /** The message logged and tracked when a restore does not leave the user entitled. */
+    /** A restore the app started, outside a paywall, that went through. */
+    fun restoredExternally(
+        observesPurchases: Boolean,
+        demand: Demand,
+    ) = InternalSuperwallEvent.Transaction(
+        state = InternalSuperwallEvent.Transaction.State.Restore(RestoreType.ViaRestore),
+        paywallInfo = PaywallInfo.empty(),
+        product = null,
+        model = null,
+        source = TransactionSource.EXTERNAL,
+        isObserved = observesPurchases,
+        demandScore = demand.score,
+        demandTier = demand.tier,
+    )
+
+    /**
+     * The message logged and tracked when a restore does not leave the user entitled, worded as
+     * on iOS. The original error is added only when there is one.
+     */
     fun restoreFailureMessage(
         restorationResult: RestorationResult,
         hasEntitlements: Boolean,
     ): String {
-        val hasRestored = restorationResult is RestorationResult.Restored
-        val detail =
-            if (hasRestored && !hasEntitlements) {
-                " The user's subscription status is \"inactive\", but the restoration result is \"restored\"." +
-                    " Ensure the subscription status is active before confirming successful restoration."
-            } else {
-                " Original restoration error message: ${
-                    (restorationResult as? RestorationResult.Failed)?.error?.localizedMessage
-                }"
-            }
-        return "Transactions Failed to Restore.$detail"
+        var message = "Transactions Failed to Restore."
+        if (restorationResult is RestorationResult.Restored && !hasEntitlements) {
+            message += " The restoration result is \"restored\" but there are no active " +
+                "entitlements. Ensure the active entitlements are set before confirming " +
+                "successful restoration."
+        }
+        val error = (restorationResult as? RestorationResult.Failed)?.error
+        if (error != null) {
+            message += " Original restoration error message: ${error.localizedMessage}"
+        }
+        return message
     }
 
     const val PENDING_MESSAGE = "Needs parental approval"

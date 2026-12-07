@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Произошла ошибка</string>
+    <string name="superwall_purchase_pending_title">Ожидание одобрения</string>
+    <string name="superwall_purchase_pending_message">Спасибо! Эта покупка ожидает одобрения вашего родителя. Пожалуйста, попробуйте снова после одобрения.</string>
+    <string name="superwall_restore_web_has_subs_title">Восстановить через веб?</string>
+    <string name="superwall_restore_web_has_subs_message">Ваши подписки Play Store были восстановлены. Хотите проверить наличие других в интернете?</string>
+    <string name="superwall_restore_web_no_subs_title">Подписка не найдена</string>
+    <string name="superwall_restore_web_no_subs_message">Подписка Play Store не найдена. Хотите проверить в интернете?</string>
+    <string name="superwall_restore_web_action_yes">Да</string>
+    <string name="superwall_restore_web_action_cancel">Отмена</string>
+</resources>

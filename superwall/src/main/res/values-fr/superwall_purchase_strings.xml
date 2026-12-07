@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Une erreur est survenue</string>
+    <string name="superwall_purchase_pending_title">En attente d\'approbation</string>
+    <string name="superwall_purchase_pending_message">Merci ! Cet achat est en attente d\'approbation de votre parent. Veuillez réessayer une fois qu\'il sera approuvé.</string>
+    <string name="superwall_restore_web_has_subs_title">Restaurer via le web ?</string>
+    <string name="superwall_restore_web_has_subs_message">Vos abonnements Play Store ont été restaurés. Souhaitez-vous vérifier sur le web ?</string>
+    <string name="superwall_restore_web_no_subs_title">Aucun abonnement trouvé</string>
+    <string name="superwall_restore_web_no_subs_message">Aucun abonnement Play Store trouvé. Souhaitez-vous vérifier sur le web ?</string>
+    <string name="superwall_restore_web_action_yes">Oui</string>
+    <string name="superwall_restore_web_action_cancel">Annuler</string>
+</resources>
