@@ -261,7 +261,7 @@ class TransactionAnalyticsTest {
                     )
                 Then("each names its cause") {
                     assertTrue(restoredInactive.startsWith("Transactions Failed to Restore."))
-                    assertTrue(restoredInactive.contains("subscription status is \"inactive\""))
+                    assertTrue(restoredInactive.contains("there are no active entitlements"))
                     assertTrue(failed.endsWith("Original restoration error message: network"))
                 }
             }

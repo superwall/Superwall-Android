@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Prišlo je do napake</string>
+    <string name="superwall_purchase_pending_title">Čakanje na odobritev</string>
+    <string name="superwall_purchase_pending_message">Hvala! Ta nakup čaka na odobritev vašega starša. Poskusite znova, ko bo odobren.</string>
+    <string name="superwall_restore_web_has_subs_title">Obnoviti prek spleta?</string>
+    <string name="superwall_restore_web_has_subs_message">Vaše naročnine iz Play Store so bile obnovljene. Želite preveriti še na spletu?</string>
+    <string name="superwall_restore_web_no_subs_title">Naročnina ni najdena</string>
+    <string name="superwall_restore_web_no_subs_message">Naročnina iz Play Store ni bila najdena. Želite preveriti na spletu?</string>
+    <string name="superwall_restore_web_action_yes">Da</string>
+    <string name="superwall_restore_web_action_cancel">Prekliči</string>
+</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Παρουσιάστηκε σφάλμα</string>
+    <string name="superwall_purchase_pending_title">Αναμονή για έγκριση</string>
+    <string name="superwall_purchase_pending_message">Ευχαριστούμε! Αυτή η αγορά εκκρεμεί έγκριση από τον γονέα σας. Παρακαλούμε δοκιμάστε ξανά μόλις εγκριθεί.</string>
+    <string name="superwall_restore_web_has_subs_title">Επαναφορά μέσω διαδικτύου;</string>
+    <string name="superwall_restore_web_has_subs_message">Οι συνδρομές σας στο Play Store επαναφέρθηκαν. Θέλετε να ελέγξετε για περισσότερες στο διαδίκτυο;</string>
+    <string name="superwall_restore_web_no_subs_title">Δεν βρέθηκε συνδρομή</string>
+    <string name="superwall_restore_web_no_subs_message">Δεν βρέθηκε συνδρομή στο Play Store. Θέλετε να ελέγξετε στο διαδίκτυο;</string>
+    <string name="superwall_restore_web_action_yes">Ναι</string>
+    <string name="superwall_restore_web_action_cancel">Ακύρωση</string>
+</resources>

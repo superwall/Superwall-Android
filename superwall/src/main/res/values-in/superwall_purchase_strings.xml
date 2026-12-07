@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Terjadi kesalahan</string>
+    <string name="superwall_purchase_pending_title">Menunggu Persetujuan</string>
+    <string name="superwall_purchase_pending_message">Terima kasih! Pembelian ini menunggu persetujuan dari orang tua Anda. Silakan coba lagi setelah disetujui.</string>
+    <string name="superwall_restore_web_has_subs_title">Pulihkan melalui web?</string>
+    <string name="superwall_restore_web_has_subs_message">Langganan Play Store Anda telah dipulihkan. Apakah Anda ingin memeriksa lainnya di web?</string>
+    <string name="superwall_restore_web_no_subs_title">Langganan Tidak Ditemukan</string>
+    <string name="superwall_restore_web_no_subs_message">Langganan Play Store tidak ditemukan. Apakah Anda ingin memeriksa di web?</string>
+    <string name="superwall_restore_web_action_yes">Ya</string>
+    <string name="superwall_restore_web_action_cancel">Batal</string>
+</resources>

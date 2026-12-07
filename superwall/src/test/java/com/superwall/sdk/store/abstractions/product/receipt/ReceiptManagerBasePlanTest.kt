@@ -154,6 +154,26 @@ class ReceiptManagerBasePlanTest {
         }
 
     @Test
+    fun `a user with no purchases gets real customer info, not a placeholder`() =
+        runTest {
+            Given("Play reports no purchases") {
+                val storage = FakeStorage()
+                val manager = receiptManager(storage, billing { emptyList() })
+
+                When("purchases are loaded") {
+                    manager.loadPurchases(twoBasePlans)
+
+                    // A placeholder means "not loaded yet", and would tell a new user no trial is available.
+                    Then("the device customer info is empty and not a placeholder") {
+                        val info = storage.read(LatestDeviceCustomerInfo)!!
+                        assertTrue(info.subscriptions.isEmpty())
+                        assertEquals(false, info.isPlaceholder)
+                    }
+                }
+            }
+        }
+
+    @Test
     fun `the plan bought survives an app restart`() =
         runTest {
             Given("monthly was bought in a previous session") {
