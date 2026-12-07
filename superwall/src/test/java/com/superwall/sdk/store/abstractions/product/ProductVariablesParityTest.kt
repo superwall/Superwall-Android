@@ -11,11 +11,13 @@ import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.math.BigDecimal
 import java.text.DateFormat
 import java.util.Calendar
+import java.util.Currency
 import java.util.Locale
 
 /**
@@ -96,12 +98,50 @@ class ProductVariablesParityTest {
         assertEquals("$9.99", attributes["monthlyPrice"])
     }
 
+    // A code the platform does not know is never shown as another currency (a price of XYZ 9.99
+    // read "$9.99"). On the JVM, java.util.Currency rejects any code outside ISO 4217, so XYZ
+    // takes this path here. On a device, Android's ICU accepts any three ASCII letters, so XYZ
+    // formats as a currency of its own there ("XYZ 9.99") and only a code like ZZ9 takes it.
     @Test
-    fun invalid_or_empty_currency_does_not_throw() {
-        for (code in listOf("XYZ", "")) {
+    fun unknown_or_empty_currency_is_not_shown_as_another_currency() {
+        for (code in listOf("XYZ", "ZZ9")) {
             val attributes = apiProduct(price = """{"amount":999,"currency":"$code"}""").attributes
-            assertEquals("$9.99", attributes["price"])
+            for (key in listOf("price", "monthlyPrice", "yearlyPrice")) {
+                val text = attributes[key]!!
+                assertFalse("$key for $code: $text", text.contains("$"))
+                assertTrue("$key for $code: $text", text.startsWith(code))
+            }
+            assertEquals("$code\u00A09.99", attributes["price"])
+            assertEquals(code, attributes["currencySymbol"])
+            assertEquals(code, attributes["currencyCode"])
         }
+        val empty = apiProduct(price = """{"amount":999,"currency":""}""").attributes
+        assertEquals("9.99", empty["price"])
+        assertEquals("", empty["currencySymbol"])
+    }
+
+    // On API 23, Currency.getInstance reads only the first three characters, so "EURO" is taken
+    // for EUR. That lookup stands in here, since the JVM rejects "EURO": a code that isn't three
+    // characters never reaches the platform's lookup and is never shown as another currency.
+    @Test
+    fun code_that_is_not_three_characters_is_never_read_as_a_currency() {
+        val jvm = platformCurrency
+        platformCurrency = { code -> Currency.getInstance(code.take(3)) }
+        try {
+            val attributes = apiProduct(price = """{"amount":999,"currency":"EURO"}""").attributes
+            assertEquals("EURO\u00A09.99", attributes["price"])
+            assertEquals("EURO", attributes["currencySymbol"])
+        } finally {
+            platformCurrency = jvm
+        }
+    }
+
+    @Test
+    fun lowercase_real_currency_keeps_its_symbol() {
+        val attributes = apiProduct(price = """{"amount":999,"currency":"eur"}""").attributes
+        assertEquals("€9.99", attributes["price"])
+        assertEquals("€", attributes["currencySymbol"])
+        assertEquals("EUR", attributes["currencyCode"])
     }
 
     // products-2: the decimal places follow the currency, not the device locale.
