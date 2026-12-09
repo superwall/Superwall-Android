@@ -172,6 +172,13 @@ class PaywallBridgeIosParityTest {
                     "https://Bücher.de/" to "https://xn--bcher-kva.de/",
                     "https://例え。jp/" to "https://xn--r8jz45g.jp/",
                     "https://faß.de:8080/p?q=ß#ß" to "https://xn--fa-hia.de:8080/p?q=%C3%9F#%C3%9F",
+                    // A deviation character next to letters that plain lowercasing maps differently
+                    // from UTS #46. Expected values are what a WHATWG URL parser gives.
+                    "https://\u0130ß.de/" to "https://xn--i-qfa96n.de/",
+                    "https://\uFF26\uFF41ß.de/" to "https://xn--fa-hia.de/",
+                    "https://\u338Fß.de/" to "https://xn--kg-hia.de/",
+                    "https://\u212Bß.de/" to "https://xn--zcal.de/",
+                    "https://ΒΌΛΟΣß.gr/" to "https://xn--zca95l1aqu5c.gr/",
                 )
 
             When("they are parsed") {

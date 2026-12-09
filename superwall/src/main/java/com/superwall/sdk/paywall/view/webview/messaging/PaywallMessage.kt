@@ -453,7 +453,7 @@ private fun withAsciiHost(raw: String): String {
  *
  * `IDN.toASCII` implements IDNA 2003, which maps the four "deviation" characters away:
  * `faß.de` becomes `fass.de`, a different domain. A label holding one of them is
- * lowercased, normalized and punycode-encoded as it is, so `faß.de` becomes
+ * mapped (see [nonTransitionalLabel]) and punycode-encoded as it is, so `faß.de` becomes
  * `xn--fa-hia.de` and `βόλος.gr` becomes `xn--nxasmm1c.gr`, as on iOS. Other labels go
  * through `IDN.toASCII`, which agrees with UTS #46 for them.
  */
@@ -473,18 +473,27 @@ internal fun asciiHostName(host: String): String? {
 private val IDNA_DEVIATIONS = setOf('\u00DF', '\u03C2', '\u200C', '\u200D')
 
 /**
- * Lowercases [label] code point by code point (so a final capital sigma becomes σ, as UTS #46
- * maps it, not the contextual ς `String.lowercase` gives) and composes it (NFC).
+ * [label] as UTS #46 maps it before encoding: compatibility forms folded (a full-width `Ｆ`
+ * becomes `f`), lowercased and composed.
+ *
+ * It is lowercased code point by code point, so a final capital sigma becomes σ, as UTS #46
+ * maps it, not the contextual ς `String.lowercase` gives. Two letters don't lowercase to what
+ * UTS #46 maps them to: `İ` keeps its dot (`i` + U+0307) and `ẞ` becomes `ss`.
  */
 private fun nonTransitionalLabel(label: String): String {
+    val compatible = java.text.Normalizer.normalize(label, java.text.Normalizer.Form.NFKC)
     val lowered = StringBuilder()
     var index = 0
-    while (index < label.length) {
-        val codePoint = label.codePointAt(index)
-        lowered.appendCodePoint(Character.toLowerCase(codePoint))
+    while (index < compatible.length) {
+        val codePoint = compatible.codePointAt(index)
+        when (codePoint) {
+            0x0130 -> lowered.append("i\u0307")
+            0x1E9E -> lowered.append("ss")
+            else -> lowered.appendCodePoint(Character.toLowerCase(codePoint))
+        }
         index += Character.charCount(codePoint)
     }
-    return java.text.Normalizer.normalize(lowered, java.text.Normalizer.Form.NFC)
+    return java.text.Normalizer.normalize(lowered, java.text.Normalizer.Form.NFKC)
 }
 
 /** The RFC 3492 punycode encoding of [input], without the `xn--` prefix. */
