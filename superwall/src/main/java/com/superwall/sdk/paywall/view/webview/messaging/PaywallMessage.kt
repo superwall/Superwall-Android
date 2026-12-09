@@ -68,15 +68,18 @@ sealed class PaywallMessage {
         }
     }
 
-    data class OpenUrlInBrowser(
-        val url: URI,
-        /** Whether the page draws its own waiting screen while the user is away. */
-        val drawsWaitingScreen: Boolean = false,
-        /** Whether the page sends the user to a web flow that returns with a link (a teleport). */
-        val isTeleport: Boolean = false,
-        /** What the page says about the teleport it opens, from pages that send it. */
-        val teleport: TeleportOpening? = null,
-    ) : PaywallMessage()
+    // The overloads keep the one-argument constructor this class was published with.
+    data class OpenUrlInBrowser
+        @JvmOverloads
+        constructor(
+            val url: URI,
+            /** Whether the page draws its own waiting screen while the user is away. */
+            val drawsWaitingScreen: Boolean = false,
+            /** Whether the page sends the user to a web flow that returns with a link (a teleport). */
+            val isTeleport: Boolean = false,
+            /** What the page says about the teleport it opens, from pages that send it. */
+            val teleport: TeleportOpening? = null,
+        ) : PaywallMessage()
 
     /** What a page says about the teleport it opens with `open_url_external`. */
     data class TeleportOpening(

@@ -137,6 +137,7 @@ import com.superwall.sdk.paywall.view.PaywallNotifications
 import com.superwall.sdk.paywall.view.PaywallEventHandler
 import com.superwall.sdk.paywall.view.PaywallView
 import com.superwall.sdk.paywall.view.SuperwallPaywallActivity
+import com.superwall.sdk.paywall.presentation.internal.state.PaywallResult
 import com.superwall.sdk.paywall.view.PaywallViewState
 import com.superwall.sdk.paywall.view.SuperwallStoreOwner
 import com.superwall.sdk.paywall.view.ViewModelFactory
@@ -183,6 +184,8 @@ import com.superwall.sdk.utilities.isoUtcString
 import com.superwall.sdk.utilities.trackError
 import com.superwall.sdk.web.DeepLinkReferrer
 import com.superwall.sdk.web.WebPaywallRedeemer
+import com.superwall.sdk.web.WebPurchasePaywall
+import com.superwall.sdk.web.WebPurchaseTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -909,10 +912,19 @@ class DependencyContainer internal constructor(
                 customerInfoManager = customerInfoManager,
                 factory = this,
             )
+        reedemer.purchasePaywall = makeWebPurchasePaywall()
 
         ioScope.launch {
             appLifecycleObserver.isInBackground.filter { !it }.collect {
                 reedemer.refreshWebEntitlementsIfStale()
+            }
+        }
+
+        // A teleport the paywall opened in the browser may have been paid while the app was
+        // away, with no page left to report it: the paywall was closed or the process ended.
+        ioScope.launch {
+            appLifecycleObserver.isInBackground.filter { !it }.collect {
+                reedemer.teleports.recover()
             }
         }
 
@@ -1170,6 +1182,12 @@ class DependencyContainer internal constructor(
                     track(it)
                 },
                 configurationState = { configManager.configurationStatus },
+                presentedPaywallInfo = { presentationCoordinator.paywallView?.info },
+                teleportReturned = { reason ->
+                    presentationCoordinator.paywallView?.handleTeleportReturn(reason)
+                    // If the paywall's page isn't there to check the teleport, it's checked here.
+                    ioScope.launch { reedemer.teleports.recover() }
+                },
             )
 
         attributionManager =
@@ -1371,6 +1389,7 @@ class DependencyContainer internal constructor(
                         )
                     webView.delegate = paywallView
                     messageHandler.messageHandler = paywallView
+                    messageHandler.teleportDelegate = paywallView.teleportDelegate
                     paywallView
                 }.await()
 
@@ -1822,6 +1841,37 @@ class DependencyContainer internal constructor(
         val attrs = storage.read(com.superwall.sdk.storage.IntegrationAttributes) ?: emptyMap()
         return attrs.mapKeys { it.key.toString() }
     }
+
+    /** The presented paywall, for the redeemer to finish a web purchase in. */
+    private fun makeWebPurchasePaywall(): WebPurchasePaywall =
+        object : WebPurchasePaywall {
+            // The paywall on screen, when it is the one [target] names.
+            private fun presented(target: WebPurchaseTarget): PaywallView? {
+                val paywallView = presentationCoordinator.paywallView ?: return null
+                return paywallView.takeIf { target.isPaywall(it.state.paywall) }
+            }
+
+            override suspend fun isPresented(target: WebPurchaseTarget): Boolean = presented(target) != null
+
+            override suspend fun completePurchase(
+                target: WebPurchaseTarget,
+                productId: String,
+                shouldDismiss: Boolean,
+            ) {
+                val paywallView = presented(target) ?: return
+                paywallView.webView.messageHandler.handle(PaywallMessage.TransactionComplete(productId))
+                if (shouldDismiss && makeSuperwallOptions().paywalls.automaticallyDismiss) {
+                    internalDismiss(paywallView, PaywallResult.Purchased(productId))
+                }
+            }
+
+            override suspend fun setPurchaseLoading(
+                target: WebPurchaseTarget,
+                isLoading: Boolean,
+            ) {
+                presented(target)?.setWebPurchaseLoading(isLoading)
+            }
+        }
 
     override suspend fun scheduleTrialNotifications(notifications: List<LocalNotification>) {
         withContext(Dispatchers.Main.immediate) {

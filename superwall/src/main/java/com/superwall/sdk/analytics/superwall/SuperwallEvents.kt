@@ -72,6 +72,7 @@ enum class SuperwallEvents(
     StripeCheckoutComplete("stripeCheckout_complete"),
     StripeCheckoutFail("stripeCheckout_fail"),
     TeleportOpen("teleport_open"),
+    TeleportReturn("teleport_return"),
     TestModeModalOpen("testModeModal_open"),
     TestModeModalClose("testModeModal_close"),
     CustomerCenterOpen("customerCenter_open"),

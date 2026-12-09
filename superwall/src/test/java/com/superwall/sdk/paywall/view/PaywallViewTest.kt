@@ -103,7 +103,7 @@ class PaywallViewTest {
         messageHandler = mockk(relaxed = true)
         fakeWebUI = FakePaywallWebUI(messageHandler)
         sendMessages = RecordingSendMessages()
-        redeemer = mockk()
+        redeemer = mockk(relaxed = true)
 
         factory = mockk(relaxed = true)
         delegateAdapter = mockk(relaxed = true)
@@ -157,6 +157,67 @@ class PaywallViewTest {
 
     private val lightBackground = android.graphics.Color.parseColor("#faf4ed")
     private val darkBackground = android.graphics.Color.parseColor("#0e0e0e")
+
+    @Test
+    fun webPurchaseLoading_putsTheSpinnerUpAndTakesItDown() {
+        Given("a paywall that is ready") {
+            paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.Ready))
+            idleMainLooper()
+            val readyBefore = fakeWebUI.readyCount
+
+            When("a web purchase is redeemed") {
+                paywallView.setWebPurchaseLoading(true)
+                val whileRedeeming = paywallView.loadingState
+                paywallView.setWebPurchaseLoading(false)
+                idleMainLooper()
+
+                Then("the spinner is up meanwhile, and the page is told it's ready again after") {
+                    assertEquals(PaywallLoadingState.LoadingPurchase, whileRedeeming)
+                    assertEquals(PaywallLoadingState.Ready, paywallView.loadingState)
+                    assertEquals(readyBefore + 1, fakeWebUI.readyCount)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun webPurchaseLoading_leavesAPageThatStartedLoadingAgainAlone() {
+        Given("a paywall behind the purchase spinner while a web purchase is redeemed") {
+            paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.Ready))
+            paywallView.setWebPurchaseLoading(true)
+            idleMainLooper()
+            val readyBefore = fakeWebUI.readyCount
+
+            When("its page starts loading again before the redemption is over") {
+                paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.LoadingURL))
+                paywallView.setWebPurchaseLoading(false)
+                idleMainLooper()
+
+                Then("the paywall is still loading, and its page isn't told it's ready") {
+                    assertEquals(PaywallLoadingState.LoadingURL, paywallView.loadingState)
+                    assertEquals(readyBefore, fakeWebUI.readyCount)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun webPurchaseLoading_doesNotCoverAPageThatIsStillLoading() {
+        Given("a paywall whose page is loading") {
+            paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.LoadingURL))
+
+            When("a web purchase starts being redeemed, then finishes") {
+                paywallView.setWebPurchaseLoading(true)
+                val whileRedeeming = paywallView.loadingState
+                paywallView.setWebPurchaseLoading(false)
+
+                Then("its loading state is its own throughout") {
+                    assertEquals(PaywallLoadingState.LoadingURL, whileRedeeming)
+                    assertEquals(PaywallLoadingState.LoadingURL, paywallView.loadingState)
+                }
+            }
+        }
+    }
 
     @Test
     fun backgroundColor_followsDarkInterfaceStyleOverride_whenSystemIsLight() {
@@ -611,7 +672,12 @@ class PaywallViewTest {
         var destroyed: Boolean = false
         var setupLatch: CountDownLatch? = null
         val evaluateCalls = mutableListOf<String>()
+        var readyCount = 0
         private val view = View(context)
+
+        override fun onPaywallReady() {
+            readyCount++
+        }
 
         override fun onView(perform: View.() -> Unit) {
             perform(view)

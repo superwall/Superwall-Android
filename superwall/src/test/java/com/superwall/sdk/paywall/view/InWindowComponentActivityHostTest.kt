@@ -87,7 +87,7 @@ class InWindowComponentActivityHostTest {
                     object : SendPaywallMessages {
                         override fun handle(message: PaywallMessage) = Unit
                     },
-                redeemer = mockk(),
+                redeemer = mockk(relaxed = true),
             )
 
         mockkObject(NotificationScheduler.Companion)

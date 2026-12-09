@@ -77,6 +77,40 @@ interface PaywallMessageHandlerDelegate : PaywallStateDelegate {
     fun presentPaymentSheet(url: String)
 }
 
+/**
+ * What a paywall does for its page's teleport: a web flow, such as the paywall's checkout page,
+ * opened in the user's browser, which the user comes back from through a return link. Kept apart
+ * from [PaywallMessageHandlerDelegate], which is public and can't take new methods.
+ */
+internal interface PaywallTeleportDelegate {
+    /** Opens [url] in the user's browser. When [drawsWaitingScreen], the page's waiting screen is drawn first. */
+    fun presentTeleport(
+        url: String,
+        drawsWaitingScreen: Boolean,
+    )
+
+    /** The page opened the teleport [teleportId] in the browser. */
+    fun teleportDidOpen(
+        teleportId: String,
+        productId: String,
+        shouldDismiss: Boolean?,
+    )
+
+    /** The page found the checkout its teleport led to paid. */
+    fun teleportCheckoutCompleted(
+        teleportId: String?,
+        checkoutContextId: String,
+        productId: String,
+        shouldDismiss: Boolean?,
+    )
+
+    /** The page gave up on its teleport. */
+    fun teleportCheckoutAbandoned(teleportId: String?)
+
+    /** The page that opened the teleport [teleportId] was replaced, so it won't report how it went. */
+    fun teleportPageWentAway(teleportId: String)
+}
+
 class PaywallMessageHandler(
     private val factory: VariablesFactory,
     private val options: OptionsFactory,
@@ -126,6 +160,37 @@ class PaywallMessageHandler(
 
     // The last open or close on its way to the page (guarded by lifecycleLock).
     private var lastLifecycleSend: Job? = null
+
+    /** The paywall's side of a teleport, set with [messageHandler]. Without one, a teleport opens as a plain link. */
+    internal var teleportDelegate: PaywallTeleportDelegate? = null
+
+    // What the current page has said about its teleport. The page's messages arrive on the
+    // web view's bridge thread and the paywall's dismissal reads this on the main thread.
+    private val teleportLock = Any()
+    private var teleport = TeleportProgress()
+
+    /** Applies [update] to what the page has said about its teleport, and returns what it was before. */
+    private fun updateTeleport(update: (TeleportProgress) -> TeleportProgress): TeleportProgress =
+        synchronized(teleportLock) {
+            teleport.also { teleport = update(it) }
+        }
+
+    private data class TeleportProgress(
+        // The last `stripe_checkout_start`, until the page opens that checkout or says how it
+        // went. A teleport sends one with its own id just before it opens.
+        val lastCheckoutStart: PaywallMessage.StripeCheckoutStart? = null,
+        // The teleport the page last opened, until it reports how it went.
+        val openTeleportId: String? = null,
+        // Whether the page has opened a teleport. Only such a page's web checkouts are finished
+        // here: a page that takes payment in the checkout sheet redeems through a deep link.
+        val hasTeleported: Boolean = false,
+    )
+
+    /**
+     * The teleport the page opened and hasn't reported on, forgotten by this call. For when the
+     * paywall is dismissed: its page may not get to report how the teleport went.
+     */
+    internal fun takeOpenTeleportId(): String? = updateTeleport { it.copy(openTeleportId = null) }.openTeleportId
 
     private fun launchTemplateSend(block: suspend () -> Unit) {
         synchronized(lifecycleLock) {
@@ -295,6 +360,10 @@ class PaywallMessageHandler(
                     LogScope.superwallCore,
                     "!! PaywallMessageHandler: Ready !!",
                 )
+                // A new page knows nothing of the teleport the last one opened.
+                updateTeleport { TeleportProgress() }.openTeleportId?.let {
+                    teleportDelegate?.teleportPageWentAway(it)
+                }
                 synchronized(lifecycleLock) {
                     messageHandler?.updateState(
                         PaywallViewState.Updates.SetPaywallJsVersion(message.paywallJsVersion),
@@ -321,31 +390,55 @@ class PaywallMessageHandler(
                 )
 
             is PaywallMessage.OpenUrlInBrowser -> {
-                openUrlInBrowser(message.url)
                 if (message.isTeleport) {
-                    trackTeleportOpen()
+                    recordTeleportOpen(message.teleport)
                 }
+                updateTeleport { it.copy(lastCheckoutStart = null) }
+                openUrlInBrowser(message.url, message.isTeleport, message.drawsWaitingScreen)
             }
 
             is PaywallMessage.InitiateWebCheckout -> Unit
 
-            is PaywallMessage.StripeCheckoutStart ->
+            is PaywallMessage.StripeCheckoutStart -> {
+                updateTeleport { it.copy(lastCheckoutStart = message) }
                 trackStripeCheckout(InternalSuperwallEvent.StripeCheckout.State.Start, message.productId)
+            }
 
             is PaywallMessage.StripeCheckoutSubmit ->
                 trackStripeCheckout(InternalSuperwallEvent.StripeCheckout.State.Submit, message.productId)
 
-            is PaywallMessage.StripeCheckoutComplete ->
+            is PaywallMessage.StripeCheckoutComplete -> {
                 trackStripeCheckout(InternalSuperwallEvent.StripeCheckout.State.Complete, message.productId)
+                val progress = updateTeleport { it.copy(lastCheckoutStart = null, openTeleportId = null) }
+                if (progress.hasTeleported) {
+                    teleportDelegate?.teleportCheckoutCompleted(
+                        teleportId = progress.openTeleportId,
+                        checkoutContextId = message.checkoutContextId,
+                        productId = message.productId,
+                        shouldDismiss = message.shouldDismiss,
+                    )
+                }
+            }
 
             is PaywallMessage.StripeCheckoutFail ->
                 trackStripeCheckout(InternalSuperwallEvent.StripeCheckout.State.Fail, message.productId)
 
-            // Not handled on Android yet: embedded Stripe checkout redemption, the teleport return
-            // cover and custom store checkout. Logged so a page that relies on them can be traced.
-            is PaywallMessage.StripeCheckoutAbandon,
+            is PaywallMessage.StripeCheckoutAbandon -> {
+                val progress = updateTeleport { it.copy(lastCheckoutStart = null, openTeleportId = null) }
+                if (progress.hasTeleported) {
+                    teleportDelegate?.teleportCheckoutAbandoned(progress.openTeleportId)
+                }
+            }
+
+            // The page checks its teleport itself when the paywall is back on screen, and
+            // TeleportManager.recover() covers a page that isn't there to, so the watch iOS
+            // runs natively needs no handling.
             is PaywallMessage.TeleportWatchStart,
             is PaywallMessage.TeleportWatchEnd,
+            -> Unit
+
+            // Not handled on Android yet: custom store checkout. Logged so a page that relies
+            // on it can be traced.
             is PaywallMessage.CustomCheckoutStart,
             is PaywallMessage.CustomCheckoutComplete,
             is PaywallMessage.CustomCheckoutAbandon,
@@ -741,14 +834,42 @@ class PaywallMessageHandler(
         }
     }
 
-    private fun openUrlInBrowser(url: URI) {
+    private fun recordTeleportOpen(opening: PaywallMessage.TeleportOpening?) {
+        // A page that doesn't name its teleport said which one it is in the checkout start before.
+        val teleportIdIn = { progress: TeleportProgress ->
+            opening?.teleportId ?: progress.lastCheckoutStart?.checkoutContextId
+        }
+        val before =
+            updateTeleport {
+                it.copy(hasTeleported = true, openTeleportId = teleportIdIn(it) ?: it.openTeleportId)
+            }
+        teleportDelegate?.teleportDidOpen(
+            teleportId = teleportIdIn(before) ?: return,
+            productId = opening?.productId ?: before.lastCheckoutStart?.productId ?: "",
+            shouldDismiss = opening?.shouldDismiss,
+        )
+    }
+
+    private fun openUrlInBrowser(
+        url: URI,
+        isTeleport: Boolean,
+        drawsWaitingScreen: Boolean,
+    ) {
         detectHiddenPaywallEvent(
             "openUrlInSafari",
             mapOf("url" to url),
         )
         hapticFeedback()
         messageHandler?.eventDidOccur(PaywallWebEvent.OpenedUrlInChrome(url))
-        messageHandler?.presentBrowserExternal(url.toString())
+        val teleportDelegate = teleportDelegate
+        if (isTeleport && teleportDelegate != null) {
+            teleportDelegate.presentTeleport(url.toString(), drawsWaitingScreen)
+        } else {
+            messageHandler?.presentBrowserExternal(url.toString())
+        }
+        if (isTeleport) {
+            trackTeleportOpen()
+        }
     }
 
     private fun openDeepLink(url: String) {
