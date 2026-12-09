@@ -224,4 +224,23 @@ class DeviceHelperIpCollectionTest {
         assertTrue(deviceHelper.preferredLanguageCode.isNotEmpty())
         assertTrue(deviceHelper.preferredLocaleIdentifier.startsWith(deviceHelper.preferredLanguageCode))
     }
+
+    @Test
+    @RobolectricConfig(qualifiers = "b+zh+Hans+CN")
+    fun `the paywall's preferred locale uses the device locale's form for a script locale`() =
+        runTest {
+            Given("a system locale with a script") {
+                When("the device template is built") {
+                    val template = deviceHelper.getTemplateDevice()
+
+                    Then("preferredLocale is in the form deviceLocale uses, not Locale.toString's") {
+                        assertEquals("zh-Hans_CN", deviceHelper.preferredLocaleForPaywalls)
+                        assertEquals("zh-Hans_CN", template["preferredLocale"])
+                    }
+                    Then("the MMP match keeps the form it has been sent in") {
+                        assertEquals("zh_CN_#Hans", deviceHelper.preferredLocaleIdentifier)
+                    }
+                }
+            }
+        }
 }
