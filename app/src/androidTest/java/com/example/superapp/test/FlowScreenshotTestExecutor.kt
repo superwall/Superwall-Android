@@ -9,6 +9,8 @@ import com.dropbox.dropshots.Dropshots
 import com.dropbox.dropshots.ThresholdValidator
 import com.example.superapp.utils.CustomComparator
 import com.example.superapp.utils.DeviceStateRule
+import com.example.superapp.utils.awaitEventCount
+import com.example.superapp.utils.awaitPaywallLoaded
 import com.example.superapp.utils.awaitPaywallView
 import com.example.superapp.utils.awaitUntilDialogAppears
 import com.example.superapp.utils.awaitUntilShimmerDisappears
@@ -16,6 +18,7 @@ import com.example.superapp.utils.awaitUntilWebviewAppears
 import com.example.superapp.utils.clickButtonWith
 import com.example.superapp.utils.delayFor
 import com.example.superapp.utils.dismissPaywallAndAwaitClose
+import com.example.superapp.utils.eventNames
 import com.example.superapp.utils.goBack
 import com.example.superapp.utils.screenshotFlow
 import com.example.superapp.utils.waitFor
@@ -83,13 +86,19 @@ class FlowScreenshotTestExecutor {
                 // The video never stops changing and the test case closes the paywall by itself,
                 // so don't wait for the screen to settle.
                 step("first_paywall", settleTimeout = 300.milliseconds) {
-                    it.waitFor { it is SuperwallEvent.PaywallWebviewLoadComplete }
+                    it.timeline.awaitPaywallLoaded()
                     awaitUntilShimmerDisappears()
                     awaitUntilWebviewAppears()
                     delayFor(500.milliseconds)
                 }
                 step("second_paywall", settleTimeout = 300.milliseconds) {
-                    it.waitFor { it is SuperwallEvent.PaywallOpen }
+                    // The first paywall's open event is already recorded, and the test case
+                    // leaves four seconds with no paywall between the two. Wait for the second.
+                    val secondOpened =
+                        it.timeline.awaitEventCount(2, timeout = 30.seconds) { it is SuperwallEvent.PaywallOpen }
+                    if (!secondOpened) {
+                        throw AssertionError("The second paywall never opened. Recorded: ${it.timeline.eventNames()}")
+                    }
                     awaitUntilWebviewAppears()
                     delayFor(2.seconds)
                 }

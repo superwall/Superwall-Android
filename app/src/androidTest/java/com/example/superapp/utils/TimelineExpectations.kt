@@ -35,6 +35,23 @@ suspend fun EventTimeline.awaitEvent(
         }
     }?.first { predicate(it.event) }?.event
 
+/**
+ * Waits until [count] events matching [predicate] have been recorded, counting the ones already
+ * there. Use it for the second paywall of a test case that presents two: [awaitEvent] would
+ * return at once with the first paywall's event. Returns false after [timeout].
+ */
+suspend fun EventTimeline.awaitEventCount(
+    count: Int,
+    timeout: Duration = 10.seconds,
+    predicate: (SuperwallEvent) -> Boolean,
+): Boolean =
+    // On a real dispatcher, as the timeout would be skipped inside `runTest`.
+    withContext(Dispatchers.Default) {
+        withTimeoutOrNull(timeout) {
+            eventsFlow.first { events -> events.count { predicate(it.event) } >= count }
+        }
+    } != null
+
 inline fun <reified T : SuperwallEvent> EventTimeline.assertContains(noinline matching: (T) -> Boolean = { true }): T =
     allEvents().map { it.event }.filterIsInstance<T>().firstOrNull(matching)
         ?: throw AssertionError("Expected a ${T::class.simpleName} event. Recorded: ${eventNames()}")
