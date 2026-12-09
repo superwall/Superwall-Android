@@ -30,8 +30,10 @@ class Assignments(
         val unconfirmed: Map<ExperimentID, Experiment.Variant>,
         // Bumped by reset(): an answer from the server that comes after it is the previous user's.
         val generation: Int = 0,
-        // Experiments whose confirmation is in flight: another presentation meanwhile doesn't post again.
-        val confirming: Set<ExperimentID> = emptySet(),
+        // The variants whose confirmation is in flight: another presentation of the same one
+        // meanwhile doesn't post again. Kept per variant, as a config fetch can replace an
+        // experiment's variant while its confirmation is out, and the new one needs its own.
+        val confirming: Set<Pair<ExperimentID, String>> = emptySet(),
     )
 
     // The assignments, and every change to them, wherever it comes from (config fetches, resets,
@@ -80,11 +82,12 @@ class Assignments(
     fun confirmAssignment(assignment: ConfirmableAssignment) {
         withErrorTracking {
             val experimentId = assignment.experimentId
+            val inFlight = experimentId to assignment.variant.id
             val before =
                 state.getAndUpdate {
-                    if (experimentId in it.confirming) it else it.copy(confirming = it.confirming + experimentId)
+                    if (inFlight in it.confirming) it else it.copy(confirming = it.confirming + inFlight)
                 }
-            if (experimentId in before.confirming) return@withErrorTracking
+            if (inFlight in before.confirming) return@withErrorTracking
             val generation = before.generation
 
             val postback: AssignmentPostback = AssignmentPostback.create(assignment)
@@ -94,7 +97,7 @@ class Assignments(
                         network.confirmAssignments(postback)
                     } finally {
                         state.update {
-                            if (it.generation == generation) it.copy(confirming = it.confirming - experimentId) else it
+                            if (it.generation == generation) it.copy(confirming = it.confirming - inFlight) else it
                         }
                     }
                 result.then {

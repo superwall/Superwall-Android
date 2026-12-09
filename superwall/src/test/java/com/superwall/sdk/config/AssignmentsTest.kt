@@ -206,6 +206,38 @@ class AssignmentsTest {
         }
 
     @Test
+    fun `a variant that replaces one whose confirmation is in flight is confirmed too`() =
+        runTest {
+            Given("a postback for A in flight when a new config replaces A with B") {
+                val assignments = assignments()
+                assignments.choosePaywallVariants(triggers("A"))
+                assignments.present()
+                runCurrent()
+                assignments.choosePaywallVariants(triggersWithout("A"))
+
+                When("B is presented before A's postback answers") {
+                    assignments.present()
+                    runCurrent()
+
+                    Then("B is posted as well") {
+                        coVerify(exactly = 2) { network.confirmAssignments(any()) }
+                    }
+                }
+
+                When("both postbacks succeed") {
+                    postbacks.removeAt(0).complete(Either.Success(Unit))
+                    postbacks.removeAt(0).complete(Either.Success(Unit))
+                    runCurrent()
+
+                    Then("B is confirmed") {
+                        assertEquals("B", confirmedOnDisk["exp"]?.id)
+                        assertNull(assignments.unconfirmedAssignments["exp"])
+                    }
+                }
+            }
+        }
+
+    @Test
     fun `a confirmation keeps the paywall a config fetch gave the variant meanwhile`() =
         runTest {
             Given("a postback for A in flight when a new config points A at another paywall") {
