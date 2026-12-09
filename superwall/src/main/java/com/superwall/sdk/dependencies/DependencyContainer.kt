@@ -47,6 +47,7 @@ import com.superwall.sdk.config.ConfigLogic
 import com.superwall.sdk.config.ConfigManager
 import com.superwall.sdk.config.ConfigState
 import com.superwall.sdk.config.PaywallPreload
+import com.superwall.sdk.config.getConfig
 import com.superwall.sdk.config.options.AdConsentPublisher
 import com.superwall.sdk.config.options.AdConsentState
 import com.superwall.sdk.config.options.SuperwallOptions
@@ -825,6 +826,7 @@ class DependencyContainer internal constructor(
                 },
                 ruleEvaluator = { evaluator },
                 awaitFirstForeground = { appLifecycleObserver.awaitFirstForeground() },
+                latestConfig = { configManager.actor.state.value.getConfig() },
             )
 
         // Identity actor setup

@@ -475,6 +475,84 @@ class PaywallPreloadTest {
         }
 
     @Test
+    fun `a preload that waited for the foreground uses the config applied meanwhile`() =
+        runTest(testDispatcher) {
+            Given("a preload of the cached config waiting for the app's first foreground") {
+                val factory = mockk<PaywallPreload.Factory>(relaxed = true)
+                val storage = mockk<LocalStorage>(relaxed = true)
+                val assignments = mockk<Assignments>(relaxed = true)
+                val paywallManager = mockk<PaywallManager>(relaxed = true)
+
+                fun configWith(experimentId: String) =
+                    Config.stub().copy(
+                        triggers =
+                            setOf(
+                                Trigger(
+                                    eventName = "event",
+                                    rules =
+                                        listOf(
+                                            TriggerRule.stub().apply {
+                                                this.experimentId = experimentId
+                                                this.experimentGroupId = "campaign"
+                                            },
+                                        ),
+                                ),
+                            ),
+                    )
+                val cachedConfig = configWith("old_exp")
+                val refreshedConfig = configWith("new_exp")
+                every { storage.getConfirmedAssignments() } returns
+                    mapOf(
+                        "old_exp" to
+                            Experiment.Variant("old", Experiment.Variant.VariantType.TREATMENT, "old_paywall"),
+                        "new_exp" to
+                            Experiment.Variant("new", Experiment.Variant.VariantType.TREATMENT, "new_paywall"),
+                    )
+                every { assignments.unconfirmedAssignments } returns emptyMap()
+                every { paywallManager.currentView } returns null
+
+                mockkObject(WebviewChecker)
+                every { WebviewChecker.webviewExists } returns true
+
+                val requestedPaywallIds = mutableListOf<String?>()
+                every {
+                    factory.makePaywallRequest(any(), any(), any(), any(), any())
+                } answers {
+                    requestedPaywallIds.add(secondArg<ResponseIdentifiers>().paywallId)
+                    mockk(relaxed = true)
+                }
+
+                var appliedConfig = cachedConfig
+                val firstForeground = CompletableDeferred<Unit>()
+                val preload =
+                    PaywallPreload(
+                        factory = factory,
+                        scope = IOScope(testDispatcher),
+                        storage = storage,
+                        assignments = assignments,
+                        paywallManager = paywallManager,
+                        track = {},
+                        awaitFirstForeground = { firstForeground.await() },
+                        latestConfig = { appliedConfig },
+                    )
+                preload.preloadAllPaywalls(cachedConfig, mockk())
+                testDispatcher.scheduler.advanceUntilIdle()
+
+                When("a refreshed config is applied, and then the app comes to the foreground") {
+                    appliedConfig = refreshedConfig
+                    // Dropped: the first preload is still running.
+                    preload.preloadAllPaywalls(refreshedConfig, mockk())
+                    firstForeground.complete(Unit)
+                    testDispatcher.scheduler.advanceUntilIdle()
+
+                    Then("the refreshed config's paywalls are preloaded, not the cached config's") {
+                        assertEquals(listOf<String?>("new_paywall"), requestedPaywallIds)
+                    }
+                }
+            }
+        }
+
+    @Test
     fun `preloadPaywallsByNames waits for the app's first foreground`() =
         runTest(testDispatcher) {
             Given("a placement with a treatment assignment, in a process that has had no UI yet") {

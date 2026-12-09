@@ -44,6 +44,12 @@ class PaywallPreload
          * waits for this.
          */
         private val awaitFirstForeground: suspend () -> Unit = {},
+        /**
+         * The config as it is now. A preload that waited for the foreground uses it in place of
+         * the one it was started with, which a refresh may have replaced meanwhile: that
+         * refresh's own preload was dropped, as this one was already running.
+         */
+        private val latestConfig: () -> Config? = { null },
     ) {
     interface Factory :
         RequestFactory,
@@ -84,17 +90,18 @@ class PaywallPreload
         currentPreloadingTask =
             scope.launchWithTracking {
                 awaitFirstForeground()
+                val current = latestConfig() ?: config
                 val expressionEvaluator = factory.provideRuleEvaluator(context)
                 val triggers =
                     ConfigLogic.filterTriggers(
-                        config.triggers,
-                        preloadingDisabled = config.preloadingDisabled,
+                        current.triggers,
+                        preloadingDisabled = current.preloadingDisabled,
                     )
                 val confirmedAssignments = storage.getConfirmedAssignments()
 
                 // If there's a prioritized campaign, preload its paywalls first.
                 var remainingTriggers = triggers
-                val prioritizedCampaignId = config.prioritizedCampaignId
+                val prioritizedCampaignId = current.prioritizedCampaignId
                 if (prioritizedCampaignId != null) {
                     val prioritizedTriggers =
                         triggers.filter { trigger ->
