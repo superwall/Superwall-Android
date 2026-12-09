@@ -214,13 +214,17 @@ data class IdentityState(
         })
 
         /**
-         * The assignments fetched for [userId] (null: anonymous) are in. A fetch for a user since
-         * replaced by another logged-in user doesn't end that user's wait: their own fetch does.
+         * The assignments fetched for [userId] (null: anonymous) under [aliasId] are in. A fetch
+         * for a user since replaced by another logged-in user doesn't end that user's wait:
+         * their own fetch does. Nor does a fetch from before a reset, when the same user has
+         * logged in again since: a reset mints a new alias, so [aliasId] tells the two apart.
          */
         data class AssignmentsCompleted(
             val userId: String?,
+            val aliasId: String,
         ) : Updates({ state ->
-            if (state.appUserId == userId || state.appUserId == null) {
+            val sameSession = state.appUserId == userId && state.aliasId == aliasId
+            if (sameSession || state.appUserId == null) {
                 state.resolve(Pending.Assignments)
             } else {
                 state
@@ -465,20 +469,24 @@ data class IdentityState(
          * its end comes back as [AssignmentsFetched].
          */
         object FetchAssignments : Actions({
-            val userId = state.value.appUserId
+            val current = state.value
+            val userId = current.appUserId
+            val aliasId = current.aliasId
             sideEffect {
                 try {
                     sdkContext.fetchAssignments()
                 } finally {
-                    effect(AssignmentsFetched(userId))
+                    effect(AssignmentsFetched(userId, aliasId))
                 }
             }
         })
 
+        /** The fetch started for [userId] under [aliasId] has ended. */
         data class AssignmentsFetched(
             val userId: String?,
+            val aliasId: String,
         ) : Actions({
-            update(Updates.AssignmentsCompleted(userId))
+            update(Updates.AssignmentsCompleted(userId, aliasId))
         })
 
         object CheckWebEntitlements : Actions({
