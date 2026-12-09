@@ -1,5 +1,7 @@
 package com.superwall.sdk.paywall.view.webview.messaging
 
+import android.icu.text.IDNA
+import android.os.Build
 import com.superwall.sdk.logger.LogLevel
 import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
@@ -451,13 +453,35 @@ private fun withAsciiHost(raw: String): String {
 /**
  * [host] in ASCII the way iOS (UTS #46, non-transitional) converts it.
  *
+ * From API 24 the platform's own UTS #46 implementation does it. Below that, and for a host it
+ * reports an error in, [mappedAsciiHostName] does.
+ */
+internal fun asciiHostName(host: String): String? = platformAsciiHostName(host) ?: mappedAsciiHostName(host)
+
+/** [host] converted by ICU's UTS #46, or null when it isn't there (API 23) or finds an error. */
+private fun platformAsciiHostName(host: String): String? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return null
+    return runCatching {
+        val info = IDNA.Info()
+        val ascii =
+            IDNA
+                .getUTS46Instance(IDNA.NONTRANSITIONAL_TO_ASCII or IDNA.NONTRANSITIONAL_TO_UNICODE)
+                .nameToASCII(host, StringBuilder(), info)
+                .toString()
+        ascii.takeIf { !info.hasErrors() && it.isNotEmpty() }
+    }.getOrNull()
+}
+
+/**
+ * [host] converted without the platform's UTS #46.
+ *
  * `IDN.toASCII` implements IDNA 2003, which maps the four "deviation" characters away:
  * `faß.de` becomes `fass.de`, a different domain. A label holding one of them is
  * mapped (see [nonTransitionalLabel]) and punycode-encoded as it is, so `faß.de` becomes
  * `xn--fa-hia.de` and `βόλος.gr` becomes `xn--nxasmm1c.gr`, as on iOS. Other labels go
  * through `IDN.toASCII`, which agrees with UTS #46 for them.
  */
-internal fun asciiHostName(host: String): String? {
+internal fun mappedAsciiHostName(host: String): String? {
     val labels = host.split('.', '\u3002', '\uFF0E', '\uFF61')
     return runCatching {
         labels.joinToString(".") { label ->
@@ -472,9 +496,21 @@ internal fun asciiHostName(host: String): String? {
 
 private val IDNA_DEVIATIONS = setOf('\u00DF', '\u03C2', '\u200C', '\u200D')
 
+/** Code points UTS #46 drops from a label, such as the soft hyphen and variation selectors. */
+private fun isIgnoredInHostName(codePoint: Int): Boolean =
+    codePoint == 0x00AD ||
+        codePoint == 0x034F ||
+        codePoint in 0x180B..0x180D ||
+        codePoint == 0x200B ||
+        codePoint == 0x2060 ||
+        codePoint == 0x2064 ||
+        codePoint in 0xFE00..0xFE0F ||
+        codePoint == 0xFEFF ||
+        codePoint in 0xE0100..0xE01EF
+
 /**
- * [label] as UTS #46 maps it before encoding: compatibility forms folded (a full-width `Ｆ`
- * becomes `f`), lowercased and composed.
+ * [label] as UTS #46 maps it before encoding: ignored code points dropped, compatibility forms
+ * folded (a full-width `Ｆ` becomes `f`), lowercased and composed.
  *
  * It is lowercased code point by code point, so a final capital sigma becomes σ, as UTS #46
  * maps it, not the contextual ς `String.lowercase` gives. Two letters don't lowercase to what
@@ -486,9 +522,10 @@ private fun nonTransitionalLabel(label: String): String {
     var index = 0
     while (index < compatible.length) {
         val codePoint = compatible.codePointAt(index)
-        when (codePoint) {
-            0x0130 -> lowered.append("i\u0307")
-            0x1E9E -> lowered.append("ss")
+        when {
+            isIgnoredInHostName(codePoint) -> Unit
+            codePoint == 0x0130 -> lowered.append("i\u0307")
+            codePoint == 0x1E9E -> lowered.append("ss")
             else -> lowered.appendCodePoint(Character.toLowerCase(codePoint))
         }
         index += Character.charCount(codePoint)

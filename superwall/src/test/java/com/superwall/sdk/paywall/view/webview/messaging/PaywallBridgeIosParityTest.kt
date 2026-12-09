@@ -179,6 +179,12 @@ class PaywallBridgeIosParityTest {
                     "https://\u338Fß.de/" to "https://xn--kg-hia.de/",
                     "https://\u212Bß.de/" to "https://xn--zcal.de/",
                     "https://ΒΌΛΟΣß.gr/" to "https://xn--zca95l1aqu5c.gr/",
+                    // Characters UTS #46 drops from a label: a soft hyphen, a zero width space
+                    // and a variation selector.
+                    "https://fa\u00ADß.de/" to "https://xn--fa-hia.de/",
+                    "https://fa\u200Bß.de/" to "https://xn--fa-hia.de/",
+                    "https://fa\uFE0Fß.de/" to "https://xn--fa-hia.de/",
+                    "https://ß\u1E9E.de/" to "https://xn--ss-fia.de/",
                 )
 
             When("they are parsed") {
