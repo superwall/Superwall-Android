@@ -5,9 +5,12 @@ import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.misc.Either
 import com.superwall.sdk.network.NetworkRequestData.HttpMethod
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -78,6 +81,13 @@ class RequestExecutor(
                     return Either.Failure(NetworkError.Unknown(e))
                 } ?: return Either.Failure(NetworkError.InvalidUrl())
             onConnection(request)
+            // Cancelled before the connection was published: the watcher has already run and
+            // found nothing to disconnect, so starting the request now would block this thread
+            // until the socket times out.
+            if (!currentCoroutineContext().isActive) {
+                request.disconnect()
+                return Either.Failure(NetworkError.Unknown(CancellationException("The request was cancelled")))
+            }
 
             Logger.debug(
                 LogLevel.debug,
