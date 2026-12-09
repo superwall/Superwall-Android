@@ -15,7 +15,10 @@ internal class NotificationWorker(
     workerParams: WorkerParameters,
 ) : Worker(context, workerParams) {
     override fun doWork(): Result {
-        val notificationId = inputData.getInt("id", 0)
+        // NotificationScheduler stores the notification's ID as a String. Posting it as the tag
+        // keeps notifications with different IDs side by side, while one posted again with
+        // the same ID replaces itself.
+        val notificationTag = inputData.getString("id")
         val title = inputData.getString("title")
         val text = inputData.getString("body")
 
@@ -41,7 +44,7 @@ internal class NotificationWorker(
             ) {
                 return Result.failure()
             }
-            notify(notificationId, builder.build())
+            notify(notificationTag, 0, builder.build())
         }
 
         return Result.success()

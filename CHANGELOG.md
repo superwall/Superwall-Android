@@ -54,6 +54,7 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 - Fixes `preloadPaywalls(forPlacements:)` preloading the paywalls of audiences set never to preload, or whose filter doesn't match, and preloading the paywall on screen again. `preloadAllPaywalls()` no longer preloads the paywall on screen either.
 - Fixes an occurrence limit in minutes with no number of minutes never applying. It now applies for all time, as on iOS.
 - Fixes `PaywallInfo.localNotifications` listing notifications of a type the SDK can't schedule.
+- Fixes paywall notifications replacing each other in the notification shade, and any other notification of the app posted with ID `0` and no tag. Each is now posted with its notification ID as the tag.
 - Fixes a product with a `null` composite ID getting the ID `"null"` instead of its store product ID.
 - Fixes `device.isFirstAppOpen` staying true until the next cold start. It now becomes false once the app first goes to the background, as on iOS.
 - Fixes a `java.util.Date` placement parameter being dropped. Dates (`Date`, `java.time.Instant`, `ZonedDateTime`, `OffsetDateTime` and `LocalDateTime`) are now sent as ISO-8601 UTC strings such as `2023-11-14T22:13:20.123Z`, as on iOS, and `java.net.URL` as a string. A threeten `LocalDateTime` is now also sent as that string instead of epoch milliseconds.
