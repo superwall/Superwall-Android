@@ -188,9 +188,11 @@ class EmbeddedPaywallNotificationsTest {
                     controller.pause().stop().destroy()
                     runCurrent()
 
-                    Then("the waiter is released and nothing is scheduled") {
+                    Then("the waiter is released and the notifications are still scheduled, for the worker to check when they fire") {
                         assertTrue(job.isCompleted)
-                        verify(exactly = 0) { NotificationScheduler.scheduleNotifications(any(), any(), any(), any(), any()) }
+                        verify(exactly = 1) {
+                            NotificationScheduler.scheduleNotifications(trialReminders, deviceHelperFactory, activity, false, true)
+                        }
                     }
                 }
             }
