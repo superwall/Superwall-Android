@@ -175,7 +175,7 @@ class PaywallMessageTest {
                         isTeleport = true,
                         drawsWaitingScreen = true,
                         teleport =
-                            PaywallMessage.OpenUrlInBrowser.TeleportOpening(
+                            PaywallMessage.TeleportOpening(
                                 teleportId = "tp_1",
                                 productId = "pro",
                                 shouldDismiss = false,
@@ -214,15 +214,17 @@ class PaywallMessageTest {
                         """{"event_name":"stripe_checkout_complete","checkout_context_id":"cc_1",
                         "product_identifier":"pro","should_dismiss":false}""",
                     )
-                val completeWithoutDetails =
-                    parseEvent("""{"event_name":"stripe_checkout_complete","checkout_context_id":"cc_1"}""")
+                val completeWithoutDismissal =
+                    parseEvent(
+                        """{"event_name":"stripe_checkout_complete","checkout_context_id":"cc_1","product_identifier":"pro"}""",
+                    )
                 val abandon =
                     parseEvent("""{"event_name":"stripe_checkout_abandon","checkout_context_id":"tp_1","product_identifier":"pro"}""")
 
                 Then("each carries its checkout and product") {
                     assertEquals(PaywallMessage.StripeCheckoutStart("tp_1", "pro"), start)
                     assertEquals(PaywallMessage.StripeCheckoutComplete("cc_1", "pro", false), complete)
-                    assertEquals(PaywallMessage.StripeCheckoutComplete("cc_1", "", null), completeWithoutDetails)
+                    assertEquals(PaywallMessage.StripeCheckoutComplete("cc_1", "pro", null), completeWithoutDismissal)
                     assertEquals(PaywallMessage.StripeCheckoutAbandon("tp_1", "pro"), abandon)
                 }
             }
@@ -242,9 +244,50 @@ class PaywallMessageTest {
                 val end = parseEvent("""{"event_name":"teleport_watch_end"}""")
 
                 Then("they are known messages") {
-                    assertEquals(PaywallMessage.TeleportWatchStart, start)
+                    assertEquals(
+                        PaywallMessage.TeleportWatchStart(
+                            teleportId = "tp_1",
+                            teleportStatusUrl = URI("https://example.com/a"),
+                            checkoutStatusUrl = URI("https://example.com/b"),
+                            publicApiKey = "pk",
+                        ),
+                        start,
+                    )
                     assertEquals(PaywallMessage.TeleportWatchEnd, end)
                 }
+            }
+        }
+    }
+
+    @Test
+    fun openUrlInBrowser_keepsTheConstructorItWasPublishedWith() {
+        Given("code compiled against the SDK before teleports, which builds the message from a link alone") {
+            val constructor = PaywallMessage.OpenUrlInBrowser::class.java.getConstructor(URI::class.java)
+
+            When("it does so") {
+                val message = constructor.newInstance(URI("https://example.com"))
+
+                Then("the message is a plain link") {
+                    assertEquals(PaywallMessage.OpenUrlInBrowser(URI("https://example.com")), message)
+                    assertEquals(false, message.isTeleport)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun teleportCallbacks_areNotOnThePublicDelegates() {
+        Given("the public interfaces apps and wrappers may implement") {
+            val delegateMethods =
+                com.superwall.sdk.paywall.view.webview.messaging.PaywallMessageHandlerDelegate::class.java.methods.map { it.name }
+            val factoryMethods = com.superwall.sdk.web.WebPaywallRedeemer.Factory::class.java.methods.map { it.name }
+
+            Then("teleports added no methods to them") {
+                assertEquals(emptyList<String>(), delegateMethods.filter { it.contains("teleport", ignoreCase = true) })
+                assertEquals(
+                    emptyList<String>(),
+                    factoryMethods.filter { it == "completeWebPurchaseInPaywall" || it == "setPaywallPurchaseLoading" },
+                )
             }
         }
     }

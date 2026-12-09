@@ -38,6 +38,12 @@ class PaywallPreload
          * isn't applied there.
          */
         private val ruleEvaluator: (suspend () -> ExpressionEvaluating)? = null,
+        /**
+         * Suspends until the app has been in the foreground at least once. Preloading builds
+         * WebViews on the main thread, which is wasted in a process started without UI, so it
+         * waits for this.
+         */
+        private val awaitFirstForeground: suspend () -> Unit = {},
     ) {
     interface Factory :
         RequestFactory,
@@ -77,6 +83,7 @@ class PaywallPreload
 
         currentPreloadingTask =
             scope.launchWithTracking {
+                awaitFirstForeground()
                 val expressionEvaluator = factory.provideRuleEvaluator(context)
                 val triggers =
                     ConfigLogic.filterTriggers(
@@ -150,19 +157,20 @@ class PaywallPreload
             ?.paywall
             ?.identifier
 
-    // Preloads paywalls referenced by triggers.
-    private suspend fun preloadPaywalls(paywallIdentifiers: Set<String>) {
+    // Preloads paywalls referenced by triggers. Nothing is tracked, and the WebView isn't asked
+    // for, until the app has been in the foreground.
+    private fun preloadPaywalls(paywallIdentifiers: Set<String>) {
         val paywallCount = paywallIdentifiers.size
-        track(
-            InternalSuperwallEvent.PaywallPreload(
-                state = InternalSuperwallEvent.PaywallPreload.State.Start,
-                paywallCount = paywallCount,
-            ),
-        )
+        scope.launchWithTracking {
+            awaitFirstForeground()
+            track(
+                InternalSuperwallEvent.PaywallPreload(
+                    state = InternalSuperwallEvent.PaywallPreload.State.Start,
+                    paywallCount = paywallCount,
+                ),
+            )
 
-        val webviewExists = WebviewChecker.webviewExists
-        if (webviewExists) {
-            scope.launchWithTracking {
+            if (WebviewChecker.webviewExists) {
                 // List to hold all the Deferred objects
                 val tasks = mutableListOf<Deferred<Any>>()
 

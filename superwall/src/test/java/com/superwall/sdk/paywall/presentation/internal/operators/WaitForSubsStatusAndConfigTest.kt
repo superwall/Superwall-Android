@@ -4,11 +4,16 @@ import com.superwall.sdk.Given
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
 import com.superwall.sdk.analytics.internal.track
+import com.superwall.sdk.config.ConfigManager
 import com.superwall.sdk.config.ConfigState
+import com.superwall.sdk.config.options.SuperwallOptions
 import com.superwall.sdk.dependencies.DependencyContainer
+import com.superwall.sdk.misc.IOScope
+import com.superwall.sdk.misc.primitives.SequentialActor
 import com.superwall.sdk.models.config.Config
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.models.events.EventData
+import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationError
 import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationRequestStatusReason
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequest
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequestType
@@ -19,17 +24,22 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Test
-import kotlin.test.assertFailsWith
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -75,355 +85,416 @@ class WaitForSubsStatusAndConfigTest {
         }
 
     // -----------------------------------------------------------------------
-    // configOrThrow — recursive retry logic
+    // awaitConfigOrThrow: no deadline, fails only on ConfigState.Failed (as on iOS)
     // -----------------------------------------------------------------------
 
     @Test
-    fun `configOrThrow returns immediately when state is already Retrieved`() =
+    fun `awaitConfigOrThrow returns immediately when state is already Retrieved`() =
         runTest {
-            Given("config state is Retrieved") {
-                val state = MutableStateFlow<ConfigState>(ConfigState.Retrieved(Config.stub()))
-                When("configOrThrow is called") {
-                    state.configOrThrow()
-                    Then("it returns without waiting") { }
-                }
-            }
+            val state = MutableStateFlow<ConfigState>(ConfigState.Retrieved(Config.stub()))
+            state.awaitConfigOrThrow()
+            assertEquals(0L, currentTime)
         }
 
     @Test
-    fun `configOrThrow throws the stored throwable when state is Failed`() =
+    fun `awaitConfigOrThrow throws the stored throwable when state is Failed`() =
         runTest {
-            val cause = RuntimeException("bad config")
-            Given("config state is Failed with a specific cause") {
-                val state = MutableStateFlow<ConfigState>(ConfigState.Failed(cause))
-                When("configOrThrow is called") {
-                    val thrown = assertFailsWith<RuntimeException> { state.configOrThrow() }
-                    Then("it throws the throwable stored in ConfigState.Failed") {
-                        assertEquals(cause.message, thrown.message)
-                    }
-                }
-            }
+            val error = RuntimeException("config failed")
+            val state = MutableStateFlow<ConfigState>(ConfigState.Failed(error))
+            val thrown = assertFailsWith<RuntimeException> { state.awaitConfigOrThrow() }
+            assertEquals(error, thrown)
         }
 
     @Test
-    fun `configOrThrow retries and succeeds when state transitions to Retrieved after initial timeout`() =
+    fun `awaitConfigOrThrow has no deadline of its own`() =
         runTest {
-            Given("config starts Retrieving and transitions to Retrieved at 1500ms") {
+            Given("config that only arrives after 13 seconds") {
                 val state = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
-                backgroundScope.launch {
-                    delay(1500.milliseconds)
+                launch {
+                    delay(13.seconds)
                     state.value = ConfigState.Retrieved(Config.stub())
                 }
-                When("configOrThrow is called with retriesLeft=1") {
-                    state.configOrThrow(retriesLeft = 1)
-                    Then("it returns after the retry picks up the transition") { }
-                }
-            }
-        }
 
-    @Test
-    fun `configOrThrow succeeds immediately when Retrying transitions to Retrieved within 1s`() =
-        runTest {
-            Given("config starts Retrying and transitions to Retrieved at 500ms") {
-                val state = MutableStateFlow<ConfigState>(ConfigState.Retrying)
-                backgroundScope.launch {
-                    delay(500.milliseconds)
-                    state.value = ConfigState.Retrieved(Config.stub())
-                }
-                When("configOrThrow is called") {
-                    state.configOrThrow(retriesLeft = 1)
-                    Then("it returns without exhausting the retry") { }
-                }
-            }
-        }
+                When("awaitConfigOrThrow is called") {
+                    state.awaitConfigOrThrow()
 
-    @Test
-    fun `configOrThrow throws TimeoutCancellationException when config never arrives`() =
-        runTest {
-            Given("config stays Retrieving indefinitely") {
-                val state = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
-                When("configOrThrow is called with retriesLeft=1") {
-                    assertFailsWith<TimeoutCancellationException> {
-                        state.configOrThrow(retriesLeft = 1)
-                    }
-                    Then("it throws after the total 6s window (1s + 5s)") { }
-                }
-            }
-        }
-
-    @Test
-    fun `configOrThrow with retriesLeft=0 throws after 5s when config never arrives`() =
-        runTest {
-            Given("config stays Retrieving with no retries allowed") {
-                val state = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
-                When("configOrThrow is called with retriesLeft=0") {
-                    assertFailsWith<TimeoutCancellationException> {
-                        state.configOrThrow(retriesLeft = 0)
-                    }
-                    Then("it throws after the 5s final-attempt window") { }
-                }
-            }
-        }
-
-    @Test
-    fun `configOrThrow propagates Failed throwable that arrives during the retry window`() =
-        runTest {
-            val cause = RuntimeException("failed mid-retry")
-            Given("config starts Retrieving and transitions to Failed during the 5s retry window") {
-                val state = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
-                backgroundScope.launch {
-                    delay(1500.milliseconds) // after the 1s initial timeout fires
-                    state.value = ConfigState.Failed(cause)
-                }
-                When("configOrThrow is called with retriesLeft=1") {
-                    val thrown = assertFailsWith<RuntimeException> {
-                        state.configOrThrow(retriesLeft = 1)
-                    }
-                    Then("it throws the stored cause immediately, not a TimeoutCancellationException") {
-                        assertEquals(cause.message, thrown.message)
+                    Then("it returns when config arrives") {
+                        assertEquals(13_000L, currentTime)
                     }
                 }
             }
         }
 
-    @Test
-    fun `configOrThrow treats None state the same as Retrieving`() =
+    // -----------------------------------------------------------------------
+    // waitForEntitlementsAndConfig: timing vectors shared with the iOS parity harness
+    // (sdks/parity-audit-2026-11-30, presentation wait cases).
+    // -----------------------------------------------------------------------
+
+    private class Outcome(
+        val reason: String,
+        val elapsedMs: Long,
+        val errorCode: Int?,
+    )
+
+    /**
+     * Runs the wait with config retrieved (or failed) after [configAt] and the subscription
+     * status set after [statusAt]. A null time means it never happens.
+     */
+    private fun runWait(
+        configAt: kotlin.time.Duration?,
+        statusAt: kotlin.time.Duration?,
+        configFails: Boolean = false,
+    ): Outcome {
+        var outcome: Outcome? = null
         runTest {
-            Given("config state is None and transitions to Retrieved at 500ms") {
-                val state = MutableStateFlow<ConfigState>(ConfigState.None)
-                backgroundScope.launch {
-                    delay(500.milliseconds)
-                    state.value = ConfigState.Retrieved(Config.stub())
+            val dependencyContainer = mockk<DependencyContainer>(relaxed = true)
+            every { dependencyContainer.ioScope() } returns
+                com.superwall.sdk.misc
+                    .IOScope(coroutineContext)
+            mockkStatic("com.superwall.sdk.analytics.internal.TrackingKt")
+            coEvery { dependencyContainer.track(any()) } returns Result.success(mockk(relaxed = true))
+
+            val configState = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
+            every { dependencyContainer.configManager.configState } returns configState
+            val identityManager = mockk<com.superwall.sdk.identity.IdentityManager>(relaxed = true)
+            coEvery { identityManager.awaitLatestIdentity() } returns mockk(relaxed = true)
+            every { dependencyContainer.identityManager } returns identityManager
+
+            val status = MutableStateFlow<SubscriptionStatus?>(SubscriptionStatus.Unknown)
+            val publisher = MutableSharedFlow<PaywallState>(replay = 1)
+            val request =
+                PresentationRequest(
+                    presentationInfo = PresentationInfo.ExplicitTrigger(EventData.stub()),
+                    flags =
+                        PresentationRequest.Flags(
+                            isDebuggerLaunched = false,
+                            entitlements = status,
+                            isPaywallPresented = false,
+                            type = PresentationRequestType.Presentation,
+                        ),
+                )
+            val drivers =
+                listOfNotNull(
+                    configAt?.let {
+                        launch {
+                            delay(it)
+                            configState.value =
+                                if (configFails) {
+                                    ConfigState.Failed(IllegalStateException("no config"))
+                                } else {
+                                    ConfigState.Retrieved(Config.stub())
+                                }
+                        }
+                    },
+                    statusAt?.let {
+                        launch {
+                            delay(it)
+                            status.value = SubscriptionStatus.Inactive
+                        }
+                    },
+                )
+
+            val result =
+                kotlinx.coroutines.withTimeoutOrNull(60.seconds) {
+                    runCatching {
+                        waitForEntitlementsAndConfig(request, publisher, dependencyContainer)
+                    }
                 }
-                When("configOrThrow is called") {
-                    state.configOrThrow(retriesLeft = 1)
-                    Then("it returns after the transition") { }
+            val code =
+                (publisher.replayCache.lastOrNull() as? PaywallState.PresentationError)
+                    ?.let { (it.error as? PaywallPresentationError)?.code }
+            val reason =
+                when {
+                    result == null -> "hang"
+                    result.isSuccess -> "ok"
+                    else -> (result.exceptionOrNull() as PaywallPresentationRequestStatusReason).description
                 }
+            outcome = Outcome(reason, if (result == null) -1 else currentTime, code)
+            drivers.forEach { it.cancel() }
+        }
+        return outcome!!
+    }
+
+    @Test
+    fun `the status grace window starts once config is retrieved`() {
+        // config at 3s, status at 7s: ok at 7s (Android used to time out at 5s).
+        val outcome = runWait(configAt = 3.seconds, statusAt = 7.seconds)
+        assertEquals("ok", outcome.reason)
+        assertEquals(7_000L, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `the status times out 5 seconds after config arrives`() {
+        val outcome = runWait(configAt = 2.seconds, statusAt = null)
+        assertEquals("subscriptionStatus_timeout", outcome.reason)
+        assertEquals(7_000L, outcome.elapsedMs)
+        assertEquals(105, outcome.errorCode)
+    }
+
+    @Test
+    fun `failed config fails with no_config at once while the status is unknown`() {
+        val immediate = runWait(configAt = 0.seconds, statusAt = null, configFails = true)
+        assertEquals("no_config", immediate.reason)
+        assertEquals(0L, immediate.elapsedMs)
+        assertEquals(104, immediate.errorCode)
+
+        val afterOneSecond = runWait(configAt = 1.seconds, statusAt = null, configFails = true)
+        assertEquals("no_config", afterOneSecond.reason)
+        assertEquals(1_000L, afterOneSecond.elapsedMs)
+    }
+
+    @Test
+    fun `config that never arrives fails with no_config at the wait limit`() {
+        val outcome = runWait(configAt = null, statusAt = 0.seconds)
+        assertEquals("no_config", outcome.reason)
+        assertEquals(10_000L, outcome.elapsedMs)
+        assertEquals(104, outcome.errorCode)
+    }
+
+    @Test
+    fun `config arriving just inside the wait limit still presents`() {
+        val outcome = runWait(configAt = 9.9.seconds, statusAt = 0.seconds)
+        assertEquals("ok", outcome.reason)
+        assertEquals(9_900L, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `config arriving after the wait limit is too late for the request`() {
+        val outcome = runWait(configAt = 13.seconds, statusAt = 0.seconds)
+        assertEquals("no_config", outcome.reason)
+        assertEquals(10_000L, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `the status window still starts when config arrives late in its own`() {
+        // config at 9s, status at 13s: neither window has run out.
+        val outcome = runWait(configAt = 9.seconds, statusAt = 13.seconds)
+        assertEquals("ok", outcome.reason)
+        assertEquals(13_000L, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `a status set before 5 seconds after config succeeds`() {
+        val outcome = runWait(configAt = 0.seconds, statusAt = 4.seconds)
+        assertEquals("ok", outcome.reason)
+        assertEquals(4_000L, outcome.elapsedMs)
+    }
+
+    // -----------------------------------------------------------------------
+    // A failed fetch retried at once: ConfigManager's own state, not a stand-in
+    // -----------------------------------------------------------------------
+
+    /** A ConfigManager whose actor runs on the test's scheduler; its fetches never run here. */
+    private fun TestScope.configManager(initial: ConfigState): ConfigManager =
+        ConfigManager(
+            context = mockk(relaxed = true),
+            storeManager = mockk(relaxed = true),
+            entitlements = mockk(relaxed = true),
+            storage = mockk(relaxed = true),
+            network = mockk(relaxed = true),
+            deviceHelper = mockk(relaxed = true),
+            options = SuperwallOptions(),
+            paywallManager = mockk(relaxed = true),
+            webPaywallRedeemer = { mockk(relaxed = true) },
+            factory = mockk(relaxed = true),
+            assignments = mockk(relaxed = true),
+            paywallPreload = mockk(relaxed = true),
+            ioScope = IOScope(backgroundScope.coroutineContext),
+            tracker = {},
+            actor = SequentialActor(initial, backgroundScope),
+        )
+
+    /** Starts a register's wait on [manager]'s config, with the status already known. */
+    private fun TestScope.startWait(manager: ConfigManager): Deferred<String> {
+        val dependencyContainer = mockk<DependencyContainer>(relaxed = true)
+        every { dependencyContainer.configManager } returns manager
+        val identityManager = mockk<com.superwall.sdk.identity.IdentityManager>(relaxed = true)
+        coEvery { identityManager.awaitLatestIdentity() } returns mockk(relaxed = true)
+        every { dependencyContainer.identityManager } returns identityManager
+        val request =
+            PresentationRequest(
+                presentationInfo = PresentationInfo.ExplicitTrigger(EventData.stub()),
+                flags =
+                    PresentationRequest.Flags(
+                        isDebuggerLaunched = false,
+                        entitlements = MutableStateFlow<SubscriptionStatus?>(SubscriptionStatus.Inactive),
+                        isPaywallPresented = false,
+                        type = PresentationRequestType.Presentation,
+                    ),
+            )
+        return async {
+            try {
+                waitForEntitlementsAndConfig(request, paywallStatePublisher = null, dependencyContainer = dependencyContainer)
+                "ok"
+            } catch (e: PaywallPresentationRequestStatusReason) {
+                e.description
             }
+        }
+    }
+
+    @Test
+    fun `a fetch that fails while the register waits ends the wait even when its retry starts at once`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted)
+
+            // What HandleFetchFailure does on a first failure: Failed, then the retry's fetch
+            // sets Retrieving, both before the waiting register gets to read the state.
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            runCurrent()
+
+            assertTrue(wait.isCompleted, "the register still waits, through the retry's whole fetch")
+            assertEquals("no_config", wait.await())
+            assertEquals(0L, currentTime)
         }
 
     @Test
-    fun `waitForEntitlementsAndConfig throws NoConfig and emits error when config times out`() =
+    fun `a register made while config is failed fetches it again and waits, as on iOS`() =
         runTest {
-            Given("entitlements ready but config stays Retrieving beyond the total timeout") {
-                val dependencyContainer = mockk<DependencyContainer>(relaxed = true)
-                every { dependencyContainer.ioScope() } returns com.superwall.sdk.misc.IOScope(coroutineContext)
+            val manager = configManager(ConfigState.Failed(IllegalStateException("offline"), retryCount = 1))
+            val wait = startWait(manager)
+            runCurrent()
 
-                val configState = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
-                every { dependencyContainer.configManager.configState } returns configState
+            assertFalse(wait.isCompleted, "the register gave up on the failure instead of fetching config again")
+            assertFalse(manager.configState.value is ConfigState.Failed, "the failed config wasn't fetched again")
 
-                val identityManager = mockk<com.superwall.sdk.identity.IdentityManager>(relaxed = true)
-                coEvery { identityManager.awaitLatestIdentity() } returns mockk(relaxed = true)
-                every { dependencyContainer.identityManager } returns identityManager
-
-                mockkStatic("com.superwall.sdk.analytics.internal.TrackingKt")
-
-                val publisher = MutableSharedFlow<PaywallState>(replay = 1)
-                val request =
-                    PresentationRequest(
-                        presentationInfo = PresentationInfo.ExplicitTrigger(EventData.stub()),
-                        flags =
-                            PresentationRequest.Flags(
-                                isDebuggerLaunched = false,
-                                entitlements = MutableStateFlow<SubscriptionStatus?>(SubscriptionStatus.Inactive),
-                                isPaywallPresented = false,
-                                type = PresentationRequestType.Presentation,
-                            ),
-                    )
-
-                When("waitForEntitlementsAndConfig executes") {
-                    assertFailsWith<PaywallPresentationRequestStatusReason.NoConfig> {
-                        waitForEntitlementsAndConfig(request, paywallStatePublisher = publisher, dependencyContainer = dependencyContainer)
-                    }
-
-                    Then("a presentation error is emitted to the publisher") {
-                        val emitted = publisher.replayCache.lastOrNull()
-                        assert(emitted is PaywallState.PresentationError)
-                    }
-                }
-            }
+            manager.actor.update(ConfigState.Updates.SetRetrieved(Config.stub()))
+            runCurrent()
+            assertEquals("ok", wait.await())
         }
 
     @Test
-    fun `waitForEntitlementsAndConfig emits error and throws when config is missing`() =
+    fun `a register made while config is failed ends with no_config when the new fetch fails too`() =
         runTest {
-            Given("entitlements ready but config failed") {
-                val superwall = mockk<com.superwall.sdk.Superwall>(relaxed = true)
-                val dependencyContainer = mockk<DependencyContainer>(relaxed = true)
-                every { superwall.dependencyContainer } returns dependencyContainer
-                every { superwall.ioScope } returns
-                    com.superwall.sdk.misc
-                        .IOScope(coroutineContext)
+            val manager = configManager(ConfigState.Failed(IllegalStateException("offline"), retryCount = 1))
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted)
 
-                val configState = MutableStateFlow<ConfigState>(ConfigState.Failed(IllegalStateException("no config")))
-                every { dependencyContainer.configManager.configState } returns configState
+            // The new fetch fails, and its own retry starts before the register reads the state.
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("still offline"), retryCount = 2))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            runCurrent()
 
-                val identityManager = mockk<com.superwall.sdk.identity.IdentityManager>(relaxed = true)
-                coEvery { identityManager.awaitLatestIdentity() } returns mockk(relaxed = true)
-                every { dependencyContainer.identityManager } returns identityManager
-
-                mockkStatic("com.superwall.sdk.analytics.internal.TrackingKt")
-                coEvery { superwall.track(any()) } returns Result.success(mockk())
-
-                val publisher = MutableSharedFlow<PaywallState>(replay = 1)
-                val request =
-                    PresentationRequest(
-                        presentationInfo = PresentationInfo.ExplicitTrigger(EventData.stub()),
-                        flags =
-                            PresentationRequest.Flags(
-                                isDebuggerLaunched = false,
-                                entitlements = MutableStateFlow<SubscriptionStatus?>(SubscriptionStatus.Inactive),
-                                isPaywallPresented = false,
-                                type = PresentationRequestType.Presentation,
-                            ),
-                    )
-
-                When("waitForEntitlementsAndConfig executes") {
-                    kotlin.test.assertFailsWith<PaywallPresentationRequestStatusReason.NoConfig> {
-                        waitForEntitlementsAndConfig(request, paywallStatePublisher = publisher, dependencyContainer = dependencyContainer)
-                    }
-
-                    Then("a presentation error is emitted") {
-                        val emitted = publisher.replayCache.lastOrNull()
-                        assert(emitted is PaywallState.PresentationError)
-                    }
-                }
-            }
+            assertTrue(wait.isCompleted, "the register waits through the next fetch too")
+            assertEquals("no_config", wait.await())
         }
 
     @Test
-    fun `waitForEntitlementsAndConfig surfaces the entitlements timeout when both waits time out`() =
+    fun `a failure from before the register waits for the retry in flight, which brings config`() =
         runTest {
-            Given("entitlements stay Unknown and config stays Retrieving") {
-                val dependencyContainer = mockk<DependencyContainer>(relaxed = true)
-                every { dependencyContainer.ioScope() } returns com.superwall.sdk.misc.IOScope(coroutineContext)
+            val manager = configManager(ConfigState.Retrieving)
+            // The first fetch failed and its retry started before this register was made.
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
 
-                val configState = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
-                every { dependencyContainer.configManager.configState } returns configState
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted, "a failure from before the wait, with the state no longer Failed, ends nothing")
 
-                mockkStatic("com.superwall.sdk.analytics.internal.TrackingKt")
-
-                val publisher = MutableSharedFlow<PaywallState>(replay = 1)
-                val request =
-                    PresentationRequest(
-                        presentationInfo = PresentationInfo.ExplicitTrigger(EventData.stub()),
-                        flags =
-                            PresentationRequest.Flags(
-                                isDebuggerLaunched = false,
-                                entitlements = MutableStateFlow<SubscriptionStatus?>(SubscriptionStatus.Unknown),
-                                isPaywallPresented = false,
-                                type = PresentationRequestType.Presentation,
-                            ),
-                    )
-
-                When("waitForEntitlementsAndConfig executes") {
-                    assertFailsWith<PaywallPresentationRequestStatusReason.SubscriptionStatusTimeout> {
-                        waitForEntitlementsAndConfig(request, paywallStatePublisher = publisher, dependencyContainer = dependencyContainer)
-                    }
-
-                    Then("the entitlements timeout error is emitted, not the config one") {
-                        val emitted = publisher.replayCache.lastOrNull()
-                        assert(emitted is PaywallState.PresentationError)
-                        val message = (emitted as PaywallState.PresentationError).error.message ?: ""
-                        assert(message.contains("105"))
-                    }
-                }
-            }
+            manager.actor.update(ConfigState.Updates.SetRetrieved(Config.stub()))
+            runCurrent()
+            assertEquals("ok", wait.await())
         }
 
     @Test
-    fun `waitForEntitlementsAndConfig awaits entitlements and config concurrently`() =
+    fun `a failure from before the register waits for the retry in flight, which fails`() =
         runTest {
-            Given("entitlements resolve at 4s while config stays Retrieving forever") {
-                val dependencyContainer = mockk<DependencyContainer>(relaxed = true)
-                every { dependencyContainer.ioScope() } returns com.superwall.sdk.misc.IOScope(coroutineContext)
+            val manager = configManager(ConfigState.Retrieving)
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
 
-                val configState = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
-                every { dependencyContainer.configManager.configState } returns configState
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted)
 
-                mockkStatic("com.superwall.sdk.analytics.internal.TrackingKt")
-
-                val entitlements = MutableStateFlow<SubscriptionStatus?>(SubscriptionStatus.Unknown)
-                backgroundScope.launch {
-                    delay(4.seconds)
-                    entitlements.value = SubscriptionStatus.Inactive
-                }
-
-                val publisher = MutableSharedFlow<PaywallState>(replay = 1)
-                val request =
-                    PresentationRequest(
-                        presentationInfo = PresentationInfo.ExplicitTrigger(EventData.stub()),
-                        flags =
-                            PresentationRequest.Flags(
-                                isDebuggerLaunched = false,
-                                entitlements = entitlements,
-                                isPaywallPresented = false,
-                                type = PresentationRequestType.Presentation,
-                            ),
-                    )
-
-                When("waitForEntitlementsAndConfig executes") {
-                    val start = currentTime
-                    assertFailsWith<PaywallPresentationRequestStatusReason.NoConfig> {
-                        waitForEntitlementsAndConfig(request, paywallStatePublisher = publisher, dependencyContainer = dependencyContainer)
-                    }
-
-                    Then("the config timeout window overlapped the entitlements wait") {
-                        // Fully sequential waits would take 4s + 6s + 6s retry = 16s;
-                        // overlapped, the first config window ends at 6s and the
-                        // post-entitlements retry exhausts at 12s.
-                        assert(currentTime - start <= 13_000)
-                    }
-                }
-            }
+            // The retry fails, and something has already started another fetch.
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 2))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            runCurrent()
+            assertTrue(wait.isCompleted, "the register still waits, through the next fetch")
+            assertEquals("no_config", wait.await())
         }
 
     @Test
-    fun `waitForEntitlementsAndConfig succeeds when config lands during the post-entitlements retry`() =
+    fun `config that arrives after a counted failure wins, with no yield between`() =
         runTest {
-            Given("entitlements resolve at 4500ms and config resolves at 8s") {
-                val dependencyContainer = mockk<DependencyContainer>(relaxed = true)
-                every { dependencyContainer.ioScope() } returns com.superwall.sdk.misc.IOScope(coroutineContext)
+            val manager = configManager(ConfigState.Retrieving)
+            val wait = startWait(manager)
+            runCurrent()
+            assertFalse(wait.isCompleted)
 
-                val configState = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
-                every { dependencyContainer.configManager.configState } returns configState
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            manager.actor.update(ConfigState.Updates.SetRetrieved(Config.stub()))
+            runCurrent()
 
-                val identityManager = mockk<com.superwall.sdk.identity.IdentityManager>(relaxed = true)
-                coEvery { identityManager.awaitLatestIdentity() } returns mockk(relaxed = true)
-                every { dependencyContainer.identityManager } returns identityManager
+            assertEquals("ok", wait.await())
+        }
 
-                val entitlements = MutableStateFlow<SubscriptionStatus?>(SubscriptionStatus.Unknown)
-                backgroundScope.launch {
-                    delay(4500.milliseconds)
-                    entitlements.value = SubscriptionStatus.Inactive
-                }
-                backgroundScope.launch {
-                    delay(8.seconds)
-                    configState.value = ConfigState.Retrieved(Config.stub())
-                }
+    @Test
+    fun `a cancelled wait stops collecting and later failures do not reach it`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            val wait = startWait(manager)
+            runCurrent()
+            wait.cancel()
+            runCurrent()
+            assertTrue(wait.isCancelled)
 
-                val publisher = MutableSharedFlow<PaywallState>(replay = 1)
-                val request =
-                    PresentationRequest(
-                        presentationInfo = PresentationInfo.ExplicitTrigger(EventData.stub()),
-                        flags =
-                            PresentationRequest.Flags(
-                                isDebuggerLaunched = false,
-                                entitlements = entitlements,
-                                isPaywallPresented = false,
-                                type = PresentationRequestType.Presentation,
-                            ),
-                    )
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            runCurrent()
+            assertTrue(manager.configState.value is ConfigState.Failed)
+        }
 
-                When("waitForEntitlementsAndConfig executes") {
-                    // The concurrent config windows expire at 6s (starved by the slow
-                    // entitlements), but the fresh sequential retry picks up the 8s config.
-                    waitForEntitlementsAndConfig(request, paywallStatePublisher = publisher, dependencyContainer = dependencyContainer)
+    @Test
+    fun `a failure the fetch in flight was already recovering from does not end a wait that began after it`() =
+        runTest {
+            val earlier = ConfigState.Failed(IllegalStateException("offline"), retryCount = 1)
+            val state = MutableStateFlow<ConfigState>(ConfigState.Retrying(requestRetryCount = 0, after = earlier))
+            val wait = async { state.awaitConfigOrThrow() }
+            runCurrent()
+            assertFalse(wait.isCompleted)
 
-                    Then("it completes without throwing and emits no error") {
-                        assert(publisher.replayCache.isEmpty())
-                    }
-                }
-            }
+            // Retries of that fetch's request keep the failure it follows, and still don't end the wait.
+            state.value = ConfigState.Updates.CountRetry.reduce(state.value)
+            runCurrent()
+            assertFalse(wait.isCompleted)
+
+            state.value = ConfigState.Retrieved(Config.stub())
+            wait.await()
+        }
+
+    @Test
+    fun `a failure missed while its retry started is read from the retry's state`() =
+        runTest {
+            val state = MutableStateFlow<ConfigState>(ConfigState.Retrieving)
+            val wait = async { runCatching { state.awaitConfigOrThrow() } }
+            runCurrent()
+
+            // Failed is never seen by the waiter: only the retry that follows it.
+            val error = IllegalStateException("offline")
+            state.value = ConfigState.Updates.SetRetrieving.reduce(ConfigState.Failed(error, retryCount = 1))
+            runCurrent()
+
+            assertTrue(wait.await().exceptionOrNull() === error)
+        }
+
+    @Test
+    fun `two registers waiting at once both end on one failure`() =
+        runTest {
+            val manager = configManager(ConfigState.Retrieving)
+            val first = startWait(manager)
+            val second = startWait(manager)
+            runCurrent()
+            manager.actor.update(ConfigState.Updates.SetFailed(IllegalStateException("offline"), retryCount = 1))
+            manager.actor.update(ConfigState.Updates.SetRetrieving)
+            runCurrent()
+            assertTrue(first.isCompleted && second.isCompleted, "a register still waits, through the retry's whole fetch")
+            assertEquals("no_config", first.await())
+            assertEquals("no_config", second.await())
         }
 }

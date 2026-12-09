@@ -59,6 +59,10 @@ class AppSessionManager internal constructor(
         backgroundScope.launch {
             track(InternalSuperwallEvent.AppOpen())
         }
+        // A config that failed to load is fetched again on each return to the foreground.
+        backgroundScope.launch {
+            configManager.fetchConfigurationIfFailed()
+        }
         // A new session sends fresh device attributes, which already carry the current consent.
         val willSendDeviceAttributes =
             didTrackAppLaunch && AppSessionLogic.didStartNewSession(lastAppClose, appSessionTimeout)
@@ -75,6 +79,8 @@ class AppSessionManager internal constructor(
     // Called when the app goes to the background
     override fun onStop(owner: LifecycleOwner) {
         super.onStop(owner)
+        // After the first background, the device is no longer on its first app open.
+        storage.recordFirstSessionTracked()
         backgroundScope.launch {
             track(InternalSuperwallEvent.AppClose())
             // Sends what's queued, app_close included, before the process can be frozen or killed.

@@ -60,7 +60,8 @@ class TrackingLogicTest {
                 assertFalse(params.containsKey("infinity"))
                 assertFalse(params.containsKey("float_infinity"))
                 assertEquals(1.5, params["finite"])
-                assertEquals(mapOf("list" to listOf(1, 2), "ok" to "yes"), params["nested"])
+                // A list keeps its positions: the NaN becomes null.
+                assertEquals(mapOf("list" to listOf(1, null, 2), "ok" to "yes"), params["nested"])
             }
             assertFalse(parameters.delegateParams.containsKey("sw_nan"))
             assertFalse(parameters.audienceFilterParams.containsKey("\$sw_nan"))
@@ -111,10 +112,8 @@ class TrackingLogicTest {
             assertEquals("event_a", parameters.audienceFilterParams["event_name"])
             assertEquals("session-123", parameters.delegateParams["app_session_id"])
             assertEquals(false, parameters.audienceFilterParams["\$is_standard_event"])
-            assertEquals(
-                now.atZone(org.threeten.bp.ZoneOffset.UTC).toInstant().toEpochMilli(),
-                parameters.delegateParams["date_value"],
-            )
+            // An ISO-8601 UTC string, as iOS sends dates.
+            assertEquals("2024-01-01T10:00:00.000Z", parameters.delegateParams["date_value"])
             assertEquals("https://example.com", parameters.delegateParams["uri_value"])
         }
 
@@ -188,6 +187,152 @@ class TrackingLogicTest {
                 isSandbox = false,
             ),
         )
+    }
+
+    /** Golden values shared with iOS's TrackingLogicTests.processParameters_dates_matchAndroid. */
+    @Test
+    fun processParameters_sendsDatesAndUrlsAsIosDoes() =
+        runBlocking {
+            val trackable =
+                TrackableTestUtils.fakeTrackable(
+                    rawName = "evt",
+                    audienceParams =
+                        mapOf(
+                            "date" to java.util.Date(1_700_000_000_123L),
+                            "epoch" to java.util.Date(0),
+                            "instant" to java.time.Instant.ofEpochMilli(1_700_000_000_123L),
+                            "zoned" to java.time.ZonedDateTime.of(2023, 11, 14, 23, 13, 20, 123_000_000, java.time.ZoneOffset.ofHours(1)),
+                            "local" to java.time.LocalDateTime.of(2023, 11, 14, 22, 13, 20, 123_000_000),
+                            "url" to java.net.URL("https://x.com/a?b=1"),
+                            "uri" to URI("https://x.com/%C3%BC"),
+                            "unicode_uri" to URI(null, "x.com", "/ü", null),
+                        ),
+                    superwallParams = emptyMap(),
+                )
+
+            val parameters = TrackingLogic.processParameters(trackable, appSessionId = "s")
+
+            listOf("date", "instant", "zoned", "local").forEach { key ->
+                assertEquals(key, "2023-11-14T22:13:20.123Z", parameters.audienceFilterParams[key])
+                assertEquals(key, "2023-11-14T22:13:20.123Z", parameters.delegateParams[key])
+            }
+            assertEquals("1970-01-01T00:00:00.000Z", parameters.audienceFilterParams["epoch"])
+            assertEquals("https://x.com/a?b=1", parameters.audienceFilterParams["url"])
+            assertEquals("https://x.com/%C3%BC", parameters.audienceFilterParams["uri"])
+            assertEquals("//x.com/%C3%BC", parameters.audienceFilterParams["unicode_uri"])
+        }
+
+    @Test
+    fun processParameters_keepsListPositionsWhenANumberIsNonFinite() =
+        runBlocking {
+            val trackable =
+                TrackableTestUtils.fakeTrackable(
+                    rawName = "evt",
+                    audienceParams =
+                        mapOf(
+                            "location" to
+                                mapOf(
+                                    "coords" to listOf(Double.NaN, 51.5, Float.POSITIVE_INFINITY, 3),
+                                    "rows" to listOf(listOf(1, Double.POSITIVE_INFINITY), listOf(2.5)),
+                                ),
+                        ),
+                    superwallParams = emptyMap(),
+                )
+
+            val parameters = TrackingLogic.processParameters(trackable, appSessionId = "s")
+
+            assertEquals(
+                mapOf(
+                    "coords" to listOf(null, 51.5, null, 3),
+                    "rows" to listOf(listOf(1, null), listOf(2.5)),
+                ),
+                parameters.audienceFilterParams["location"],
+            )
+
+            val body =
+                JsonFactory.JSON.encodeToString(
+                    EventsRequest(
+                        listOf(EventData(name = "evt", parameters = parameters.audienceFilterParams, createdAt = java.util.Date(0))),
+                    ),
+                )
+            assertTrue(body, body.contains("\"coords\":[null,51.5,null,3]"))
+            assertTrue(body, body.contains("\"rows\":[[1,null],[2.5]]"))
+        }
+
+    @Test
+    fun processParameters_sendsANullInsideAMapAsNull() =
+        runBlocking {
+            val trackable =
+                TrackableTestUtils.fakeTrackable(
+                    rawName = "evt",
+                    audienceParams = mapOf("m" to mapOf("n" to null, "s" to "x")),
+                    superwallParams = emptyMap(),
+                )
+
+            val parameters = TrackingLogic.processParameters(trackable, appSessionId = "s")
+
+            assertEquals(mapOf("n" to null, "s" to "x"), parameters.audienceFilterParams["m"])
+            assertEquals(mapOf("n" to null, "s" to "x"), parameters.delegateParams["m"])
+
+            val body =
+                JsonFactory.JSON.encodeToString(
+                    EventsRequest(
+                        listOf(EventData(name = "evt", parameters = parameters.audienceFilterParams, createdAt = java.util.Date(0))),
+                    ),
+                )
+            assertTrue(body, body.contains("\"m\":{\"n\":null,\"s\":\"x\"}"))
+        }
+
+    @Test
+    fun eventData_createdAtIsUtcWithZoneDesignator() {
+        val body =
+            com.superwall.sdk.network.JsonFactory.JSON.encodeToString(
+                EventData.serializer(),
+                EventData(id = "id", name = "evt", parameters = emptyMap(), createdAt = java.util.Date(1_700_000_000_123L)),
+            )
+        assertTrue(body, body.contains("\"created_at\":\"2023-11-14T22:13:20.123Z\""))
+        val decoded = com.superwall.sdk.network.JsonFactory.JSON.decodeFromString(EventData.serializer(), body)
+        assertEquals(1_700_000_000_123L, decoded.createdAt.time)
+    }
+
+    @Test
+    fun notifiesDelegate_excludesInternalDiagnostics() {
+        assertFalse(TrackingLogic.notifiesDelegate(InternalSuperwallEvent.ErrorThrown("m", "s", 0L, "t", false)))
+        assertFalse(TrackingLogic.notifiesDelegate(InternalSuperwallEvent.ExpressionResult()))
+        assertTrue(TrackingLogic.notifiesDelegate(InternalSuperwallEvent.AppOpen()))
+        assertFalse(
+            TrackingLogic.notifiesDelegate(
+                TrackableTestUtils.fakeTrackable(rawName = "custom", superwallParams = emptyMap()),
+            ),
+        )
+    }
+
+    /** The reserved names iOS rejects (SuperwallEventObjc) that Android used to accept. */
+    @Test
+    fun checkNotSuperwallEvent_rejectsEveryNameIosRejects() {
+        listOf(
+            "reset",
+            "config_refresh",
+            "identity_alias",
+            "device_attributes",
+            "enrichment_start",
+            "enrichment_fail",
+            "enrichment_complete",
+            "touches_began",
+            "stripeCheckout_start",
+            "teleport_open",
+            "networkDecoding_fail",
+            "paywallWebviewLoad_processTerminated",
+            "adServicesTokenRequest_start",
+        ).forEach { name ->
+            val error = assertThrows(name, Exception::class.java) { TrackingLogic.checkNotSuperwallEvent(name) }
+            assertEquals(
+                "\"$name\" is the name of a standard Superwall event, so it can't be used as a placement. Rename your placement.",
+                error.message,
+            )
+        }
+        // Case matters, as on iOS.
+        TrackingLogic.checkNotSuperwallEvent("Reset")
     }
 
     @Test
@@ -667,7 +812,7 @@ class TrackingLogicTest {
         }
 
     @Test
-    fun `canTriggerPaywall allows chaining different exit offer events`() =
+    fun `canTriggerPaywall blocks chaining different exit offer events`() =
         Given("a PaywallDecline event while paywall was presented by TransactionAbandon") {
             val paywallInfo =
                 PaywallInfo.empty().copy(
@@ -684,8 +829,41 @@ class TrackingLogicTest {
             When("checking if can trigger paywall") {
                 val result = TrackingLogic.canTriggerPaywall(event, triggers, paywallView)
 
-                Then("it should return ClosePaywallThenTriggerPaywall allowing event chaining") {
-                    assertEquals(TrackingLogic.ImplicitTriggerOutcome.ClosePaywallThenTriggerPaywall, result)
+                Then("it should return DontTriggerPaywall, as on iOS") {
+                    assertEquals(TrackingLogic.ImplicitTriggerOutcome.DontTriggerPaywall, result)
+                }
+            }
+        }
+
+    @Test
+    fun `canTriggerPaywall doesn't show a paywall over a presented one for session_start and app_launch`() =
+        Given("session_start and app_launch in triggers while a register paywall is presented") {
+            val paywallView =
+                mockk<PaywallView> {
+                    every { info } returns PaywallInfo.empty().copy(presentedByEventWithName = "campaign_trigger")
+                }
+            val events = listOf(InternalSuperwallEvent.SessionStart(), InternalSuperwallEvent.AppLaunch())
+            val triggers = events.map { it.rawName }.toSet()
+
+            When("checking if each can trigger a paywall") {
+                val withPaywall = events.map { TrackingLogic.canTriggerPaywall(it, triggers, paywallView) }
+                val withoutPaywall = events.map { TrackingLogic.canTriggerPaywall(it, triggers, null) }
+
+                Then("they don't trigger while a paywall is on screen, and do otherwise") {
+                    assertEquals(
+                        listOf(
+                            TrackingLogic.ImplicitTriggerOutcome.DontTriggerPaywall,
+                            TrackingLogic.ImplicitTriggerOutcome.DontTriggerPaywall,
+                        ),
+                        withPaywall,
+                    )
+                    assertEquals(
+                        listOf(
+                            TrackingLogic.ImplicitTriggerOutcome.TriggerPaywall,
+                            TrackingLogic.ImplicitTriggerOutcome.TriggerPaywall,
+                        ),
+                        withoutPaywall,
+                    )
                 }
             }
         }

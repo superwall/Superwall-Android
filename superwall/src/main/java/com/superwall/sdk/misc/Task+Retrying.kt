@@ -2,10 +2,10 @@ package com.superwall.sdk.misc
 
 import com.superwall.sdk.network.NetworkError
 import com.superwall.sdk.network.session.TaskRetryLogic
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
 suspend fun <T> retryOrNull(
     maxRetries: Int,
@@ -22,27 +22,33 @@ suspend fun <T> retryOrNull(
     return null
 }
 
+/**
+ * Runs [operation], and runs it again after a backoff while it fails, up to [maxRetryCount]
+ * more times. A failure that another attempt can't change (see [TaskRetryLogic.isTerminal]),
+ * such as a 401 or a response that can't be decoded, is returned straight away, as on iOS.
+ */
 suspend fun <T> retrying(
     maxRetryCount: Int,
     isRetryingCallback: (suspend () -> Unit)?,
     operation: suspend () -> Either<T, NetworkError>,
-): Either<T, NetworkError> =
-    run {
-        val job = Job()
-        for (attempt in 0 until maxRetryCount) {
+): Either<T, NetworkError> {
+    var attempt = 0
+    while (true) {
+        val result =
             try {
-                return@run withContext(job) {
-                    when (val result = operation()) {
-                        is Either.Success -> return@withContext result
-                        is Either.Failure -> throw result.error
-                    }
-                }
+                operation()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
-                isRetryingCallback?.invoke()
-                val delayTime = TaskRetryLogic.delay(attempt, maxRetryCount) ?: break
-                delay(delayTime)
+                Either.Failure(e as? NetworkError ?: NetworkError.Unknown(e))
             }
-        }
-        job.ensureActive()
-        operation()
+        if (result is Either.Success) return result
+        val error = (result as Either.Failure).error
+        if (attempt >= maxRetryCount || TaskRetryLogic.isTerminal(error)) return result
+        currentCoroutineContext().ensureActive()
+        isRetryingCallback?.invoke()
+        val delayTime = TaskRetryLogic.delay(attempt, maxRetryCount) ?: return result
+        delay(delayTime)
+        attempt++
     }
+}

@@ -85,6 +85,7 @@ internal suspend fun getExperiment(
 
         is InternalTriggerResult.Error -> {
             if (request.flags.type == PresentationRequestType.GetImplicitPresentationResult ||
+                request.flags.type == PresentationRequestType.HandleImplicitTrigger ||
                 request.flags.type == PresentationRequestType.GetPresentationResult
             ) {
                 Logger.debug(

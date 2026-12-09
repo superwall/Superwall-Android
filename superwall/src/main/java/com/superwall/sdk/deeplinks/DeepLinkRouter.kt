@@ -19,7 +19,6 @@ import com.superwall.sdk.web.WebPaywallRedeemer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.net.URI
 import java.util.concurrent.ConcurrentLinkedDeque
 
 class DeepLinkRouter internal constructor(
@@ -90,7 +89,7 @@ class DeepLinkRouter internal constructor(
                 return@withErrorTracking true
             }
             ioScope.launch {
-                track(InternalSuperwallEvent.DeepLink(uri = URI.create(uri.toString())))
+                track(InternalSuperwallEvent.DeepLink(url = uri.toString()))
             }
             val handledAsRedemption =
                 redeemer.deepLinkReferrer

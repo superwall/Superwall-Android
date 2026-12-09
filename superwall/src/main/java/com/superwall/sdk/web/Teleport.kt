@@ -2,6 +2,7 @@ package com.superwall.sdk.web
 
 import com.superwall.sdk.models.customer.CustomerInfo
 import com.superwall.sdk.models.internal.RedemptionResult
+import com.superwall.sdk.models.internal.UserId
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -25,8 +26,18 @@ internal data class PendingTeleport(
     val shouldDismiss: Boolean? = null,
     @SerialName("openedAt")
     val openedAt: Long,
+    /** The identifier of the paywall that opened it, which is the only one its purchase finishes in. */
+    @SerialName("paywallIdentifier")
+    val paywallIdentifier: String? = null,
 ) {
     fun hasExpired(now: Long): Boolean = now - openedAt >= TIME_LIMIT_MS
+
+    /**
+     * Where its purchase finishes when no page reports it: in the paywall that opened it,
+     * which may have been presented again since, and in no other.
+     */
+    val target: WebPurchaseTarget
+        get() = paywallIdentifier?.let { WebPurchaseTarget.Paywall(it) } ?: WebPurchaseTarget.None
 
     /** How the purchase finishes once the teleport's checkout, selling [checkoutProductId], is redeemed. */
     fun completion(checkoutProductId: String?): WebPurchaseCompletion {
@@ -65,6 +76,99 @@ internal sealed class WebPurchaseCompletion {
         val shouldDismiss: Boolean,
     ) : WebPurchaseCompletion()
 }
+
+/**
+ * The paywall a redeemed web purchase finishes in. The purchase is always credited to the
+ * account; the paywall only hears of it, and is only dismissed for it, while it is the one on
+ * screen, so a paywall presented in its place meanwhile is left alone.
+ */
+internal sealed class WebPurchaseTarget {
+    /** Whichever paywall is on screen: a redemption link isn't tied to one. */
+    object Presented : WebPurchaseTarget()
+
+    /** One presentation of a paywall: the one whose page reported the purchase. */
+    data class Presentation(
+        val presentationId: String,
+    ) : WebPurchaseTarget()
+
+    /** Any presentation of one paywall: the one that opened a teleport. */
+    data class Paywall(
+        val identifier: String,
+    ) : WebPurchaseTarget()
+
+    /** No paywall. */
+    object None : WebPurchaseTarget()
+
+    /** Whether [paywall], the one on screen, is this target. */
+    fun isPaywall(paywall: com.superwall.sdk.models.paywall.Paywall): Boolean =
+        when (this) {
+            Presented -> true
+            None -> false
+            is Presentation -> paywall.presentationId == presentationId
+            is Paywall -> paywall.identifier == identifier
+        }
+}
+
+/** What the redeemer does to the paywall a web purchase finishes in, while it is on screen. */
+internal interface WebPurchasePaywall {
+    /** Whether the paywall on screen is [target]. */
+    suspend fun isPresented(target: WebPurchaseTarget): Boolean
+
+    /**
+     * Finishes the purchase of [productId] in [target] the way a Google Play purchase finishes:
+     * the page hears `transaction_complete`, and the paywall is dismissed as purchased when
+     * [shouldDismiss]. Does nothing when [target] isn't the paywall on screen.
+     */
+    suspend fun completePurchase(
+        target: WebPurchaseTarget,
+        productId: String,
+        shouldDismiss: Boolean,
+    )
+
+    /** Puts the purchase spinner up on [target], or takes it down if it's still up. */
+    suspend fun setPurchaseLoading(
+        target: WebPurchaseTarget,
+        isLoading: Boolean,
+    )
+
+    /** For a redeemer with no paywalls to finish in. */
+    object None : WebPurchasePaywall {
+        override suspend fun isPresented(target: WebPurchaseTarget) = false
+
+        override suspend fun completePurchase(
+            target: WebPurchaseTarget,
+            productId: String,
+            shouldDismiss: Boolean,
+        ) = Unit
+
+        override suspend fun setPurchaseLoading(
+            target: WebPurchaseTarget,
+            isLoading: Boolean,
+        ) = Unit
+    }
+}
+
+/** Who a redemption was started for. */
+internal data class RedemptionUser(
+    val userId: UserId?,
+    val aliasId: String?,
+) {
+    /**
+     * Whether a redemption started for this user still belongs to [current]. A reset gives a
+     * new alias, and a different app user ID is a different user. An anonymous user who has
+     * been identified since is the same person, as on iOS.
+     */
+    fun isStill(current: RedemptionUser): Boolean = aliasId == current.aliasId && (userId == null || userId == current.userId)
+}
+
+/** A paid web checkout to redeem. */
+internal data class PaidCheckout(
+    val checkoutContextId: String,
+    val completion: WebPurchaseCompletion,
+    val target: WebPurchaseTarget,
+    /** Who it's redeemed for. It's dropped if they are no longer the user when it would be. */
+    val requestedFor: RedemptionUser,
+)
 
 @Serializable
 internal data class TeleportStatusRequest(

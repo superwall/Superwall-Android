@@ -11,6 +11,9 @@ class PaywallPresentationHandler() {
     // A block called when the paywall did present
     internal var onPresentHandler: ((PaywallInfo) -> Unit)? = null
 
+    // A block called when the paywall will dismiss
+    internal var onWillDismissHandler: ((PaywallInfo, PaywallResult) -> Unit)? = null
+
     // A block called when the paywall did dismiss
     internal var onDismissHandler: ((PaywallInfo, PaywallResult) -> Unit)? = null
 
@@ -26,6 +29,16 @@ class PaywallPresentationHandler() {
     // Sets the handler that will be called when the paywall did present
     fun onPresent(handler: (PaywallInfo) -> Unit) {
         onPresentHandler = handler
+    }
+
+    /**
+     * Sets the handler that will be called when the paywall will be dismissed.
+     *
+     * @param handler A block that accepts the [PaywallInfo] and [PaywallResult] of the
+     *                dismissing paywall.
+     */
+    fun onWillDismiss(handler: (PaywallInfo, PaywallResult) -> Unit) {
+        onWillDismissHandler = handler
     }
 
     // Sets the handler that will be called when the paywall did dismiss

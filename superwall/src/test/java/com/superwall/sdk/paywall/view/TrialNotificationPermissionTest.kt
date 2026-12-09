@@ -106,7 +106,7 @@ class TrialNotificationPermissionTest {
         }
 
     @Test
-    fun `destroyed activity releases the permission waiter`() =
+    fun `destroyed activity releases the permission waiter and still schedules once`() =
         runTest {
             val controller = deniedActivityController()
             val activity = controller.get()
@@ -115,7 +115,7 @@ class TrialNotificationPermissionTest {
             runCurrent()
             assertTrue(job.isCompleted)
             activity.deliverPermission(granted = true)
-            verify(exactly = 0) { NotificationScheduler.scheduleNotifications(any(), any(), any(), any()) }
+            verify(exactly = 1) { NotificationScheduler.scheduleNotifications(notifications, factory, activity, false) }
         }
 
     @Test
@@ -135,7 +135,7 @@ class TrialNotificationPermissionTest {
         }
 
     @Test
-    fun `denied permission completes the attempt without scheduling`() =
+    fun `denied permission still schedules the reminders for the worker to check when they fire`() =
         runTest {
             val activity = deniedActivity()
             val job = launchWait(activity)
@@ -143,7 +143,24 @@ class TrialNotificationPermissionTest {
             activity.deliverPermission(granted = false)
             runCurrent()
             assertTrue(job.isCompleted)
-            verify(exactly = 0) { NotificationScheduler.scheduleNotifications(any(), any(), any(), any()) }
+            verify(exactly = 1) { NotificationScheduler.scheduleNotifications(notifications, factory, activity, false) }
+        }
+
+    @Test
+    fun `user who denied the permission once is asked again`() =
+        runTest {
+            val activity = deniedActivity()
+            shadowOf(app().packageManager)
+                .setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, true)
+            val job = launchWait(activity)
+
+            val request = shadowOf(activity).lastRequestedPermission
+            assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), request?.requestedPermissions?.toList())
+
+            activity.deliverPermission(granted = true)
+            runCurrent()
+            assertTrue(job.isCompleted)
+            verify(exactly = 1) { NotificationScheduler.scheduleNotifications(notifications, factory, activity, false) }
         }
 
     @Test

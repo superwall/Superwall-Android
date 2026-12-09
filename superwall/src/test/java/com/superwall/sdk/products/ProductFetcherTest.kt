@@ -9,13 +9,14 @@ import com.superwall.sdk.store.abstractions.product.OfferType
 import com.superwall.sdk.store.abstractions.product.RawStoreProduct
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 import com.superwall.sdk.store.abstractions.product.SubscriptionPeriod
-import com.superwall.sdk.utilities.DateUtils
+import com.superwall.sdk.utilities.localizedMediumDateFormat
 import kotlinx.coroutines.*
 import org.junit.Test
 import java.math.BigDecimal
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
+import java.time.ZoneId
 import java.util.Currency
+import java.util.Date
 import java.util.Locale
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -347,8 +348,8 @@ class ProductFetcherInstrumentedTest {
 
         val currentDate = LocalDate.now()
         val dateIn30Days = currentDate.plusMonths(1)
-        val dateFormatter = DateTimeFormatter.ofPattern(DateUtils.MMM_dd_yyyy, Locale.getDefault())
-        val formattedDate = dateIn30Days.format(dateFormatter)
+        val formattedDate =
+            localizedMediumDateFormat().format(Date.from(dateIn30Days.atStartOfDay(ZoneId.systemDefault()).toInstant()))
         println("Comparing -${storeProduct.trialPeriodEndDateString}- with -$formattedDate-")
         assertEquals(formattedDate, storeProduct.trialPeriodEndDateString)
     }
@@ -398,8 +399,8 @@ class ProductFetcherInstrumentedTest {
 
         val currentDate = LocalDate.now()
         val dateIn30Days = currentDate.plusMonths(1)
-        val dateFormatter = DateTimeFormatter.ofPattern(DateUtils.MMM_dd_yyyy, Locale.getDefault())
-        val formattedDate = dateIn30Days.format(dateFormatter)
+        val formattedDate =
+            localizedMediumDateFormat().format(Date.from(dateIn30Days.atStartOfDay(ZoneId.systemDefault()).toInstant()))
         assertEquals(formattedDate, storeProduct.trialPeriodEndDateString)
     }
 
@@ -448,8 +449,8 @@ class ProductFetcherInstrumentedTest {
 
         val currentDate = LocalDate.now()
         val dateIn30Days = currentDate.plusMonths(1)
-        val dateFormatter = DateTimeFormatter.ofPattern(DateUtils.MMM_dd_yyyy, Locale.getDefault())
-        val formattedDate = dateIn30Days.format(dateFormatter)
+        val formattedDate =
+            localizedMediumDateFormat().format(Date.from(dateIn30Days.atStartOfDay(ZoneId.systemDefault()).toInstant()))
         assertEquals(formattedDate, storeProduct.trialPeriodEndDateString)
     }
 
@@ -500,8 +501,8 @@ class ProductFetcherInstrumentedTest {
 
         val currentDate = LocalDate.now()
         val dateIn30Days = currentDate.plusMonths(1)
-        val dateFormatter = DateTimeFormatter.ofPattern(DateUtils.MMM_dd_yyyy, Locale.getDefault())
-        val formattedDate = dateIn30Days.format(dateFormatter)
+        val formattedDate =
+            localizedMediumDateFormat().format(Date.from(dateIn30Days.atStartOfDay(ZoneId.systemDefault()).toInstant()))
         assertEquals(formattedDate, storeProduct.trialPeriodEndDateString)
     }
 
@@ -553,8 +554,8 @@ class ProductFetcherInstrumentedTest {
 
         val currentDate = LocalDate.now()
         val dateIn30Days = currentDate.plusMonths(1)
-        val dateFormatter = DateTimeFormatter.ofPattern(DateUtils.MMM_dd_yyyy, Locale.getDefault())
-        val formattedDate = dateIn30Days.format(dateFormatter)
+        val formattedDate =
+            localizedMediumDateFormat().format(Date.from(dateIn30Days.atStartOfDay(ZoneId.systemDefault()).toInstant()))
         assertEquals(formattedDate, storeProduct.trialPeriodEndDateString)
     }
 

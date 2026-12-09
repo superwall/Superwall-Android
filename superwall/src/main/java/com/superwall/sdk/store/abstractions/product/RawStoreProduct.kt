@@ -5,8 +5,7 @@ import com.android.billingclient.api.ProductDetails.PricingPhase
 import com.android.billingclient.api.ProductDetails.SubscriptionOfferDetails
 import com.superwall.sdk.billing.DecomposedProductIds
 import com.superwall.sdk.contrib.threeteen.AmountFormats
-import com.superwall.sdk.utilities.DateUtils
-import com.superwall.sdk.utilities.localizedDateFormat
+import com.superwall.sdk.utilities.localizedMediumDateFormat
 import kotlinx.serialization.Transient
 import org.threeten.bp.Period
 import java.math.BigDecimal
@@ -64,10 +63,10 @@ class RawStoreProduct(
                     offer.underlying.pricingPhases.pricingPhaseList
                         .last()
                         .priceAmountMicros
-                BigDecimal(priceAmountMicros).divide(BigDecimal(1_000_000), 2, RoundingMode.DOWN)
+                fromMicros(priceAmountMicros)
             }
             is SelectedOfferDetails.OneTime -> {
-                BigDecimal(offer.underlying.priceAmountMicros).divide(BigDecimal(1_000_000), 2, RoundingMode.DOWN)
+                fromMicros(offer.underlying.priceAmountMicros)
             }
             null -> BigDecimal.ZERO
         }
@@ -77,12 +76,13 @@ class RawStoreProduct(
         // OneTime products don't have pricing phases - only subscriptions do
         when (val offer = selectedOffer) {
             is SelectedOfferDetails.Subscription -> {
-                // Find the first free trial phase or discounted phase.
-                offer.underlying.pricingPhases.pricingPhaseList
-                    .firstOrNull { it.priceAmountMicros == 0L }
-                    ?: offer.underlying.pricingPhases.pricingPhaseList
+                // Find the first free trial phase or discounted phase. The last phase is the
+                // base plan, which is never a trial, even when it's free.
+                val introPhases =
+                    offer.underlying.pricingPhases.pricingPhaseList
                         .dropLast(1)
-                        .firstOrNull { it.priceAmountMicros != 0L }
+                introPhases.firstOrNull { it.priceAmountMicros == 0L }
+                    ?: introPhases.firstOrNull { it.priceAmountMicros != 0L }
             }
             is SelectedOfferDetails.OneTime -> null // No pricing phases for one-time products
             null -> null
@@ -103,11 +103,7 @@ class RawStoreProduct(
             basePriceForSelectedOffer
         } else {
             underlyingProductDetails.oneTimePurchaseOfferDetails?.let { offerDetails ->
-                BigDecimal(offerDetails.priceAmountMicros).divide(
-                    BigDecimal(1_000_000),
-                    2,
-                    RoundingMode.DOWN,
-                )
+                fromMicros(offerDetails.priceAmountMicros)
             } ?: BigDecimal.ZERO
         }
     }
@@ -117,102 +113,32 @@ class RawStoreProduct(
     }
 
     override val localizedSubscriptionPeriod by lazy {
-        subscriptionPeriod?.let {
-            AmountFormats.wordBased(it.toPeriod(), Locale.getDefault())
-        } ?: ""
+        subscriptionPeriod?.localizedDescription ?: ""
     }
 
-    override val period: String by lazy {
-        subscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> if (it.value == 7) "week" else "day"
-                SubscriptionPeriod.Unit.week -> "week"
-                SubscriptionPeriod.Unit.month ->
-                    when (it.value) {
-                        2 -> "2 months"
-                        3 -> "quarter"
-                        6 -> "6 months"
-                        else -> "month"
-                    }
+    override val period: String by lazy { subscriptionPeriod?.periodName ?: "" }
 
-                SubscriptionPeriod.Unit.year -> "year"
-            }
-        } ?: ""
-    }
+    override val periodly: String by lazy { subscriptionPeriod?.periodlyName ?: "" }
 
-    override val periodly: String by lazy {
-        subscriptionPeriod?.let {
-            when (it.unit) {
-                SubscriptionPeriod.Unit.month ->
-                    when (it.value) {
-                        2, 6 -> "every $period"
-                        else -> "${period}ly"
-                    }
-
-                else -> "${period}ly"
-            }
-        } ?: ""
-    }
-
-    override val periodWeeks by lazy {
-        subscriptionPeriod?.let {
-            val numberOfUnits = it.value
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> (1 * numberOfUnits) / 7
-                SubscriptionPeriod.Unit.week -> numberOfUnits
-                SubscriptionPeriod.Unit.month -> 4 * numberOfUnits
-                SubscriptionPeriod.Unit.year -> 52 * numberOfUnits
-            }
-        } ?: 0
-    }
+    override val periodWeeks by lazy { subscriptionPeriod?.periodWeeks ?: 0 }
 
     override val periodWeeksString by lazy {
         periodWeeks.toString()
     }
 
-    override val periodMonths by lazy {
-        subscriptionPeriod?.let {
-            val numberOfUnits = it.value
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> numberOfUnits / 30
-                SubscriptionPeriod.Unit.week -> numberOfUnits / 4
-                SubscriptionPeriod.Unit.month -> numberOfUnits
-                SubscriptionPeriod.Unit.year -> 12 * numberOfUnits
-            }
-        } ?: 0
-    }
+    override val periodMonths by lazy { subscriptionPeriod?.periodMonths ?: 0 }
 
     override val periodMonthsString: String by lazy {
         periodMonths.toString()
     }
 
-    override val periodYears by lazy {
-        subscriptionPeriod?.let {
-            val numberOfUnits = it.value
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> numberOfUnits / 365
-                SubscriptionPeriod.Unit.week -> numberOfUnits / 52
-                SubscriptionPeriod.Unit.month -> numberOfUnits / 12
-                SubscriptionPeriod.Unit.year -> numberOfUnits
-            }
-        } ?: 0
-    }
+    override val periodYears by lazy { subscriptionPeriod?.periodYears ?: 0 }
 
     override val periodYearsString by lazy {
         periodYears.toString()
     }
 
-    override val periodDays by lazy {
-        subscriptionPeriod?.let {
-            val numberOfUnits = it.value
-            when (it.unit) {
-                SubscriptionPeriod.Unit.day -> 1 * numberOfUnits
-                SubscriptionPeriod.Unit.month -> 30 * numberOfUnits // Assumes 30 days in a month
-                SubscriptionPeriod.Unit.week -> 7 * numberOfUnits // Assumes 7 days in a week
-                SubscriptionPeriod.Unit.year -> 365 * numberOfUnits // Assumes 365 days in a year
-            }
-        } ?: 0
-    }
+    override val periodDays by lazy { subscriptionPeriod?.periodDays ?: 0 }
 
     override val periodDaysString by lazy {
         periodDays.toString()
@@ -226,7 +152,7 @@ class RawStoreProduct(
 
         val basePrice = basePriceForSelectedOffer
 
-        if (basePrice == BigDecimal.ZERO) {
+        if (basePrice.signum() == 0) {
             return@lazy priceFormatter?.format(BigDecimal.ZERO) ?: "$0.00"
         }
         val subscriptionPeriod = this.subscriptionPeriod ?: return@lazy "n/a"
@@ -244,7 +170,7 @@ class RawStoreProduct(
 
         val basePrice = basePriceForSelectedOffer
 
-        if (basePrice == BigDecimal.ZERO) {
+        if (basePrice.signum() == 0) {
             return@lazy priceFormatter?.format(BigDecimal.ZERO) ?: "$0.00"
         }
         val subscriptionPeriod = this.subscriptionPeriod ?: return@lazy "n/a"
@@ -260,7 +186,7 @@ class RawStoreProduct(
 
         val basePrice = basePriceForSelectedOffer
 
-        if (basePrice == BigDecimal.ZERO) {
+        if (basePrice.signum() == 0) {
             return@lazy priceFormatter?.format(BigDecimal.ZERO) ?: "$0.00"
         }
 
@@ -279,7 +205,7 @@ class RawStoreProduct(
 
         val basePrice = basePriceForSelectedOffer
 
-        if (basePrice == BigDecimal.ZERO) {
+        if (basePrice.signum() == 0) {
             return@lazy priceFormatter?.format(BigDecimal.ZERO) ?: "$0.00"
         }
 
@@ -320,9 +246,7 @@ class RawStoreProduct(
 
                 // Check for discounted phase
                 val discountedPhase = pricingWithoutBase.firstOrNull { it.priceAmountMicros > 0 }
-                discountedPhase?.let {
-                    BigDecimal(it.priceAmountMicros).divide(BigDecimal(1_000_000), 2, RoundingMode.DOWN)
-                } ?: BigDecimal.ZERO
+                discountedPhase?.let { fromMicros(it.priceAmountMicros) } ?: BigDecimal.ZERO
             }
             is SelectedOfferDetails.OneTime -> BigDecimal.ZERO // One-time products don't have trial pricing
             null -> BigDecimal.ZERO
@@ -488,8 +412,7 @@ class RawStoreProduct(
 
     override val trialPeriodEndDateString by lazy {
         trialPeriodEndDate?.let {
-            val dateFormatter = localizedDateFormat(DateUtils.MMM_dd_yyyy)
-            dateFormatter.format(it)
+            localizedMediumDateFormat().format(it)
         } ?: ""
     }
 
@@ -570,12 +493,13 @@ class RawStoreProduct(
         }
     }
 
-    // TODO: Differs from iOS, using device locale here instead of product locale
+    // Differs from iOS, which uses the product's price locale: Play doesn't give one, so this is
+    // the device locale, which is also what prices are formatted for.
     override val locale by lazy {
         Locale.getDefault().toString()
     }
 
-    // TODO: Differs from iOS, using device language code here instead of product language code
+    // The device locale's language, as for [locale].
     override val languageCode: String? by lazy {
         Locale.getDefault().language
     }
@@ -593,7 +517,13 @@ class RawStoreProduct(
     }
 
     override val currencySymbol by lazy {
-        currencyCode?.let { Currency.getInstance(it).symbol }
+        currencyCode?.let {
+            try {
+                Currency.getInstance(it.uppercase(Locale.ROOT)).symbol
+            } catch (e: Throwable) {
+                null
+            }
+        }
     }
 
     override val regionCode: String? by lazy {
@@ -638,127 +568,28 @@ class RawStoreProduct(
         unit: SubscriptionPeriod.Unit,
         pricingPhase: PricingPhase,
     ): BigDecimal {
-        if (pricingPhase.priceAmountMicros == 0L) {
-            return BigDecimal.ZERO
+        if (pricingPhase.priceAmountMicros == 0L) return BigDecimal.ZERO
+        val trialPeriod = trialSubscriptionPeriod ?: return BigDecimal.ZERO
+
+        // The total cost that you'll pay.
+        val cycles = pricingPhase.billingCycleCount.toLong()
+        val introCost = fromMicros(pricingPhase.priceAmountMicros).multiply(BigDecimal.valueOf(cycles))
+
+        // The number of [unit]s the intro lasts, as an exact fraction: one trial unit holds
+        // numerator / denominator [unit]s (a week is exactly 7 days).
+        val (numerator, denominator) = trialPeriod.unit.unitsOf(unit)
+        val introUnits = numerator * cycles * trialPeriod.value
+
+        return if (introUnits < denominator) {
+            // Less than one [unit]: the whole intro cost falls within it.
+            introCost
         } else {
-            // The total cost that you'll pay
-            val trialPeriodPrice =
-                BigDecimal(pricingPhase.priceAmountMicros).divide(
-                    BigDecimal(1_000_000),
-                    6,
-                    RoundingMode.DOWN,
-                )
-            val introCost = trialPeriodPrice.multiply(BigDecimal(pricingPhase.billingCycleCount))
-
-            // The number of total units normalized to the unit you want.
-            val billingPeriod = selectedOfferPricingPhase?.billingPeriod
-
-            // Attempt to create a SubscriptionPeriod from billingPeriod.
-            // Return null if there's an exception or if billingPeriod is null.
-            val trialSubscriptionPeriod =
-                try {
-                    billingPeriod?.let { SubscriptionPeriod.from(it) }
-                } catch (e: Throwable) {
-                    null
-                }
-            val introPeriods =
-                periodsPerUnit(unit)
-                    .multiply(BigDecimal(pricingPhase.billingCycleCount))
-                    .multiply(BigDecimal(trialSubscriptionPeriod?.value ?: 0))
-
-            val introPayment: BigDecimal =
-                if (introPeriods < BigDecimal.ONE) {
-                    // If less than 1, it means the intro period doesn't exceed a full unit.
-                    introCost
-                } else {
-                    // Otherwise, divide the total cost by the normalized intro periods.
-                    introCost.divide(introPeriods, 2, RoundingMode.DOWN)
-                }
-
-            return introPayment
+            // Otherwise, divide the total cost by the number of units, rounding once.
+            introCost
+                .multiply(BigDecimal.valueOf(denominator))
+                .divide(BigDecimal.valueOf(introUnits), 2, RoundingMode.DOWN)
         }
     }
-
-    private fun periodsPerUnit(unit: SubscriptionPeriod.Unit): BigDecimal =
-        when (unit) {
-            SubscriptionPeriod.Unit.day -> {
-                when (trialSubscriptionPeriod?.unit) {
-                    SubscriptionPeriod.Unit.day -> BigDecimal(1)
-                    // 7 days per week exactly — not 365/52.
-                    SubscriptionPeriod.Unit.week -> BigDecimal(7)
-                    SubscriptionPeriod.Unit.month -> BigDecimal(365).divide(BigDecimal(12), 6, RoundingMode.DOWN)
-                    SubscriptionPeriod.Unit.year -> BigDecimal(365)
-                    else -> BigDecimal.ZERO
-                }
-            }
-
-            SubscriptionPeriod.Unit.week -> {
-                when (trialSubscriptionPeriod?.unit) {
-                    // A day is exactly 1/7 of a week — not 52/365.
-                    SubscriptionPeriod.Unit.day ->
-                        BigDecimal.ONE.divide(
-                            BigDecimal(7),
-                            6,
-                            RoundingMode.DOWN,
-                        )
-
-                    SubscriptionPeriod.Unit.week -> BigDecimal(1)
-                    SubscriptionPeriod.Unit.month -> BigDecimal(52).divide(BigDecimal(12), 6, RoundingMode.DOWN)
-                    SubscriptionPeriod.Unit.year -> BigDecimal(52)
-                    else -> BigDecimal.ZERO
-                }
-            }
-
-            SubscriptionPeriod.Unit.month -> {
-                when (trialSubscriptionPeriod?.unit) {
-                    SubscriptionPeriod.Unit.day ->
-                        BigDecimal(12).divide(
-                            BigDecimal(365),
-                            6,
-                            RoundingMode.DOWN,
-                        )
-
-                    SubscriptionPeriod.Unit.week ->
-                        BigDecimal(12).divide(
-                            BigDecimal(52),
-                            6,
-                            RoundingMode.DOWN,
-                        )
-
-                    SubscriptionPeriod.Unit.month -> BigDecimal(1)
-                    SubscriptionPeriod.Unit.year -> BigDecimal(12)
-                    else -> BigDecimal.ZERO
-                }
-            }
-
-            SubscriptionPeriod.Unit.year -> {
-                when (trialSubscriptionPeriod?.unit) {
-                    SubscriptionPeriod.Unit.day ->
-                        BigDecimal(1).divide(
-                            BigDecimal(365),
-                            6,
-                            RoundingMode.DOWN,
-                        )
-
-                    SubscriptionPeriod.Unit.week ->
-                        BigDecimal(1).divide(
-                            BigDecimal(52),
-                            6,
-                            RoundingMode.DOWN,
-                        )
-
-                    SubscriptionPeriod.Unit.month ->
-                        BigDecimal(1).divide(
-                            BigDecimal(12),
-                            6,
-                            RoundingMode.DOWN,
-                        )
-
-                    SubscriptionPeriod.Unit.year -> BigDecimal.ONE
-                    else -> BigDecimal.ZERO
-                }
-            }
-        }
 
     private val trialSubscriptionPeriod by lazy {
         // If oneTimePurchaseOfferDetails is not null, return null for trial subscription period.
@@ -792,4 +623,14 @@ class RawStoreProduct(
             val offerId: String?,
         ) : SelectedOfferDetails()
     }
+}
+
+/**
+ * Play's micros as an exact price, keeping at least 2 decimal places as before:
+ * 9990000 → 9.99, 30000000 → 30.00 and 12345678 → 12.345678, so 3-decimal currencies keep
+ * every digit.
+ */
+private fun fromMicros(micros: Long): BigDecimal {
+    val exact = BigDecimal.valueOf(micros, 6).stripTrailingZeros()
+    return if (exact.scale() < 2) exact.setScale(2) else exact
 }

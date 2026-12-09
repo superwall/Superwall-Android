@@ -48,6 +48,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import com.superwall.sdk.models.paywall.Paywall
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -183,21 +185,46 @@ class WebPaywallRedeemerTest {
 
         override fun getIntegrationProps(): Map<String, Any> = getIntegrationPropsFn()
 
-        override fun closePaywallIfExists() {}
-
         override fun isPaymentSheetOpen(): Boolean = false
 
-        override suspend fun completeWebPurchaseInPaywall(
-            productId: String,
-            shouldDismiss: Boolean,
-        ) {
-            paywallCalls += "purchased $productId dismiss=$shouldDismiss"
+    }
+
+    // The paywall on screen, as a checkout redemption's target sees it. Null is a paywall that
+    // is any target's, as long as one is visible.
+    private var presentedTarget: WebPurchaseTarget? = null
+
+    private val testPaywall =
+        object : WebPurchasePaywall {
+            override suspend fun isPresented(target: WebPurchaseTarget): Boolean =
+                isPaywallVisible() && (presentedTarget == null || presentedTarget == target)
+
+            override suspend fun completePurchase(
+                target: WebPurchaseTarget,
+                productId: String,
+                shouldDismiss: Boolean,
+            ) {
+                purchaseTargets += target
+                if (isPresented(target)) paywallCalls += "purchased $productId dismiss=$shouldDismiss"
+            }
+
+            override suspend fun setPurchaseLoading(
+                target: WebPurchaseTarget,
+                isLoading: Boolean,
+            ) {
+                paywallCalls += "loading=$isLoading"
+            }
         }
 
-        override suspend fun setPaywallPurchaseLoading(isLoading: Boolean) {
-            paywallCalls += "loading=$isLoading"
-        }
-    }
+    private val reportingPresentation = WebPurchaseTarget.Presentation("presentation_1")
+
+    // The paywall each purchase was to finish in.
+    private val purchaseTargets = mutableListOf<WebPurchaseTarget>()
+
+    private fun paid(
+        checkoutContextId: String,
+        completion: WebPurchaseCompletion,
+        target: WebPurchaseTarget = reportingPresentation,
+    ) = PaidCheckout(checkoutContextId, completion, target, RedemptionUser(getUserId(), getAlias()))
 
     // What a checkout redemption asked of the presented paywall, in order.
     private val paywallCalls = mutableListOf<String>()
@@ -252,7 +279,10 @@ class WebPaywallRedeemerTest {
                     storage,
                     customerInfoManager = mockk(relaxed = true),
                     factory = TestFactory(nowFn = nowFn),
-                ).also { it.pollingContext = testDispatcher }
+                ).also {
+                    it.pollingContext = testDispatcher
+                    it.purchasePaywall = testPaywall
+                }
             testScheduler.runCurrent()
             paywallCalls.clear()
             block(redeemer)
@@ -274,7 +304,7 @@ class WebPaywallRedeemerTest {
                 withCheckoutRedeemer { redeemer ->
                     val result =
                         When("the checkout is redeemed as a purchase") {
-                            redeemer.redeemCheckout("cc_1", WebPurchaseCompletion.Purchase("pro", shouldDismiss = false))
+                            redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Purchase("pro", shouldDismiss = false)))
                         }
 
                     Then("the purchase finishes in the paywall behind its spinner, and access is granted") {
@@ -301,7 +331,7 @@ class WebPaywallRedeemerTest {
                 coEvery { network.pollRedemptionResult(any(), any(), any()) } returns Either.Success(redeemedCheckout())
                 withCheckoutRedeemer { redeemer ->
                     When("the checkout is redeemed") {
-                        redeemer.redeemCheckout("cc_1", WebPurchaseCompletion.Restore)
+                        redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore))
                     }
 
                     Then("both codes are saved") {
@@ -325,8 +355,8 @@ class WebPaywallRedeemerTest {
                     val results =
                         When("its page and a check both redeem it") {
                             listOf(
-                                redeemer.redeemCheckout("cc_1", WebPurchaseCompletion.Restore),
-                                redeemer.redeemCheckout("cc_1", WebPurchaseCompletion.Restore),
+                                redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore)),
+                                redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore)),
                             )
                         }
 
@@ -347,7 +377,7 @@ class WebPaywallRedeemerTest {
                 withCheckoutRedeemer { redeemer ->
                     val result =
                         When("the checkout is redeemed") {
-                            redeemer.redeemCheckout("cc_1", WebPurchaseCompletion.Purchase("pro", shouldDismiss = true))
+                            redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Purchase("pro", shouldDismiss = true)))
                         }
 
                     Then("there is nothing more to try and the paywall's spinner comes down") {
@@ -366,7 +396,7 @@ class WebPaywallRedeemerTest {
                 withCheckoutRedeemer { redeemer ->
                     val result =
                         When("the checkout is redeemed") {
-                            redeemer.redeemCheckout("cc_1", WebPurchaseCompletion.Restore)
+                            redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore))
                         }
 
                     Then("it is left to be tried again") {
@@ -385,7 +415,7 @@ class WebPaywallRedeemerTest {
                 withCheckoutRedeemer(nowFn = { testScheduler.currentTime }) { redeemer ->
                     val result =
                         When("the checkout is redeemed") {
-                            redeemer.redeemCheckout("cc_1", WebPurchaseCompletion.Restore)
+                            redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore))
                         }
 
                     Then("it is left unfinished after a minute of asking") {
@@ -407,7 +437,7 @@ class WebPaywallRedeemerTest {
                 withCheckoutRedeemer { redeemer ->
                     val result =
                         When("the checkout is redeemed") {
-                            redeemer.redeemCheckout("cc_1", WebPurchaseCompletion.Purchase("pro", shouldDismiss = true))
+                            redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Purchase("pro", shouldDismiss = true)))
                         }
 
                     Then("nothing is granted or finished in the paywall") {
@@ -430,12 +460,159 @@ class WebPaywallRedeemerTest {
                 coEvery { network.pollRedemptionResult(any(), any(), any()) } returns Either.Success(redeemedCheckout())
                 withCheckoutRedeemer { redeemer ->
                     When("the checkout is redeemed as a restore") {
-                        redeemer.redeemCheckout("cc_1", WebPurchaseCompletion.Restore)
+                        redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore))
                     }
 
                     Then("the paywall restores and no purchase is reported") {
                         assertEquals(1, restores)
                         assertEquals(listOf("loading=true", "loading=false"), paywallCalls)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a checkout isn't finished in a paywall presented in place of the one that reported it`() =
+        runTest(testDispatcher) {
+            Given("a paywall whose page reports a paid checkout, replaced by another while the server is asked") {
+                isPaywallVisible = { true }
+                presentedTarget = reportingPresentation
+                coEvery { network.pollRedemptionResult(any(), any(), any()) } coAnswers {
+                    presentedTarget = WebPurchaseTarget.Presentation("presentation_2")
+                    Either.Success(redeemedCheckout())
+                }
+                withCheckoutRedeemer { redeemer ->
+                    val result =
+                        When("the checkout is redeemed as a purchase") {
+                            redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Purchase("pro", shouldDismiss = true)))
+                        }
+
+                    Then("access is granted, and the paywall now on screen hears nothing of the purchase") {
+                        assertEquals(WebPaywallRedeemer.CheckoutRedemption.Redeemed, result)
+                        assertTrue(webEntitlement in mutableEntitlements)
+                        assertEquals(listOf<WebPurchaseTarget>(reportingPresentation), purchaseTargets)
+                        assertTrue(paywallCalls.none { it.startsWith("purchased") })
+                        verify { onRedemptionResult(checkoutCode()) }
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a purchase target is only the paywall it names`() {
+        Given("a paywall on screen") {
+            val onScreen = Paywall.stub().copy(identifier = "paywall_1", presentationId = "presentation_1")
+
+            Then("it is the target of its own presentation and of its own paywall, and of a redemption link") {
+                assertTrue(WebPurchaseTarget.Presentation("presentation_1").isPaywall(onScreen))
+                assertTrue(WebPurchaseTarget.Paywall("paywall_1").isPaywall(onScreen))
+                assertTrue(WebPurchaseTarget.Presented.isPaywall(onScreen))
+            }
+
+            Then("it isn't the target of another presentation, another paywall, or of none") {
+                assertFalse(WebPurchaseTarget.Presentation("presentation_2").isPaywall(onScreen))
+                assertFalse(WebPurchaseTarget.Paywall("paywall_2").isPaywall(onScreen))
+                assertFalse(WebPurchaseTarget.None.isPaywall(onScreen))
+            }
+        }
+    }
+
+    @Test
+    fun `a restore from a checkout isn't settled in a paywall presented in its place`() =
+        runTest(testDispatcher) {
+            Given("a paid checkout with no product, whose paywall was replaced by another") {
+                isPaywallVisible = { true }
+                presentedTarget = WebPurchaseTarget.Presentation("presentation_2")
+                var restores = 0
+                showRestoreDialogAndDismiss = { restores++ }
+                currentPaywallEntitlements = { setOf(webEntitlement) }
+                coEvery { network.pollRedemptionResult(any(), any(), any()) } returns Either.Success(redeemedCheckout())
+                withCheckoutRedeemer { redeemer ->
+                    When("the checkout is redeemed as a restore") {
+                        redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore))
+                    }
+
+                    Then("the paywall on screen isn't told it restored") {
+                        assertEquals(0, restores)
+                        assertTrue(webEntitlement in mutableEntitlements)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a checkout reported by an anonymous user is finished after they are identified`() =
+        runTest(testDispatcher) {
+            Given("a checkout reported while the user was anonymous, who has been identified since") {
+                val requestedFor = RedemptionUser(userId = null, aliasId = getAlias())
+                coEvery { network.pollRedemptionResult(any(), any(), any()) } returns Either.Success(redeemedCheckout())
+                withCheckoutRedeemer { redeemer ->
+                    val result =
+                        When("the checkout is redeemed") {
+                            redeemer.redeemCheckout(
+                                PaidCheckout("cc_1", WebPurchaseCompletion.Restore, reportingPresentation, requestedFor),
+                            )
+                        }
+
+                    Then("it is redeemed, for the anonymous user it was reported for: they are the same person") {
+                        assertEquals(WebPaywallRedeemer.CheckoutRedemption.Redeemed, result)
+                        coVerify { network.pollRedemptionResult("cc_1", null, any()) }
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a checkout isn't asked for once its user has been reset`() =
+        runTest(testDispatcher) {
+            Given("a checkout reported for a user who has since been reset") {
+                val requestedFor = RedemptionUser(getUserId(), "alias_before_reset")
+                withCheckoutRedeemer { redeemer ->
+                    val result =
+                        When("the checkout is redeemed") {
+                            redeemer.redeemCheckout(
+                                PaidCheckout("cc_1", WebPurchaseCompletion.Restore, reportingPresentation, requestedFor),
+                            )
+                        }
+
+                    Then("the server is never asked on the next user's behalf") {
+                        assertEquals(WebPaywallRedeemer.CheckoutRedemption.Settled, result)
+                        coVerify(exactly = 0) { network.pollRedemptionResult(any(), any(), any()) }
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a redeem answered after a checkout was reported doesn't lose the checkout's code`() =
+        runTest(testDispatcher) {
+            Given("a redeem of the stored codes that is still out when a paid checkout is reported") {
+                val earlier = checkoutCode("earlier_code")
+                var saved: WebRedemptionResponse? = WebRedemptionResponse(codes = listOf(earlier))
+                every { storage.read(LatestRedemptionResponse) } answers { saved }
+                every { storage.write(LatestRedemptionResponse, any()) } answers { saved = secondArg() }
+                coEvery { network.pollRedemptionResult(any(), any(), any()) } returns Either.Success(redeemedCheckout())
+                withCheckoutRedeemer { redeemer ->
+                    val answer = CompletableDeferred<Unit>()
+                    coEvery {
+                        network.redeemToken(any(), any(), any(), any(), any(), any(), any())
+                    } coAnswers {
+                        answer.await()
+                        Either.Success(WebRedemptionResponse(codes = listOf(earlier)))
+                    }
+                    val redeem = launch { redeemer.redeem(WebPaywallRedeemer.RedeemType.Existing) }
+                    testScheduler.runCurrent()
+                    val checkout = launch { redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore)) }
+                    testScheduler.runCurrent()
+
+                    When("the redeem is answered with the codes it was sent for") {
+                        answer.complete(Unit)
+                        redeem.join()
+                        checkout.join()
+                    }
+
+                    Then("the checkout's code is saved with the earlier one") {
+                        assertEquals(listOf("earlier_code", "checkout_code"), saved?.codes?.map { it.code })
                     }
                 }
             }

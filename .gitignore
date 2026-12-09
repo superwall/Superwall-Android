@@ -13,7 +13,8 @@ private_key.pepk
 upload-keystore.jks
 .env
 **/google-services.json
-.claude
+.claude/*
+!.claude/skills/
 JACOCO_SETUP.md
 CODE_QUALITY.md
 Superwall-iOS/

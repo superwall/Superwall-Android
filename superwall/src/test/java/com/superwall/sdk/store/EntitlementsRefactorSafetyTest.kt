@@ -304,7 +304,7 @@ class EntitlementsRefactorSafetyTest {
     // ==========================================
 
     @Test
-    fun `transition Active to Active replaces entitlements additively`() =
+    fun `transition Active to Active replaces the active entitlements`() =
         runTest {
             Given("entitlements with Active status") {
                 val storage = mockStorage()
@@ -318,8 +318,8 @@ class EntitlementsRefactorSafetyTest {
                 When("setting Active with different entitlements") {
                     entitlements.setSubscriptionStatus(SubscriptionStatus.Active(setOf(e2)))
 
-                    Then("active should contain both since backingActive uses addAll") {
-                        assertTrue(entitlements.active.any { it.id == "first" })
+                    Then("active holds only the latest status's entitlements, as on iOS") {
+                        assertTrue(entitlements.active.none { it.id == "first" })
                         assertTrue(entitlements.active.any { it.id == "second" })
                     }
                     And("status value should reflect latest set") {

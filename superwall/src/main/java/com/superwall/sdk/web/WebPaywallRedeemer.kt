@@ -53,6 +53,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val WEB_TRIAL_NOTIFICATION_TIMEOUT_MILLIS = 30_000L
 
@@ -109,24 +110,9 @@ class WebPaywallRedeemer(
 
         fun getIntegrationProps(): Map<String, Any>
 
-        fun closePaywallIfExists()
-
         fun isPaymentSheetOpen(): Boolean
 
         suspend fun scheduleTrialNotifications(notifications: List<LocalNotification>) {}
-
-        /**
-         * Finishes a redeemed web purchase of [productId] in the presented paywall the way a
-         * Google Play purchase finishes: the page hears `transaction_complete`, and the paywall
-         * is dismissed as purchased when [shouldDismiss].
-         */
-        suspend fun completeWebPurchaseInPaywall(
-            productId: String,
-            shouldDismiss: Boolean,
-        ) {}
-
-        /** Shows or hides the purchase spinner on the presented paywall, if there is one. */
-        suspend fun setPaywallPurchaseLoading(isLoading: Boolean) {}
 
         fun currentTimeMillis(): Long = System.currentTimeMillis()
     }
@@ -151,10 +137,17 @@ class WebPaywallRedeemer(
             scope = ioScope,
             teleportStatus = { network.teleportStatus(it) },
             checkoutStatus = { network.checkoutStatus(it) },
-            redeemCheckout = { checkoutContextId, completion -> redeemCheckout(checkoutContextId, completion) },
-            isPaywallPresented = { factory.isPaywallVisible() },
-            currentTimeMillis = { factory.currentTimeMillis() },
+            redeemCheckout = { redeemCheckout(it) },
+            paywallPresented = { factory.isPaywallVisible() },
+            currentUser = { currentRedemptionUser() },
+            now = { factory.currentTimeMillis() },
         )
+
+    /**
+     * The paywalls a web purchase finishes in. Set by whoever owns them; kept off [Factory],
+     * which is public and can't take new methods.
+     */
+    internal var purchasePaywall: WebPurchasePaywall = WebPurchasePaywall.None
 
     private suspend fun track(event: Trackable) = factory.track(event)
 
@@ -238,7 +231,40 @@ class WebPaywallRedeemer(
         }
     }
 
+    /**
+     * Set while a code redemption runs with a paywall open. A code redemption can dismiss the
+     * paywall, so a second one started meanwhile returns straight away, as on iOS.
+     */
+    private val isRedeemingCodeOnPaywall = AtomicBoolean(false)
+
     suspend fun redeem(redemption: RedeemType) {
+        if (redemption is RedeemType.Code && factory.isPaywallVisible()) {
+            if (!isRedeemingCodeOnPaywall.compareAndSet(false, true)) {
+                Logger.debug(
+                    LogLevel.debug,
+                    LogScope.webEntitlements,
+                    "Skipping a code redemption while another one is running on the paywall",
+                )
+                return
+            }
+            try {
+                performRedeem(redemption)
+            } finally {
+                isRedeemingCodeOnPaywall.set(false)
+            }
+        } else {
+            performRedeem(redemption)
+        }
+    }
+
+    // A redeem and a checkout redemption can run at the same time, and each stores the codes
+    // the server answered with. Held from reading the stored codes until the answer to the
+    // request built from them is stored, so an answer can't replace one requested after it
+    // (as [refreshMutex] does for fetches). Not held while the redemption finishes in the
+    // paywall, which can wait on the user.
+    private val redemptionStoreMutex = Mutex()
+
+    private suspend fun performRedeem(redemption: RedeemType) {
         Logger.debug(
             LogLevel.debug,
             LogScope.webEntitlements,
@@ -250,105 +276,117 @@ class WebPaywallRedeemer(
                 }
             }",
         )
-        // We want to keep track of the codes that have been retrieved by the user
-        val latestResponse = storage.read(LatestRedemptionResponse)
-        val allCodes = latestResponse?.allCodes?.toMutableList() ?: mutableListOf()
-        var isFirstRedemption = true
-        if (redemption is RedeemType.Code) {
-            factory.willRedeemLink()
-
-            if (allCodes.isNotEmpty()) {
-                isFirstRedemption = !allCodes.map { it.code }.contains(redemption.code)
+        val receipts = factory.receipts()
+        val integrationProps =
+            factory.getIntegrationProps().takeIf { it.isNotEmpty() }?.let { props ->
+                props
+                    .mapValues { (_, value) -> convertToJsonElement(value) }
+                    .filterValues { it != null }
+                    .mapValues { (_, value) -> value!! }
             }
-            allCodes.add(Redeemable(redemption.code, isFirstRedemption))
+        var stored: WebRedemptionResponse? = null
+        val result =
+            redemptionStoreMutex.withLock {
+                // We want to keep track of the codes that have been retrieved by the user
+                val latestResponse = storage.read(LatestRedemptionResponse)
+                val allCodes = latestResponse?.allCodes?.toMutableList() ?: mutableListOf()
+                var isFirstRedemption = true
+                if (redemption is RedeemType.Code) {
+                    factory.willRedeemLink()
 
-            if (factory.isPaywallVisible() && !factory.isPaymentSheetOpen()) {
-                track(
-                    InternalSuperwallEvent.Restore(
-                        InternalSuperwallEvent.Restore.State.Start,
-                        factory.getPaywallInfo(),
-                    ),
-                )
-            }
-        }
-        track(Redemptions(RedemptionState.Start, redemption))
-        val requestedFor = currentUser()
-        network
-            .redeemToken(
-                allCodes,
-                factory.getUserId(),
-                factory.getAliasId(),
-                factory.getDeviceId(),
-                factory.receipts(),
-                factory.getExternalAccountId(),
-                factory.getIntegrationProps().takeIf { it.isNotEmpty() }?.let { props ->
-                    props
-                        .mapValues { (_, value) -> convertToJsonElement(value) }
-                        .filterValues { it != null }
-                        .mapValues { (_, value) -> value!! }
-                },
-            ).fold(
-                onSuccess = {
-                    // A background redeem answers for the user it was sent for. If the user changed
-                    // meanwhile (identify or reset), its entitlements aren't theirs, so drop it; the
-                    // identity change starts a redeem of its own. A code redemption is kept, since the
-                    // code was redeemed regardless.
-                    if (redemption !is RedeemType.Code && currentUser() != requestedFor) {
-                        Logger.debug(
-                            logLevel = LogLevel.debug,
-                            scope = LogScope.webEntitlements,
-                            message = "Dropping a redemption response for a user who is no longer current",
-                        )
-                        return@fold
+                    if (allCodes.isNotEmpty()) {
+                        isFirstRedemption = !allCodes.map { it.code }.contains(redemption.code)
                     }
-                    applyRedemption(it, redemption, WebPurchaseCompletion.Restore)
-                },
-                onFailure = {
-                    track(
-                        Redemptions(
-                            RedemptionState.Fail,
-                            redemption,
-                        ),
-                    )
-                    if (redemption is RedeemType.Code) {
-                        val errorMessage =
-                            it.localizedMessage ?: it.message
-                                ?: "Redemption failed, error unknown"
-                        Logger.debug(
-                            logLevel = LogLevel.error,
-                            scope = LogScope.webEntitlements,
-                            message = "Failed to redeem purchase token",
-                            info = mapOf("code" to redemption.code),
-                            error = it,
-                        )
-                        // Notify the delegate that the redemption failed
-                        factory.didRedeemLink(
-                            RedemptionResult.Error(
-                                code = redemption.code ?: "",
-                                error =
-                                    ErrorInfo(
-                                        errorMessage,
-                                    ),
+                    allCodes.add(Redeemable(redemption.code, isFirstRedemption))
+
+                    if (factory.isPaywallVisible() && !factory.isPaymentSheetOpen()) {
+                        track(
+                            InternalSuperwallEvent.Restore(
+                                InternalSuperwallEvent.Restore.State.Start,
+                                factory.getPaywallInfo(),
                             ),
                         )
-                        if (factory.isPaywallVisible() && !factory.isPaymentSheetOpen()) {
-                            factory.trackRestorationFailed(errorMessage)
-                        }
                     }
-                },
-            )
+                }
+                track(Redemptions(RedemptionState.Start, redemption))
+                val requestedFor = currentUser()
+                network
+                    .redeemToken(
+                        allCodes,
+                        factory.getUserId(),
+                        factory.getAliasId(),
+                        factory.getDeviceId(),
+                        receipts,
+                        factory.getExternalAccountId(),
+                        integrationProps,
+                    ).also { answer ->
+                        val response = (answer as? Either.Success)?.value ?: return@also
+                        // A background redeem answers for the user it was sent for. If the user changed
+                        // meanwhile (identify or reset), its entitlements aren't theirs, so drop it; the
+                        // identity change starts a redeem of its own. A code redemption is kept, since the
+                        // code was redeemed regardless.
+                        if (redemption !is RedeemType.Code && currentUser() != requestedFor) {
+                            Logger.debug(
+                                logLevel = LogLevel.debug,
+                                scope = LogScope.webEntitlements,
+                                message = "Dropping a redemption response for a user who is no longer current",
+                            )
+                            return@also
+                        }
+                        storeRedemption(response, redemption)
+                        stored = response
+                    }
+            }
+        result.fold(
+            onSuccess = {
+                stored?.let {
+                    finishRedemption(it, redemption, WebPurchaseCompletion.Restore, WebPurchaseTarget.Presented)
+                }
+            },
+            onFailure = {
+                track(
+                    Redemptions(
+                        RedemptionState.Fail,
+                        redemption,
+                    ),
+                )
+                if (redemption is RedeemType.Code) {
+                    val errorMessage =
+                        it.localizedMessage ?: it.message
+                            ?: "Redemption failed, error unknown"
+                    Logger.debug(
+                        logLevel = LogLevel.error,
+                        scope = LogScope.webEntitlements,
+                        message = "Failed to redeem purchase token",
+                        info = mapOf("code" to redemption.code),
+                        error = it,
+                    )
+                    // Notify the delegate that the redemption failed
+                    factory.didRedeemLink(
+                        RedemptionResult.Error(
+                            code = redemption.code ?: "",
+                            error =
+                                ErrorInfo(
+                                    errorMessage,
+                                ),
+                        ),
+                    )
+                    if (factory.isPaywallVisible() && !factory.isPaymentSheetOpen()) {
+                        factory.trackRestorationFailed(errorMessage)
+                    }
+                }
+            },
+        )
         startPolling()
     }
 
     /**
-     * Applies what the server answered for [redemption]: stores it, publishes the entitlements
-     * and the subscription status, and, for a code, finishes it in the presented paywall as
-     * [completion] says and tells the delegate.
+     * Stores what the server answered for [redemption] and publishes its entitlements and the
+     * subscription status. The caller holds [redemptionStoreMutex].
      */
-    private suspend fun applyRedemption(
+    private suspend fun storeRedemption(
         response: WebRedemptionResponse,
         redemption: RedeemType,
-        completion: WebPurchaseCompletion,
     ) {
         storage.write(LatestRedemptionResponse, response)
         factory.setWebEntitlements(
@@ -374,68 +412,55 @@ class WebPaywallRedeemer(
                     factory.getActiveDeviceEntitlements(),
             ),
         )
-        val codeResult =
-            if (redemption is RedeemType.Code) {
-                response.codes.firstOrNull { result -> result.code == redemption.code }
-                    ?: RedemptionResult.Error(redemption.code, ErrorInfo("Redemption failed, code not returned"))
-            } else {
-                null
-            }
-        when (redemption) {
-            is RedeemType.Code -> {
-                Logger.debug(
-                    logLevel = LogLevel.debug,
-                    scope = LogScope.webEntitlements,
-                    message = "Entitlement redemption done",
-                    info =
-                        mapOf(
-                            "code" to (
-                                (redemption as? RedeemType.Code)?.code
-                                    ?: ""
-                            ),
-                        ),
-                )
-
-                if (codeResult != null) {
-                    // Finishing can dismiss the paywall too, so finish trial work first.
-                    handleTrialRedemption(codeResult)
-                    if (factory.isPaywallVisible() && !factory.isPaymentSheetOpen()) {
-                        when (completion) {
-                            is WebPurchaseCompletion.Purchase ->
-                                if (codeResult is RedemptionResult.Success) {
-                                    factory.completeWebPurchaseInPaywall(
-                                        productId = completion.productId,
-                                        shouldDismiss = completion.shouldDismiss,
-                                    )
-                                }
-
-                            WebPurchaseCompletion.Restore ->
-                                if (response.customerInfo?.entitlements?.map { it.id }?.containsAll(
-                                        factory.currentPaywallEntitlements().map { it.id },
-                                    ) ?: false
-                                ) {
-                                    factory.triggerRestoreInPaywall()
-                                } else {
-                                    factory.trackRestorationFailed("Failed to restore subscriptions from the web")
-                                }
-                        }
-                    }
-                }
-            }
-
-            RedeemType.Existing, RedeemType.IntegrationAttributes -> {
-                // NO-OP
-            }
-        }
-        if (codeResult != null) {
-            // A purchase closes its paywall itself, and only when the paywall asked for it.
-            if (completion is WebPurchaseCompletion.Restore) {
-                factory.closePaywallIfExists()
-            }
-            // Notify the delegate that the code was redeemed
-            factory.didRedeemLink(codeResult)
-        }
     }
+
+    /**
+     * Finishes a stored code [redemption] in [target], while that is the paywall on screen, as
+     * [completion] says, and tells the delegate. Other redemptions have nothing to finish.
+     */
+    private suspend fun finishRedemption(
+        response: WebRedemptionResponse,
+        redemption: RedeemType,
+        completion: WebPurchaseCompletion,
+        target: WebPurchaseTarget,
+    ) {
+        if (redemption !is RedeemType.Code) return
+        val codeResult =
+            response.codes.firstOrNull { result -> result.code == redemption.code }
+                ?: RedemptionResult.Error(redemption.code, ErrorInfo("Redemption failed, code not returned"))
+        Logger.debug(
+            logLevel = LogLevel.debug,
+            scope = LogScope.webEntitlements,
+            message = "Entitlement redemption done",
+            info = mapOf("code" to redemption.code),
+        )
+        // Finishing can dismiss the paywall too, so finish trial work first. The paywall on
+        // screen is looked at again after it, since trial work can wait on the user.
+        handleTrialRedemption(codeResult, target)
+        when (completion) {
+            is WebPurchaseCompletion.Purchase ->
+                if (codeResult is RedemptionResult.Success && !factory.isPaymentSheetOpen()) {
+                    purchasePaywall.completePurchase(
+                        target = target,
+                        productId = completion.productId,
+                        shouldDismiss = completion.shouldDismiss,
+                    )
+                }
+
+            WebPurchaseCompletion.Restore ->
+                settleRestoreInPaywall(response.customerInfo?.entitlements.orEmpty(), target)
+        }
+        // Notify the delegate that the code was redeemed
+        factory.didRedeemLink(codeResult)
+    }
+
+    /** Whether [target] is the paywall on screen. */
+    private suspend fun isOnScreen(target: WebPurchaseTarget): Boolean =
+        when (target) {
+            WebPurchaseTarget.Presented -> factory.isPaywallVisible()
+            WebPurchaseTarget.None -> false
+            is WebPurchaseTarget.Presentation, is WebPurchaseTarget.Paywall -> purchasePaywall.isPresented(target)
+        }
 
     /** What became of a paid checkout handed to [redeemCheckout]. */
     internal enum class CheckoutRedemption {
@@ -450,71 +475,69 @@ class WebPaywallRedeemer(
     }
 
     // Checkouts redeemed in this process, so a second report of one (the page and the recovery
-    // check can both find a teleport paid) doesn't finish the purchase twice.
+    // check can both find a teleport paid) doesn't finish the purchase twice. Guarded by
+    // checkoutMutex.
     private val redeemedCheckouts = mutableSetOf<String>()
 
     // One checkout is redeemed at a time; a second caller waits and then finds it redeemed.
     private val checkoutMutex = Mutex()
 
     /**
-     * Redeems the paid web checkout [checkoutContextId], such as the one a teleport led to. The
-     * server redeems its code for this device and user once the purchase is published, which can
-     * take a few seconds after payment, so this asks until it has, for up to
-     * [CHECKOUT_POLL_TIMEOUT_MS]. The purchase then finishes in the presented paywall as
-     * [completion] says, behind the purchase spinner while it waits.
+     * Redeems the paid web [checkout], such as the one a teleport led to. The server redeems its
+     * code for this device and user once the purchase is published, which can take a few seconds
+     * after payment, so this asks until it has, for up to [CHECKOUT_POLL_TIMEOUT_MS]. The
+     * purchase then finishes in the checkout's target paywall as its completion says, behind the
+     * purchase spinner while it waits. A paywall presented in the target's place is left alone.
      */
-    internal suspend fun redeemCheckout(
-        checkoutContextId: String,
-        completion: WebPurchaseCompletion,
-    ): CheckoutRedemption =
+    internal suspend fun redeemCheckout(checkout: PaidCheckout): CheckoutRedemption =
         checkoutMutex.withLock {
-            if (checkoutContextId in redeemedCheckouts) return@withLock CheckoutRedemption.Redeemed
-            factory.setPaywallPurchaseLoading(true)
+            if (checkout.checkoutContextId in redeemedCheckouts) return@withLock CheckoutRedemption.Redeemed
+            purchasePaywall.setPurchaseLoading(checkout.target, true)
             try {
-                pollCheckoutRedemption(checkoutContextId, completion)
+                pollCheckoutRedemption(checkout)
             } finally {
-                factory.setPaywallPurchaseLoading(false)
+                purchasePaywall.setPurchaseLoading(checkout.target, false)
             }
         }
 
-    private suspend fun pollCheckoutRedemption(
-        checkoutContextId: String,
-        completion: WebPurchaseCompletion,
-    ): CheckoutRedemption {
-        val requestedFor = currentUser()
+    private suspend fun pollCheckoutRedemption(checkout: PaidCheckout): CheckoutRedemption {
+        val requestedFor = checkout.requestedFor
         val startedAt = factory.currentTimeMillis()
         while (true) {
-            val response =
-                when (
-                    val result =
-                        network.pollRedemptionResult(
-                            checkoutContextId = checkoutContextId,
-                            userId = requestedFor.first,
+            // Asked for the user the checkout was reported for, and never for whoever came after.
+            if (!requestedFor.isStill(currentRedemptionUser())) return droppedForAnotherUser()
+            var redeemed: Pair<WebRedemptionResponse, RedeemType.Code>? = null
+            val result =
+                redemptionStoreMutex.withLock {
+                    network
+                        .pollRedemptionResult(
+                            checkoutContextId = checkout.checkoutContextId,
+                            userId = requestedFor.userId,
                             vendorId = factory.getDeviceId(),
-                        )
-                ) {
+                        ).also { answer ->
+                            val response = (answer as? Either.Success)?.value ?: return@also
+                            if (!requestedFor.isStill(currentRedemptionUser())) return@also
+                            val code = response.codes.firstOrNull()?.code ?: return@also
+                            redeemedCheckouts += checkout.checkoutContextId
+                            val redemption = RedeemType.Code(code)
+                            factory.willRedeemLink()
+                            track(Redemptions(RedemptionState.Start, redemption))
+                            val merged = mergedWithStoredCodes(response)
+                            storeRedemption(merged, redemption)
+                            redeemed = merged to redemption
+                        }
+                }
+            val response =
+                when (result) {
                     is Either.Success -> result.value
                     is Either.Failure -> return CheckoutRedemption.Unfinished
                 }
-            // The answer is for the user the poll was started for.
-            if (currentUser() != requestedFor) {
-                Logger.debug(
-                    logLevel = LogLevel.debug,
-                    scope = LogScope.webEntitlements,
-                    message = "Dropping a checkout redemption for a user who is no longer current",
-                )
-                return CheckoutRedemption.Settled
-            }
-            val code = response.codes.firstOrNull()?.code
-            if (code != null) {
-                redeemedCheckouts += checkoutContextId
-                val redemption = RedeemType.Code(code)
-                factory.willRedeemLink()
-                track(Redemptions(RedemptionState.Start, redemption))
-                applyRedemption(mergedWithStoredCodes(response), redemption, completion)
+            redeemed?.let { (stored, redemption) ->
+                finishRedemption(stored, redemption, checkout.completion, checkout.target)
                 startPolling()
                 return CheckoutRedemption.Redeemed
             }
+            if (!requestedFor.isStill(currentRedemptionUser())) return droppedForAnotherUser()
             when (response.status) {
                 "pending" -> {
                     if (factory.currentTimeMillis() - startedAt >= CHECKOUT_POLL_TIMEOUT_MS) {
@@ -526,6 +549,15 @@ class WebPaywallRedeemer(
                 else -> return CheckoutRedemption.Settled
             }
         }
+    }
+
+    private fun droppedForAnotherUser(): CheckoutRedemption {
+        Logger.debug(
+            logLevel = LogLevel.debug,
+            scope = LogScope.webEntitlements,
+            message = "Dropping a checkout redemption for a user who is no longer current",
+        )
+        return CheckoutRedemption.Settled
     }
 
     // The poll answers with this checkout's code alone. The codes redeemed before it are kept,
@@ -545,11 +577,43 @@ class WebPaywallRedeemer(
         )
     }
 
+    private fun currentRedemptionUser() = RedemptionUser(factory.getUserId(), factory.getAliasId())
+
     private fun currentUser(): Pair<UserId?, String?> = factory.getUserId() to factory.getAliasId()
 
-    private suspend fun handleTrialRedemption(result: RedemptionResult) {
+    /**
+     * Tells the open paywall whether a redeemed code restored what it offers, as iOS does. The
+     * restore succeeds, and dismisses the paywall when `automaticallyDismiss` is on, only when the
+     * paywall offers entitlements and every one of them is now held. A paywall that offers no
+     * entitlements hears neither: nothing can be claimed as restored. Any other result keeps the
+     * paywall open with the restore-failed alert, so a user who taps an expired or invalid link
+     * doesn't lose the paywall they were on.
+     */
+    private suspend fun settleRestoreInPaywall(
+        webEntitlements: List<Entitlement>,
+        target: WebPurchaseTarget,
+    ) {
+        if (!isOnScreen(target) || factory.isPaymentSheetOpen()) return
+        val paywallEntitlementIds = factory.currentPaywallEntitlements().map { it.id }.toSet()
+        if (paywallEntitlementIds.isEmpty()) return
+        // Only active entitlements count: an expired web entitlement restores nothing.
+        val heldIds =
+            (webEntitlements.filter { it.isActive } + factory.getActiveDeviceEntitlements())
+                .map { it.id }
+                .toSet()
+        if (heldIds.containsAll(paywallEntitlementIds)) {
+            factory.triggerRestoreInPaywall()
+        } else {
+            factory.trackRestorationFailed("Failed to restore subscriptions from the web")
+        }
+    }
+
+    private suspend fun handleTrialRedemption(
+        result: RedemptionResult,
+        target: WebPurchaseTarget,
+    ) {
         val product = (result as? RedemptionResult.Success)?.redemptionInfo?.paywallInfo?.product ?: return
-        if (product.trialPeriodDays <= 0 || !factory.isPaywallVisible()) return
+        if (product.trialPeriodDays <= 0 || !isOnScreen(target)) return
         // Match iOS: eligibility and attribution use the active paywall's presentation snapshot;
         // purchased product details come from the web checkout response.
         val paywallInfo = factory.getPaywallInfo()

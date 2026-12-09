@@ -18,6 +18,8 @@ class CollectorService(
     val factory: ApiFactory,
     private val json: Json,
     override val customHttpUrlConnection: CustomHttpUrlConnection,
+    override val scheme: String = Api.scheme,
+    override val port: Int? = null,
 ) : NetworkService() {
     override suspend fun makeHeaders(
         isForDebugging: Boolean,

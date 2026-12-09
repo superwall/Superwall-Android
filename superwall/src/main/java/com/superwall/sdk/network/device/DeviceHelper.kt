@@ -229,8 +229,9 @@ class DeviceHelper internal constructor(
 
     val locale: String
         get() {
-            val localeIdentifier = factory.makeLocaleIdentifier()
-            return localeIdentifier ?: Locale.getDefault().toString()
+            // An empty override means none, as on iOS.
+            val localeIdentifier = factory.makeLocaleIdentifier()?.takeIf { it.isNotEmpty() }
+            return localeIdentifier ?: Locale.getDefault().identifier()
         }
 
     val appVersion: String by lazy {
@@ -288,8 +289,19 @@ class DeviceHelper internal constructor(
             ConfigurationCompat.getLocales(Resources.getSystem().configuration).get(0)
                 ?: _locale
 
+    /**
+     * The preferred locale as the MMP install match has received it since 2.9.0
+     * ([Locale.toString], such as `zh_CN_#Hans`). Kept in that form for the server.
+     */
     val preferredLocaleIdentifier: String
         get() = preferredLocale.toString()
+
+    /**
+     * The preferred locale for paywalls and audience filters, in the same form as the device
+     * locale (`zh-Hans_CN`), so the two compare equal when the app and system locales match.
+     */
+    internal val preferredLocaleForPaywalls: String
+        get() = preferredLocale.identifier()
 
     val preferredLanguageCode: String
         get() = preferredLocale.language
@@ -699,7 +711,7 @@ class DeviceHelper internal constructor(
             osVersion = osVersion,
             deviceModel = model,
             deviceLocale = locale,
-            preferredLocale = preferredLocaleIdentifier,
+            preferredLocale = preferredLocaleForPaywalls,
             deviceLanguageCode = languageCode,
             preferredLanguageCode = preferredLanguageCode,
             regionCode = regionCode,

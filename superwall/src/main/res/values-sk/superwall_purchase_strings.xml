@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Vyskytla sa chyba</string>
+    <string name="superwall_purchase_pending_title">Čaká sa na schválenie</string>
+    <string name="superwall_purchase_pending_message">Ďakujeme! Tento nákup čaká na schválenie od vášho rodiča. Skúste to znova po schválení.</string>
+    <string name="superwall_restore_web_has_subs_title">Obnoviť cez web?</string>
+    <string name="superwall_restore_web_has_subs_message">Vaše predplatné z Play Store bolo obnovené. Chcete skontrolovať ďalšie na webe?</string>
+    <string name="superwall_restore_web_no_subs_title">Predplatné sa nenašlo</string>
+    <string name="superwall_restore_web_no_subs_message">Predplatné z Play Store sa nenašlo. Chcete skontrolovať na webe?</string>
+    <string name="superwall_restore_web_action_yes">Áno</string>
+    <string name="superwall_restore_web_action_cancel">Zrušiť</string>
+</resources>

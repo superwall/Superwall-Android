@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Purchase and restore alert strings, translated as the iOS SDK's. Resource names are prefixed so a host app can override any of them. -->
+<resources>
+    <string name="superwall_purchase_error_title">An error occurred</string>
+    <string name="superwall_purchase_pending_title">Waiting for Approval</string>
+    <string name="superwall_purchase_pending_message">Thank you! This purchase is pending approval from your parent. Please try again once it is approved.</string>
+    <string name="superwall_restore_web_has_subs_title">Restore via the web?</string>
+    <string name="superwall_restore_web_has_subs_message">Your Play Store subscriptions were restored. Would you like to check for more on the web?</string>
+    <string name="superwall_restore_web_no_subs_title">No Subscription Found</string>
+    <string name="superwall_restore_web_no_subs_message">No Play Store subscription found, would you like to check on the web?</string>
+    <string name="superwall_restore_web_action_yes">Yes</string>
+    <string name="superwall_restore_web_action_cancel">Cancel</string>
+</resources>

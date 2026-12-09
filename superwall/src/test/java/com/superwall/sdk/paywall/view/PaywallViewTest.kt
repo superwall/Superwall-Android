@@ -117,7 +117,7 @@ class PaywallViewTest {
         every { factory.getCurrentUserAttributes() } returns emptyMap()
         coEvery { factory.track(any()) } returns Result.success(trackingResult)
         coEvery { factory.internallyGetPresentationResult(any(), any()) } just Runs
-        coEvery { factory.storePresentationObject(any(), any()) } just Runs
+        coEvery { factory.storePresentationObject(any(), any(), any()) } just Runs
 
         deviceHelper = mockk(relaxed = true)
         storage = mockk(relaxed = true)
@@ -157,6 +157,67 @@ class PaywallViewTest {
 
     private val lightBackground = android.graphics.Color.parseColor("#faf4ed")
     private val darkBackground = android.graphics.Color.parseColor("#0e0e0e")
+
+    @Test
+    fun webPurchaseLoading_putsTheSpinnerUpAndTakesItDown() {
+        Given("a paywall that is ready") {
+            paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.Ready))
+            idleMainLooper()
+            val readyBefore = fakeWebUI.readyCount
+
+            When("a web purchase is redeemed") {
+                paywallView.setWebPurchaseLoading(true)
+                val whileRedeeming = paywallView.loadingState
+                paywallView.setWebPurchaseLoading(false)
+                idleMainLooper()
+
+                Then("the spinner is up meanwhile, and the page is told it's ready again after") {
+                    assertEquals(PaywallLoadingState.LoadingPurchase, whileRedeeming)
+                    assertEquals(PaywallLoadingState.Ready, paywallView.loadingState)
+                    assertEquals(readyBefore + 1, fakeWebUI.readyCount)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun webPurchaseLoading_leavesAPageThatStartedLoadingAgainAlone() {
+        Given("a paywall behind the purchase spinner while a web purchase is redeemed") {
+            paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.Ready))
+            paywallView.setWebPurchaseLoading(true)
+            idleMainLooper()
+            val readyBefore = fakeWebUI.readyCount
+
+            When("its page starts loading again before the redemption is over") {
+                paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.LoadingURL))
+                paywallView.setWebPurchaseLoading(false)
+                idleMainLooper()
+
+                Then("the paywall is still loading, and its page isn't told it's ready") {
+                    assertEquals(PaywallLoadingState.LoadingURL, paywallView.loadingState)
+                    assertEquals(readyBefore, fakeWebUI.readyCount)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun webPurchaseLoading_doesNotCoverAPageThatIsStillLoading() {
+        Given("a paywall whose page is loading") {
+            paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.LoadingURL))
+
+            When("a web purchase starts being redeemed, then finishes") {
+                paywallView.setWebPurchaseLoading(true)
+                val whileRedeeming = paywallView.loadingState
+                paywallView.setWebPurchaseLoading(false)
+
+                Then("its loading state is its own throughout") {
+                    assertEquals(PaywallLoadingState.LoadingURL, whileRedeeming)
+                    assertEquals(PaywallLoadingState.LoadingURL, paywallView.loadingState)
+                }
+            }
+        }
+    }
 
     @Test
     fun backgroundColor_followsDarkInterfaceStyleOverride_whenSystemIsLight() {
@@ -574,7 +635,7 @@ class PaywallViewTest {
         every { localFactory.getCurrentUserAttributes() } returns emptyMap()
         coEvery { localFactory.track(any()) } returns Result.success(localTrackingResult)
         coEvery { localFactory.internallyGetPresentationResult(any(), any()) } just Runs
-        coEvery { localFactory.storePresentationObject(any(), any()) } just Runs
+        coEvery { localFactory.storePresentationObject(any(), any(), any()) } just Runs
 
         viewRef =
             PaywallView(
@@ -611,7 +672,12 @@ class PaywallViewTest {
         var destroyed: Boolean = false
         var setupLatch: CountDownLatch? = null
         val evaluateCalls = mutableListOf<String>()
+        var readyCount = 0
         private val view = View(context)
+
+        override fun onPaywallReady() {
+            readyCount++
+        }
 
         override fun onView(perform: View.() -> Unit) {
             perform(view)
@@ -973,7 +1039,7 @@ class PaywallViewTest {
                         assertEquals(
                             "Expected one PaywallClose, got $trackedEvents",
                             1,
-                            trackedEvents.count {
+                            trackedEvents.toList().count {
                                 it is com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallClose
                             },
                         )
@@ -1271,7 +1337,7 @@ class PaywallViewTest {
                             assertEquals(
                                 "Expected exactly one PaywallClose tracked, got $trackedEvents",
                                 1,
-                                trackedEvents.count {
+                                trackedEvents.toList().count {
                                     it is com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallClose
                                 },
                             )
@@ -1332,7 +1398,7 @@ class PaywallViewTest {
 
                     When("the Activity resumes again with no background close in between") {
                         val openCountAfterFirstResume =
-                            trackedEvents.count {
+                            trackedEvents.toList().count {
                                 it is com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallOpen
                             }
                         view.onViewCreated()
@@ -1343,7 +1409,7 @@ class PaywallViewTest {
                             assertEquals(
                                 "Expected no extra PaywallOpen on a plain resume, got $trackedEvents",
                                 openCountAfterFirstResume,
-                                trackedEvents.count {
+                                trackedEvents.toList().count {
                                     it is com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallOpen
                                 },
                             )
@@ -1467,7 +1533,7 @@ class PaywallViewTest {
 
                         Then("the full teardown runs and the close carries the SystemLogic reason") {
                             val closeEvent =
-                                trackedEvents.filterIsInstance<
+                                trackedEvents.toList().filterIsInstance<
                                     com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallClose,
                                 >().firstOrNull()
                             assertNotNull("Expected PaywallClose on finishing teardown", closeEvent)
@@ -2012,8 +2078,10 @@ class PaywallViewTest {
                             assert(second != "live") { "Expected a new presentation id, got $second" }
                             assertEquals(second, willInfos[1].presentationId)
                             assertEquals(second, didInfos[1].presentationId)
+                            // Events are still being tracked on other threads; copy the list (which
+                            // takes its lock) before iterating it.
                             val opens =
-                                trackedEvents.filterIsInstance<com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallOpen>()
+                                trackedEvents.toList().filterIsInstance<com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallOpen>()
                             assertEquals(listOf("live", second), opens.map { it.paywallInfo.presentationId })
                         }
                     }

@@ -18,6 +18,14 @@ abstract class NetworkService {
     abstract val host: String
     abstract val version: String
 
+    /** The scheme requests use. A custom network environment can set its own. */
+    open val scheme: String
+        get() = Api.scheme
+
+    /** The port requests use, or null for the scheme's default. */
+    open val port: Int?
+        get() = null
+
     suspend inline fun <reified T> get(
         path: String,
         queryItems: List<URLQueryItem>? = null,
@@ -25,7 +33,7 @@ abstract class NetworkService {
         requestId: String = UUID.randomUUID().toString(),
         retryCount: Int = NetworkConsts.retryCount(),
         noinline isRetryingCallback: (suspend () -> Unit)? = null,
-        timeout: Duration? = null
+        timeout: Duration? = null,
     ): Either<T, NetworkError> where T : @Serializable Any =
         customHttpUrlConnection.request(
             buildRequestData = {
@@ -34,17 +42,20 @@ abstract class NetworkService {
                     requestId = requestId,
                     components =
                         NetworkRequestData.Components(
+                            scheme = scheme,
                             host = host,
+                            port = port,
                             path = version + path,
                             queryItems = queryItems,
                         ),
                     method = HttpMethod.GET,
                     factory = this::makeHeaders,
-                    timeout = timeout
+                    timeout = timeout,
                 )
             },
             retryCount = retryCount,
             isRetryingCallback = isRetryingCallback,
+            timeout = timeout,
         )
 
     suspend inline fun <reified T> post(
@@ -53,7 +64,7 @@ abstract class NetworkService {
         body: ByteArray? = null,
         requestId: String = UUID.randomUUID().toString(),
         retryCount: Int = 6,
-        timeout: Duration? = null
+        timeout: Duration? = null,
     ): Either<T, NetworkError> where T : @Serializable Any =
         customHttpUrlConnection.request<T>(
             buildRequestData = {
@@ -62,15 +73,18 @@ abstract class NetworkService {
                     requestId = requestId,
                     components =
                         NetworkRequestData.Components(
+                            scheme = scheme,
                             host = host,
+                            port = port,
                             path = version + path,
                             bodyData = body,
                         ),
                     method = HttpMethod.POST,
                     factory = this::makeHeaders,
-                    timeout = timeout
+                    timeout = timeout,
                 )
             },
             retryCount = retryCount,
+            timeout = timeout,
         )
 }

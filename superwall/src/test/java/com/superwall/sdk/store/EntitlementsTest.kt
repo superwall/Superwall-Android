@@ -152,6 +152,37 @@ class EntitlementsTest {
         }
 
     @Test
+    fun `a new active status replaces the active entitlements of the previous one`() =
+        runTest {
+            Given("a user who was active with pro") {
+                every { storage.read(StoredSubscriptionStatus) } returns null
+                every { storage.read(StoredEntitlementsByProductId) } returns null
+                entitlements = makeEntitlements(storage, CoroutineScope(Dispatchers.Default))
+                entitlements.setSubscriptionStatus(SubscriptionStatus.Active(setOf(Entitlement("pro"))))
+
+                When("the purchase controller switches them to gold") {
+                    entitlements.setSubscriptionStatus(SubscriptionStatus.Active(setOf(Entitlement("gold"))))
+
+                    Then("only gold is active, and pro is inactive") {
+                        assertEquals(setOf("gold"), entitlements.active.map { it.id }.toSet())
+                        assertEquals(setOf("pro"), entitlements.inactive.map { it.id }.toSet())
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `an active status holding only inactive entitlements is not active`() {
+        val inactiveGold = Entitlement(id = "gold", isActive = false)
+
+        assertEquals(false, SubscriptionStatus.Active(setOf(inactiveGold)).isActive)
+        assertEquals(false, SubscriptionStatus.Active(emptySet()).isActive)
+        assertEquals(true, SubscriptionStatus.Active(setOf(inactiveGold, Entitlement("pro"))).isActive)
+        assertEquals(false, SubscriptionStatus.Inactive.isActive)
+        assertEquals(false, SubscriptionStatus.Unknown.isActive)
+    }
+
+    @Test
     fun `test setEntitlementStatus with unknown status`() =
         runTest {
             Given("an Entitlements instance") {

@@ -71,6 +71,7 @@ import com.superwall.sdk.logger.LogLevel
 import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.misc.ActivityProvider
+import com.superwall.sdk.misc.AlertControllerFactory
 import com.superwall.sdk.misc.AppLifecycleObserver
 import com.superwall.sdk.misc.CurrentActivityTracker
 import com.superwall.sdk.misc.IOScope
@@ -78,11 +79,13 @@ import com.superwall.sdk.misc.MainScope
 import com.superwall.sdk.misc.primitives.SequentialActor
 import com.superwall.sdk.misc.sha256Hex
 import com.superwall.sdk.models.config.ComputedPropertyRequest
+import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.models.config.FeatureFlags
 import com.superwall.sdk.models.customer.CustomerInfo
 import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.models.entitlements.TransactionReceipt
+import com.superwall.sdk.models.entitlements.headerValue
 import com.superwall.sdk.models.events.EventData
 import com.superwall.sdk.models.internal.VendorId
 import com.superwall.sdk.models.paywall.LocalNotification
@@ -135,7 +138,6 @@ import com.superwall.sdk.paywall.view.PaywallEventHandler
 import com.superwall.sdk.paywall.view.PaywallView
 import com.superwall.sdk.paywall.view.SuperwallPaywallActivity
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallResult
-import com.superwall.sdk.paywall.view.delegate.PaywallLoadingState
 import com.superwall.sdk.paywall.view.PaywallViewState
 import com.superwall.sdk.paywall.view.SuperwallStoreOwner
 import com.superwall.sdk.paywall.view.ViewModelFactory
@@ -148,6 +150,7 @@ import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessageHandler
 import com.superwall.sdk.paywall.view.webview.templating.models.JsonVariables
 import com.superwall.sdk.paywall.view.webview.templating.models.Variables
+import com.superwall.sdk.paywall.view.webview.templating.models.pageDeviceVariables
 import com.superwall.sdk.permissions.PermissionType
 import com.superwall.sdk.permissions.UserPermissions
 import com.superwall.sdk.permissions.UserPermissionsImpl
@@ -176,12 +179,13 @@ import com.superwall.sdk.store.testmode.ui.TestModeModal
 import com.superwall.sdk.store.transactions.TransactionDependencies
 import com.superwall.sdk.store.transactions.TransactionManager
 import com.superwall.sdk.store.transactions.notifications.TrialReminderLogic
-import com.superwall.sdk.utilities.DateUtils
 import com.superwall.sdk.utilities.ErrorTracker
-import com.superwall.sdk.utilities.dateFormat
+import com.superwall.sdk.utilities.isoUtcString
 import com.superwall.sdk.utilities.trackError
 import com.superwall.sdk.web.DeepLinkReferrer
 import com.superwall.sdk.web.WebPaywallRedeemer
+import com.superwall.sdk.web.WebPurchasePaywall
+import com.superwall.sdk.web.WebPurchaseTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -695,6 +699,8 @@ class DependencyContainer internal constructor(
                         factory = this,
                         json = json(),
                         customHttpUrlConnection = httpConnection,
+                        scheme = api.base.scheme,
+                        port = api.base.port,
                     ),
                 subscriptionService =
                     SubscriptionService(
@@ -726,6 +732,8 @@ class DependencyContainer internal constructor(
                         factory = this,
                         json = json(),
                         customHttpUrlConnection = httpConnection,
+                        scheme = api.collector.scheme,
+                        port = api.collector.port,
                     ),
                 enrichmentService =
                     EnrichmentService(
@@ -819,6 +827,7 @@ class DependencyContainer internal constructor(
                     trackEvent(it)
                 },
                 ruleEvaluator = { evaluator },
+                awaitFirstForeground = { appLifecycleObserver.awaitFirstForeground() },
             )
 
         // Identity actor setup
@@ -903,6 +912,7 @@ class DependencyContainer internal constructor(
                 customerInfoManager = customerInfoManager,
                 factory = this,
             )
+        reedemer.purchasePaywall = makeWebPurchasePaywall()
 
         ioScope.launch {
             appLifecycleObserver.isInBackground.filter { !it }.collect {
@@ -1016,18 +1026,45 @@ class DependencyContainer internal constructor(
                     openRestoreOnWeb = {
                         openRestoreOnWeb()
                     },
+                    notifyPaywall = { key, message ->
+                        resolvePaywallViewForKey(
+                            makeViewStore(),
+                            presentationCoordinator.paywallView,
+                            key,
+                        )?.webView?.messageHandler?.handle(message)
+                    },
+                    localizedString = { context.getString(it) },
                     refreshReceipt = {
                         storeManager.refreshReceipt()
                     },
-                    showAlert = {
-                        presentationCoordinator.paywallView?.showAlert(
-                            it.title,
-                            it.message,
-                            it.actionTitle,
-                            it.closeActionTitle,
-                            it.action,
-                            it.onClose,
-                        )
+                    showAlert = { alert ->
+                        val paywallView = presentationCoordinator.paywallView
+                        if (paywallView != null) {
+                            paywallView.showAlert(
+                                alert.title,
+                                alert.message,
+                                alert.actionTitle,
+                                alert.closeActionTitle,
+                                alert.action,
+                                alert.onClose,
+                            )
+                        } else {
+                            // No paywall, such as for a purchase the app started: show it over the app.
+                            activityProvider?.getCurrentActivity()?.let { activity ->
+                                activity.runOnUiThread {
+                                    AlertControllerFactory
+                                        .make(
+                                            context = activity,
+                                            title = alert.title,
+                                            message = alert.message,
+                                            actionTitle = alert.actionTitle,
+                                            closeActionTitle = alert.closeActionTitle,
+                                            action = alert.action,
+                                            onClose = alert.onClose,
+                                        ).show()
+                                }
+                            }
+                        }
                     },
                     updateState = { key, state ->
                         val paywallView =
@@ -1162,6 +1199,8 @@ class DependencyContainer internal constructor(
                 }
             }, vendorId = { VendorId(deviceHelper.vendorId) }, startIpCollection = {
                 deviceHelper.startIpCollectionIfEnabled()
+            }, userAttributes = { identityManager.userAttributes }, setUserAttributes = {
+                identityManager.mergeUserAttributes(cleanAttributes(it))
             })
 
         mmpAttributionManager =
@@ -1203,8 +1242,13 @@ class DependencyContainer internal constructor(
          * This loads the webview libraries in the background thread, giving us 100-200ms less lag
          * on first webview render.
          * For more info check https://issuetracker.google.com/issues/245155339
+         *
+         * Loading them starts the WebView, whose startup tasks run on the app's main thread. So this
+         * waits for the app to have UI: in a process started without any, no paywall can be shown
+         * and those tasks only compete with whatever the process was started for.
          */
         ioScope.launch {
+            appLifecycleObserver.awaitFirstForeground()
             if (WebviewChecker.webviewExists) {
                 // Due to issues with webview's internals approach to loading,
                 // We need to catch this and in case of failure, retry
@@ -1254,11 +1298,11 @@ class DependencyContainer internal constructor(
                 "X-Bundle-ID" to deviceHelper.bundleId,
                 "X-Low-Power-Mode" to deviceHelper.isLowPowerModeEnabled.toString(),
                 "X-Is-Sandbox" to deviceHelper.isSandbox.toString(),
-                "X-Entitlement-Status" to
-                    entitlements.status.value
-                        .toString(),
+                "X-Entitlement-Status" to entitlements.status.value.headerValue,
+                "X-Entitlements" to entitlements.active.joinToString(",") { it.id },
                 "Content-Type" to "application/json",
-                "X-Current-Time" to dateFormat(DateUtils.ISO_MILLIS).format(Date()),
+                "X-Current-Time" to Date().isoUtcString(),
+                "X-Retry-Count" to configManager.configRetryCount.toString(),
                 "X-Static-Config-Build-Id" to (configManager.config?.buildId ?: ""),
             )
 
@@ -1345,6 +1389,7 @@ class DependencyContainer internal constructor(
                         )
                     webView.delegate = paywallView
                     messageHandler.messageHandler = paywallView
+                    messageHandler.teleportDelegate = paywallView.teleportDelegate
                     paywallView
                 }.await()
 
@@ -1536,8 +1581,7 @@ class DependencyContainer internal constructor(
             // Only the paywall page gets the customer info. The device attributes also go
             // to enrichment and audience filters, so it isn't added to them.
             templateDeviceDictionary =
-                templateDeviceDictionary +
-                    ("customerInfo" to customerInfoManager.customerInfo.value.toTemplateParams()),
+                pageDeviceVariables(templateDeviceDictionary, customerInfoManager.customerInfo.value),
         ).templated()
     }
 
@@ -1630,7 +1674,8 @@ class DependencyContainer internal constructor(
                         paywallInfo = paywallView.info,
                     ),
                 )
-                paywallView.handle(PaywallMessage.Restore)
+                // Restore asks the paywall to restore again; RestoreComplete tells it this one worked.
+                paywallView.handle(PaywallMessage.RestoreComplete)
             }
             if (makeSuperwallOptions().paywalls.automaticallyDismiss) {
                 ioScope.launch {
@@ -1690,8 +1735,9 @@ class DependencyContainer internal constructor(
     override suspend fun storePresentationObject(
         request: PresentationRequest?,
         publisher: MutableSharedFlow<PaywallState>,
+        featureGatingBehavior: FeatureGatingBehavior,
     ) {
-        presentationCoordinator.storePresentationObjects(request, publisher)
+        presentationCoordinator.storePresentationObjects(request, publisher, featureGatingBehavior)
     }
 
     override suspend fun internallyGetPresentationResult(
@@ -1796,31 +1842,36 @@ class DependencyContainer internal constructor(
         return attrs.mapKeys { it.key.toString() }
     }
 
-    override fun closePaywallIfExists() {
-        ioScope.launch {
-            dismissPaywall()
-        }
-    }
+    /** The presented paywall, for the redeemer to finish a web purchase in. */
+    private fun makeWebPurchasePaywall(): WebPurchasePaywall =
+        object : WebPurchasePaywall {
+            // The paywall on screen, when it is the one [target] names.
+            private fun presented(target: WebPurchaseTarget): PaywallView? {
+                val paywallView = presentationCoordinator.paywallView ?: return null
+                return paywallView.takeIf { target.isPaywall(it.state.paywall) }
+            }
 
-    override suspend fun completeWebPurchaseInPaywall(
-        productId: String,
-        shouldDismiss: Boolean,
-    ) {
-        val paywallView = presentationCoordinator.paywallView ?: return
-        paywallView.webView.messageHandler.handle(PaywallMessage.TransactionComplete(productId))
-        if (shouldDismiss && makeSuperwallOptions().paywalls.automaticallyDismiss) {
-            internalDismiss(paywallView, PaywallResult.Purchased(productId))
-        }
-    }
+            override suspend fun isPresented(target: WebPurchaseTarget): Boolean = presented(target) != null
 
-    override suspend fun setPaywallPurchaseLoading(isLoading: Boolean) {
-        val paywallView = presentationCoordinator.paywallView ?: return
-        if (isLoading) {
-            paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.LoadingPurchase))
-        } else if (paywallView.loadingState is PaywallLoadingState.LoadingPurchase) {
-            paywallView.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.Ready))
+            override suspend fun completePurchase(
+                target: WebPurchaseTarget,
+                productId: String,
+                shouldDismiss: Boolean,
+            ) {
+                val paywallView = presented(target) ?: return
+                paywallView.webView.messageHandler.handle(PaywallMessage.TransactionComplete(productId))
+                if (shouldDismiss && makeSuperwallOptions().paywalls.automaticallyDismiss) {
+                    internalDismiss(paywallView, PaywallResult.Purchased(productId))
+                }
+            }
+
+            override suspend fun setPurchaseLoading(
+                target: WebPurchaseTarget,
+                isLoading: Boolean,
+            ) {
+                presented(target)?.setWebPurchaseLoading(isLoading)
+            }
         }
-    }
 
     override suspend fun scheduleTrialNotifications(notifications: List<LocalNotification>) {
         withContext(Dispatchers.Main.immediate) {

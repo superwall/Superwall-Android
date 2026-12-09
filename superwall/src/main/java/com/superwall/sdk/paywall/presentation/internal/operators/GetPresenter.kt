@@ -9,6 +9,7 @@ import com.superwall.sdk.logger.LogScope
 import com.superwall.sdk.logger.Logger
 import com.superwall.sdk.models.triggers.InternalTriggerResult
 import com.superwall.sdk.paywall.presentation.internal.InternalPresentationLogic
+import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationError
 import com.superwall.sdk.paywall.presentation.internal.PaywallPresentationRequestStatusReason
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequest
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequestType
@@ -40,15 +41,16 @@ internal suspend fun getPresenterIfNecessary(
 ): Activity? {
     when (request.flags.type) {
         is PresentationRequestType.GetPaywall -> {
-            val sessionId =
-                attemptTriggerFire(
-                    request,
-                    rulesOutcome.triggerResult,
-                )
+            attemptTriggerFire(
+                request,
+                rulesOutcome.triggerResult,
+            )
             return null
         }
 
+        // These don't track a trigger fire for a paywall result.
         is PresentationRequestType.GetImplicitPresentationResult,
+        is PresentationRequestType.HandleImplicitTrigger,
         is PresentationRequestType.GetPresentationResult,
         is PresentationRequestType.ConfirmAllAssignments,
         -> return null
@@ -56,12 +58,6 @@ internal suspend fun getPresenterIfNecessary(
         is PresentationRequestType.Presentation -> Unit
         else -> Unit
     }
-
-    val sessionId =
-        attemptTriggerFire(
-            request,
-            rulesOutcome.triggerResult,
-        )
 
     val currentActivity = activity()
 
@@ -73,7 +69,7 @@ internal suspend fun getPresenterIfNecessary(
         )
         val error =
             InternalPresentationLogic.presentationError(
-                domain = "SWPresentationError",
+                domain = PaywallPresentationError.DOMAIN,
                 code = 103,
                 title = "No Activity to present paywall on",
                 value = "This usually happens when you call this method before a window was made key and visible.",
@@ -82,6 +78,13 @@ internal suspend fun getPresenterIfNecessary(
         paywallStatePublisher?.emit(state)
         throw PaywallPresentationRequestStatusReason.NoPresenter()
     }
+
+    // Only fire the trigger once there's an Activity to present on, as on iOS. Otherwise a
+    // trigger_fire with result=paywall is tracked for a paywall that never opens.
+    attemptTriggerFire(
+        request,
+        rulesOutcome.triggerResult,
+    )
     return currentActivity
 }
 

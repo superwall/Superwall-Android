@@ -13,6 +13,7 @@ import com.superwall.sdk.config.options.toMap
 import com.superwall.sdk.models.config.ComputedPropertyRequest
 import com.superwall.sdk.models.config.FeatureFlags
 import com.superwall.sdk.models.enrichment.Enrichment
+import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
 import com.superwall.sdk.models.events.EventData
 import com.superwall.sdk.models.paywall.PaywallPresentationInfo
@@ -178,12 +179,10 @@ class InternalSuperwallEventTest {
     fun deepLink_coercesQueryParametersToTypedValues() =
         runTest {
             Given("a deep link uri with assorted query params") {
-                val uri = mockk<URI>(relaxed = true)
-                every { uri.path } returns "/path/file.html?enabled=true&count=3&amount=4.2&label=beta"
-                every { uri.host } returns "promo"
-                every { uri.query } returns "enabled=true&count=3&amount=4.2&label=beta"
-                every { uri.fragment } returns null
-                val event = InternalSuperwallEvent.DeepLink(uri)
+                val event =
+                    InternalSuperwallEvent.DeepLink(
+                        URI("myapp://promo/path/file.html?enabled=true&count=3&amount=4.2&label=beta"),
+                    )
 
                 When("audience filter parameters are inspected") {
                     val filters = event.audienceFilterParams
@@ -196,6 +195,145 @@ class InternalSuperwallEventTest {
                     }
                 }
             }
+        }
+
+    /**
+     * Golden vectors from iOS (Foundation's URL and URLComponents), shared with
+     * TrackableSuperwallEventTests.deepLink_matchesAndroid on iOS.
+     */
+    @Test
+    fun deepLink_matchesIosParameters() =
+        runTest {
+            data class Vector(
+                val url: String,
+                val path: String,
+                val pathExtension: String,
+                val lastPathComponent: String,
+                val host: String,
+                val query: String,
+                val absolute: String = url,
+                val audience: Map<String, Any?> = emptyMap(),
+            )
+            val vectors =
+                listOf(
+                    Vector("myapp://host/path", "/path", "", "path", "host", ""),
+                    Vector("myapp://host/a/b/", "/a/b", "", "b", "host", ""),
+                    Vector(
+                        "myapp://host/a/b.txt?c=FALSE#f",
+                        "/a/b.txt",
+                        "txt",
+                        "b.txt",
+                        "host",
+                        "c=FALSE",
+                        audience = mapOf("c" to false),
+                    ),
+                    Vector("myapp://h/.hidden", "/.hidden", "", ".hidden", "h", ""),
+                    Vector("myapp://h/a.b%20c", "/a.b c", "", "a.b c", "h", ""),
+                    Vector("myapp://h/a.b%E2%80%8Fc", "/a.b\u200Fc", "", "a.b\u200Fc", "h", ""),
+                    Vector("myapp://host?host=evil&url=x", "", "", "", "host", "host=evil&url=x", audience = mapOf("host" to "evil", "url" to "x")),
+                    Vector("myapp://h/p?h=a%26b&i=x=y", "/p", "", "p", "h", "h=a%26b&i=x=y", audience = mapOf("h" to "a&b", "i" to "x=y")),
+                    Vector(
+                        "myapp://h/p?j=1f&k=1d&o=0x10&n=inf&l=NaN&p=99999999999&q=+5&u=007",
+                        "/p",
+                        "",
+                        "p",
+                        "h",
+                        "j=1f&k=1d&o=0x10&n=inf&l=NaN&p=99999999999&q=+5&u=007",
+                        audience =
+                            mapOf(
+                                "j" to "1f",
+                                "k" to "1d",
+                                "o" to "0x10",
+                                "n" to "inf",
+                                "l" to "NaN",
+                                "p" to 99999999999L,
+                                "q" to 5,
+                                "u" to 7,
+                            ),
+                    ),
+                    Vector("myapp://h/p?e=&=x&f", "/p", "", "p", "h", "e=&=x&f", audience = mapOf("e" to null, "" to null, "f" to null)),
+                    Vector("myapp://", "", "", "", "", ""),
+                    Vector(
+                        "myapp://host/p?v= 5",
+                        "/p",
+                        "",
+                        "p",
+                        "host",
+                        "v=%205",
+                        absolute = "myapp://host/p?v=%205",
+                        audience = mapOf("v" to " 5"),
+                    ),
+                    Vector(
+                        "myapp://h/ü/ß?s=%E2%9C%93",
+                        "/ü/ß",
+                        "",
+                        "ß",
+                        "h",
+                        "s=%E2%9C%93",
+                        absolute = "myapp://h/%C3%BC/%C3%9F?s=%E2%9C%93",
+                        audience = mapOf("s" to "✓"),
+                    ),
+                    Vector("myapp:opaque?x=1.", "opaque", "", "opaque", "", "x=1.", audience = mapOf("x" to 1.0)),
+                )
+
+            vectors.forEach { vector ->
+                val event = InternalSuperwallEvent.DeepLink(url = vector.url)
+                val params = event.getSuperwallParameters()
+                assertEquals(vector.url, vector.absolute, params["url"])
+                assertEquals(vector.url, vector.path, params["path"])
+                assertEquals(vector.url, vector.pathExtension, params["pathExtension"])
+                assertEquals(vector.url, vector.lastPathComponent, params["lastPathComponent"])
+                assertEquals(vector.url, vector.host, params["host"])
+                assertEquals(vector.url, vector.query, params["query"])
+                vector.audience.forEach { (key, value) ->
+                    assertEquals("${vector.url} $key", value, event.audienceFilterParams[key])
+                }
+            }
+        }
+
+    @Test
+    fun deepLink_keepsAWholeNumberThatIsTooLongAsAString() {
+        val event =
+            InternalSuperwallEvent.DeepLink(
+                url =
+                    "myapp://h/p?max=9223372036854775807&over=9223372036854775808" +
+                        "&id=12345678901234567890&neg=-99999999999999999999&dec=12345678901234567890.5",
+            )
+        val params = event.audienceFilterParams
+
+        assertEquals(Long.MAX_VALUE, params["max"])
+        assertEquals("9223372036854775808", params["over"])
+        assertEquals("12345678901234567890", params["id"])
+        assertEquals("-99999999999999999999", params["neg"])
+        assertEquals(12345678901234567890.5, params["dec"])
+    }
+
+    /** Foundation encodes brackets outside the host, and a non-ASCII letter makes it encode `%` too. */
+    @Test
+    fun deepLink_encodesEachPartLikeFoundation() =
+        runTest {
+            val bracketed = InternalSuperwallEvent.DeepLink(url = "myapp://host/a[b]?q=[1]#x[1]")
+            val params = bracketed.getSuperwallParameters()
+            assertEquals("myapp://host/a%5Bb%5D?q=%5B1%5D#x%5B1%5D", params["url"])
+            assertEquals("/a[b]", params["path"])
+            assertEquals("host", params["host"])
+            // SuperwallEvent.DeepLink.uri keeps the host too.
+            assertEquals("host", bracketed.uri.host)
+            assertEquals("/a[b]", bracketed.uri.path)
+
+            val ipv6 = InternalSuperwallEvent.DeepLink(url = "myapp://[::1]/p")
+            assertEquals("myapp://[::1]/p", ipv6.getSuperwallParameters()["url"])
+            assertEquals("::1", ipv6.getSuperwallParameters()["host"])
+
+            val mixed = InternalSuperwallEvent.DeepLink(url = "myapp://h/ü%20")
+            assertEquals("myapp://h/%C3%BC%2520", mixed.getSuperwallParameters()["url"])
+            assertEquals("/ü%20", mixed.getSuperwallParameters()["path"])
+            assertEquals("h", mixed.uri.host)
+
+            // A line break is encoded wherever it is, the fragment included.
+            val lineBreaks = InternalSuperwallEvent.DeepLink(url = "myapp://host/a\nb?q=1\n2#a\nb")
+            assertEquals("myapp://host/a%0Ab?q=1%0A2#a%0Ab", lineBreaks.getSuperwallParameters()["url"])
+            assertEquals("/a\nb", lineBreaks.getSuperwallParameters()["path"])
         }
 
     @Test
@@ -279,7 +417,7 @@ class InternalSuperwallEventTest {
         }
 
     @Test
-    fun shimmerLoad_completeOmitsNullDuration() =
+    fun shimmerLoad_completeSendsZeroForUnknownDuration() =
         runTest {
             Given("a completed shimmer load without duration") {
                 val event =
@@ -294,8 +432,11 @@ class InternalSuperwallEventTest {
                 When("parameters are requested") {
                     val params = event.getSuperwallParameters()
 
-                    Then("only non-null metadata is included") {
-                        assertEquals(mapOf("paywall_id" to "pw123", "preloading_enabled" to true, "unit" to "ms"), params)
+                    Then("visible_duration is 0, as on iOS") {
+                        assertEquals(
+                            mapOf("paywall_id" to "pw123", "preloading_enabled" to true, "visible_duration" to 0.0, "unit" to "ms"),
+                            params,
+                        )
                     }
                 }
             }
@@ -350,6 +491,10 @@ class InternalSuperwallEventTest {
                     Then("the result indicates no match") {
                         assertEquals("no_rule_match", params["result"])
                     }
+
+                    And("each unmatched audience is reported by experiment, as on iOS") {
+                        assertEquals("EXPRESSION", params["unmatched_audience_exp123"])
+                    }
                 }
             }
         }
@@ -376,6 +521,37 @@ class InternalSuperwallEventTest {
                         assertEquals("presentation", params["pipeline_type"])
                         assertEquals("no_presentation", params["status"])
                         assertEquals("no_config", params["status_reason"])
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun presentationRequest_neverSendsTheAudienceAttributes() =
+        runTest {
+            Given("a presentation request whose audience attributes hold user data") {
+                val factory =
+                    object : InternalSuperwallEvent.PresentationRequest.Factory by NoopPresentationFactory {
+                        override suspend fun makeRuleAttributes(
+                            event: EventData?,
+                            computedPropertyRequests: List<ComputedPropertyRequest>,
+                        ): Map<String, Any> = mapOf("user" to mapOf("email" to "a@b.c"))
+                    }
+                val event =
+                    InternalSuperwallEvent.PresentationRequest(
+                        eventData = EventData.stub(),
+                        type = PresentationRequestType.Presentation,
+                        status = PaywallPresentationRequestStatus.NoPresentation,
+                        statusReason = PaywallPresentationRequestStatusReason.NoConfig(),
+                        factory = factory,
+                    )
+
+                When("parameters are requested") {
+                    val params = event.getSuperwallParameters()
+
+                    Then("they don't carry the attributes, which would reach the delegate and logs") {
+                        assertFalse(params.containsKey("expression_params"))
+                        assertFalse(params.values.any { it.toString().contains("a@b.c") })
                     }
                 }
             }
@@ -502,6 +678,10 @@ class InternalSuperwallEventTest {
                     Then("the error message is included") {
                         assertEquals("boom", params["message"])
                     }
+
+                    And("the source is included, as on iOS") {
+                        assertEquals("SUPERWALL", params["source"])
+                    }
                 }
             }
         }
@@ -531,6 +711,10 @@ class InternalSuperwallEventTest {
                     Then("restore via purchase is marked") {
                         assertEquals(true, params["restore_via_purchase_attempt"])
                     }
+
+                    And("the source is included, as on iOS") {
+                        assertEquals("SUPERWALL", params["source"])
+                    }
                 }
             }
         }
@@ -558,6 +742,11 @@ class InternalSuperwallEventTest {
 
                     Then("the abandoned product full identifier is included") {
                         assertEquals("prod_1:option:offer", filters["abandoned_product_id"])
+                    }
+
+                    And("every product attribute is included, as on iOS") {
+                        assertEquals("5.99", filters["abandoned_product_price"])
+                        assertEquals("month", filters["abandoned_product_period"])
                     }
                 }
             }
@@ -657,7 +846,7 @@ class InternalSuperwallEventTest {
             Given("an active subscription") {
                 val event =
                     InternalSuperwallEvent.SubscriptionStatusDidChange(
-                        subscriptionStatus = SubscriptionStatus.Active(emptySet()),
+                        subscriptionStatus = SubscriptionStatus.Active(setOf(Entitlement("pro"))),
                     )
 
                 When("parameters are requested") {
@@ -668,6 +857,49 @@ class InternalSuperwallEventTest {
                     }
                 }
             }
+        }
+
+    @Test
+    fun subscriptionStatusDidChange_legacyKeyReportsTheSameStatusAsStatus() =
+        runTest {
+            suspend fun params(of: SubscriptionStatus) =
+                InternalSuperwallEvent.SubscriptionStatusDidChange(subscriptionStatus = of).getSuperwallParameters()
+
+            val statuses =
+                listOf(
+                    SubscriptionStatus.Active(setOf(Entitlement("pro"))),
+                    SubscriptionStatus.Active(setOf(Entitlement(id = "gold", isActive = false))),
+                    SubscriptionStatus.Active(emptySet()),
+                    SubscriptionStatus.Inactive,
+                    SubscriptionStatus.Unknown,
+                )
+            for (status in statuses) {
+                val params = params(status)
+                assertEquals(
+                    "subscription_status for $status",
+                    (params["status"] as String).lowercase(),
+                    params["subscription_status"],
+                )
+            }
+            // An active status with no active entitlement is not active, under either key.
+            assertEquals(
+                "inactive",
+                params(SubscriptionStatus.Active(setOf(Entitlement(id = "gold", isActive = false))))["subscription_status"],
+            )
+            assertEquals("inactive", params(SubscriptionStatus.Active(emptySet()))["subscription_status"])
+        }
+
+    @Test
+    fun subscriptionStatusDidChange_sendsTheIosStatusKeyAndValues() =
+        runTest {
+            suspend fun status(of: SubscriptionStatus) =
+                InternalSuperwallEvent.SubscriptionStatusDidChange(subscriptionStatus = of).getSuperwallParameters()["status"]
+
+            assertEquals("ACTIVE", status(SubscriptionStatus.Active(setOf(Entitlement("pro")))))
+            assertEquals("INACTIVE", status(SubscriptionStatus.Active(setOf(Entitlement(id = "gold", isActive = false)))))
+            assertEquals("INACTIVE", status(SubscriptionStatus.Active(emptySet())))
+            assertEquals("INACTIVE", status(SubscriptionStatus.Inactive))
+            assertEquals("UNKNOWN", status(SubscriptionStatus.Unknown))
         }
 
     @Test

@@ -17,6 +17,11 @@ internal suspend fun Superwall.logErrors(
     request: PresentationRequest,
     error: Throwable,
 ) {
+    // The status timeout was already tracked as a `timeout` presentation request when it
+    // happened, so don't track it a second time, as on iOS.
+    if (error is PaywallPresentationRequestStatusReason.SubscriptionStatusTimeout) {
+        return
+    }
     if (error is PaywallPresentationRequestStatusReason) {
         withContext(Dispatchers.IO) {
             launch {

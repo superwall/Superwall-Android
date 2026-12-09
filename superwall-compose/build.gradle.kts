@@ -125,7 +125,7 @@ dependencies {
     testImplementation(libs.mockk.core)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ui.test.junit4)
-    debugImplementation(libs.ui.test.manifest)
+    testImplementation(libs.ui.test.manifest)
     androidTestImplementation(libs.test.ext.junit)
     androidTestImplementation(libs.espresso.core)
 }

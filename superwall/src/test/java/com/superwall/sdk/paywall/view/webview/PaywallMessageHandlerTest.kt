@@ -19,6 +19,7 @@ import com.superwall.sdk.paywall.view.delegate.PaywallLoadingState
 import com.superwall.sdk.paywall.view.webview.messaging.PageViewData
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessageHandler
+import com.superwall.sdk.paywall.view.webview.messaging.PaywallTeleportDelegate
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessageHandlerDelegate
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallWebEvent
 import com.superwall.sdk.paywall.view.webview.messaging.parseWrappedPaywallMessages
@@ -104,7 +105,7 @@ class PaywallMessageHandlerTest {
 
     private fun createHandler(
         track: suspend (com.superwall.sdk.analytics.internal.trackable.TrackableSuperwallEvent) -> Unit = { _ -> },
-        setAttributes: (Map<String, Any>) -> Unit = { _ -> },
+        setAttributes: (Map<String, Any?>) -> Unit = { _ -> },
         ioScope: CoroutineScope = IOScope(Dispatchers.Unconfined),
         encodeToB64: (String) -> String = { it },
     ): PaywallMessageHandler =
@@ -428,7 +429,7 @@ class PaywallMessageHandlerTest {
                 handler.messageHandler = delegate
 
                 When("OpenUrl, OpenUrlInBrowser, OpenDeepLink arrive") {
-                    handler.handle(PaywallMessage.OpenUrl(URI("https://example.org"), PaywallMessage.OpenUrl.BrowserType.PAYMENT_SHEET))
+                    handler.handle(PaywallMessage.OpenUrl(URI("https://example.org"), null))
                     handler.handle(PaywallMessage.OpenUrlInBrowser(URI("https://example.org/e")))
                     val deep = URI("myapp://abc/path?x=1&y=2")
                     handler.handle(PaywallMessage.OpenDeepLink(deep))
@@ -481,7 +482,7 @@ class PaywallMessageHandlerTest {
                 val paywall = Paywall.stub()
                 val state = PaywallViewState(paywall = paywall, locale = "en-US")
                 val delegate = FakeDelegate(state)
-                val capturedAttributes = mutableListOf<Map<String, Any>>()
+                val capturedAttributes = mutableListOf<Map<String, Any?>>()
                 val handler = createHandler(setAttributes = { attrs -> capturedAttributes.add(attrs) })
                 handler.messageHandler = delegate
 
@@ -705,8 +706,8 @@ class PaywallMessageHandlerTest {
                     val userAttributesMessage = message as PaywallMessage.UserAttributesUpdated
                     assertEquals("test@example.com", userAttributesMessage.data["email"])
                     assertEquals("pro", userAttributesMessage.data["subscription_tier"])
-                    // Note: JSON numbers are converted to Double by convertFromJsonElement
-                    assertEquals(42.0, userAttributesMessage.data["login_count"])
+                    // Whole numbers stay integers, as on iOS
+                    assertEquals(42, userAttributesMessage.data["login_count"])
                 }
             }
         }
@@ -883,7 +884,8 @@ class PaywallMessageHandlerTest {
 
     private class TeleportDelegate(
         initial: PaywallViewState,
-    ) : FakeDelegate(initial) {
+    ) : FakeDelegate(initial),
+        PaywallTeleportDelegate {
         val calls = mutableListOf<String>()
 
         override fun presentBrowserExternal(url: String) {
@@ -931,6 +933,7 @@ class PaywallMessageHandlerTest {
         val tracked = mutableListOf<String>()
         val handler = createHandler(track = { tracked += it.superwallPlacement.rawName })
         handler.messageHandler = delegate
+        handler.teleportDelegate = delegate
         handler.handle(PaywallMessage.OnReady("4.0.0"))
         advanceUntilIdle()
         return Triple(handler, delegate, tracked)
@@ -974,7 +977,7 @@ class PaywallMessageHandlerTest {
                         PaywallMessage.OpenUrlInBrowser(
                             URI(teleportUrl),
                             isTeleport = true,
-                            teleport = PaywallMessage.OpenUrlInBrowser.TeleportOpening("tp_9", "annual", false),
+                            teleport = PaywallMessage.TeleportOpening("tp_9", "annual", false),
                         ),
                     )
 

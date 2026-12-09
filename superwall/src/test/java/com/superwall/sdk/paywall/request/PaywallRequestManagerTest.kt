@@ -3,6 +3,7 @@ package com.superwall.sdk.paywall.request
 import com.superwall.sdk.analytics.internal.trackable.TrackableSuperwallEvent
 import com.superwall.sdk.misc.Either
 import com.superwall.sdk.misc.IOScope
+import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.models.customer.CustomerInfo
 import com.superwall.sdk.models.paywall.Paywall
 import com.superwall.sdk.models.product.ProductItem
@@ -98,6 +99,39 @@ class PaywallRequestManagerTest {
             assertTrue(result is Either.Success)
             assertNotNull((result as Either.Success).value)
             assertEquals("test_paywall", result.value.identifier)
+        }
+
+    @Test
+    fun test_getPaywall_appliesFeatureGatingOverride_withoutChangingCachedPaywall() =
+        runTest {
+            val paywall =
+                Paywall.stub().copy(identifier = "test_paywall", featureGating = FeatureGatingBehavior.NonGated)
+
+            fun request(gating: FeatureGatingBehavior?) =
+                mockk<PaywallRequest> {
+                    every { responseIdentifiers } returns ResponseIdentifiers(paywallId = "test_paywall")
+                    every { eventData } returns null
+                    every { overrides } returns
+                        PaywallRequest.Overrides(products = null, isFreeTrial = null, featureGatingBehavior = gating)
+                    every { isDebuggerLaunched } returns false
+                    every { presentationSourceType } returns null
+                }
+
+            coEvery { network.getPaywall(any(), any()) } returns Either.Success(paywall)
+            coEvery { storeManager.getProducts(any(), any(), any()) } returns
+                mockk {
+                    every { productItems } returns emptyList()
+                    every { productsByFullId } returns emptyMap()
+                    every { this@mockk.paywall } returns null
+                }
+
+            // An implicit trigger replacing a gated paywall forces Gated on a non-gated one.
+            val overridden = requestManager.getPaywall(request(FeatureGatingBehavior.Gated))
+            // The next ordinary request for it gets its own gating from the cache.
+            val plain = requestManager.getPaywall(request(null))
+
+            assertEquals(FeatureGatingBehavior.Gated, (overridden as Either.Success).value.featureGating)
+            assertEquals(FeatureGatingBehavior.NonGated, (plain as Either.Success).value.featureGating)
         }
 
     @Test

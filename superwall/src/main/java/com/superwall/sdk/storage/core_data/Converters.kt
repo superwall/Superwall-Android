@@ -124,3 +124,24 @@ fun JsonElement.convertFromJsonElement(): Any? =
         is JsonArray -> this.map { it.convertFromJsonElement() }
         is JsonObject -> this.map { (k, v) -> k to v.convertFromJsonElement() }.toMap()
     }
+
+/**
+ * Like [convertFromJsonElement], but keeps whole numbers as [Int] or [Long] instead of turning
+ * them into [Double]s, so values a paywall sends, such as `30`, reach the app as it sent them.
+ */
+internal fun JsonElement.convertFromJsonElementKeepingIntegers(): Any? =
+    when (this) {
+        is JsonNull -> null
+        is JsonPrimitive ->
+            when {
+                this.isString -> this.content
+                this.intOrNull != null -> this.int
+                this.longOrNull != null -> this.long
+                this.doubleOrNull != null -> this.double
+                this.booleanOrNull != null -> this.boolean
+                else -> this.content
+            }
+
+        is JsonArray -> this.map { it.convertFromJsonElementKeepingIntegers() }
+        is JsonObject -> this.map { (k, v) -> k to v.convertFromJsonElementKeepingIntegers() }.toMap()
+    }

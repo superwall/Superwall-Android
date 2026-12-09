@@ -1,5 +1,6 @@
 package com.superwall.sdk.paywall.presentation.internal.request
 
+import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.models.paywall.PaywallPresentationStyle
 import com.superwall.sdk.models.paywall.PaywallProducts
 import com.superwall.sdk.store.abstractions.product.StoreProduct
@@ -11,6 +12,12 @@ data class PaywallOverrides(
     val ignoreSubscriptionStatus: Boolean = false,
     val presentationStyle: PaywallPresentationStyle = PaywallPresentationStyle.None,
 ) {
+    /**
+     * Forces the feature gating of the paywall. Set by the SDK when an implicit trigger shows a
+     * paywall in place of another, so that it keeps the replaced paywall's gating.
+     */
+    internal var featureGatingBehavior: FeatureGatingBehavior? = null
+
     @Deprecated("This variable has been deprecated.", ReplaceWith("productsByName"))
     val products: PaywallProducts? = mapToPaywallProducts(productsByName)
 

@@ -58,6 +58,9 @@ jobs:
       env:
         SERVICE_ACCOUNT: ${{ secrets.SERVICE_ACCOUNT }}
 
+    # Buys a subscription in Stripe's sandbox from a paywall and checks the entitlement arrives.
+    # Runs even when the suite above failed, as it doesn't depend on it.
+
   unit-tests:
     runs-on: ubuntu-latest
 

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">发生错误</string>
+    <string name="superwall_purchase_pending_title">等待审批</string>
+    <string name="superwall_purchase_pending_message">谢谢！此购买正在等待您的家长审批。请在审批通过后重试。</string>
+    <string name="superwall_restore_web_has_subs_title">通过网页恢复？</string>
+    <string name="superwall_restore_web_has_subs_message">您的 Play Store 订阅已恢复。是否要在网页上查看更多？</string>
+    <string name="superwall_restore_web_no_subs_title">未找到订阅</string>
+    <string name="superwall_restore_web_no_subs_message">未找到 Play Store 订阅，是否要在网页上查看？</string>
+    <string name="superwall_restore_web_action_yes">是</string>
+    <string name="superwall_restore_web_action_cancel">取消</string>
+</resources>

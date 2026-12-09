@@ -69,14 +69,17 @@ import com.superwall.sdk.paywall.view.webview.SendPaywallMessages
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessageHandlerDelegate
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallStateDelegate
+import com.superwall.sdk.paywall.view.webview.messaging.PaywallTeleportDelegate
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallWebEvent
 import com.superwall.sdk.storage.LocalStorage
 import com.superwall.sdk.utilities.withErrorTracking
 import com.superwall.sdk.web.PendingTeleport
 import com.superwall.sdk.web.TeleportScripts
+import com.superwall.sdk.web.WebPurchaseTarget
 import com.superwall.sdk.web.WebPaywallRedeemer
 import com.superwall.sdk.misc.primitives.StateActor
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -592,6 +595,13 @@ class PaywallView internal constructor(
         factory
             .delegate()
             .willDismissPaywall(info)
+        state.paywallStatePublisher?.let { publisher ->
+            val willDismiss = PaywallState.WillDismiss(info, state.paywallResult ?: PaywallResult.Declined())
+            // Undispatched, so it is handed to the collector before destroyed() emits Dismissed.
+            mainScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                publisher.emit(willDismiss)
+            }
+        }
     }
 
     suspend fun destroyed(forceCleanup: Boolean = false) {
@@ -777,8 +787,10 @@ class PaywallView internal constructor(
         }
 
         if (isPaymentSheetPresented) {
-            beforeOnDestroy()
-            cleanup()
+            // The checkout tab is still open over the paywall. The paywall is closing, so the
+            // tab's result no longer matters. Don't clean the view up here: that drops the
+            // activity, which then never finishes, and the paywall stays counted as presented.
+            // The activity cleans the view up when it is destroyed.
             paymentSheetNotOpened()
         }
 
@@ -855,7 +867,7 @@ class PaywallView internal constructor(
         }
         ioScope.launch {
             state.paywallStatePublisher?.let {
-                factory.storePresentationObject(state.request, it)
+                factory.storePresentationObject(state.request, it, state.paywall.featureGating)
             }
         }
         state.unsavedOccurrence?.let {
@@ -1126,7 +1138,7 @@ class PaywallView internal constructor(
      * app by hand. The browser opens once the page has started drawing, or after
      * [TeleportScripts.DRAW_WAIT_MS] if it doesn't answer.
      */
-    override fun presentTeleport(
+    internal fun presentTeleport(
         url: String,
         drawsWaitingScreen: Boolean,
     ) {
@@ -1157,29 +1169,64 @@ class PaywallView internal constructor(
         }
     }
 
-    override fun teleportDidOpen(
-        teleportId: String,
-        productId: String,
-        shouldDismiss: Boolean?,
-    ) = redeemer.teleports.teleportOpened(
-        PendingTeleport(
-            teleportId = teleportId,
-            productId = productId,
-            shouldDismiss = shouldDismiss,
-            openedAt = System.currentTimeMillis(),
-        ),
-    )
+    /** This paywall's side of its page's teleport, for its message handler. */
+    internal val teleportDelegate: PaywallTeleportDelegate =
+        object : PaywallTeleportDelegate {
+            override fun presentTeleport(
+                url: String,
+                drawsWaitingScreen: Boolean,
+            ) = this@PaywallView.presentTeleport(url, drawsWaitingScreen)
 
-    override fun teleportCheckoutCompleted(
-        teleportId: String?,
-        checkoutContextId: String,
-        productId: String,
-        shouldDismiss: Boolean?,
-    ) = redeemer.teleports.checkoutCompleted(teleportId, checkoutContextId, productId, shouldDismiss)
+            override fun teleportDidOpen(
+                teleportId: String,
+                productId: String,
+                shouldDismiss: Boolean?,
+            ) = redeemer.teleports.teleportOpened(
+                PendingTeleport(
+                    teleportId = teleportId,
+                    productId = productId,
+                    shouldDismiss = shouldDismiss,
+                    openedAt = System.currentTimeMillis(),
+                    paywallIdentifier = state.paywall.identifier,
+                ),
+            )
 
-    override fun teleportCheckoutAbandoned(teleportId: String?) = redeemer.teleports.checkoutAbandoned(teleportId)
+            override fun teleportCheckoutCompleted(
+                teleportId: String?,
+                checkoutContextId: String,
+                productId: String,
+                shouldDismiss: Boolean?,
+            ) {
+                // The purchase finishes in the presentation whose page reported it, and not
+                // in a paywall presented in its place while the checkout is redeemed.
+                val paywall = state.paywall
+                val target =
+                    paywall.presentationId?.let { WebPurchaseTarget.Presentation(it) }
+                        ?: WebPurchaseTarget.Paywall(paywall.identifier)
+                redeemer.teleports.checkoutCompleted(teleportId, checkoutContextId, productId, shouldDismiss, target)
+            }
 
-    override fun teleportPageWentAway(teleportId: String) = redeemer.teleports.pageWentAway(teleportId)
+            override fun teleportCheckoutAbandoned(teleportId: String?) = redeemer.teleports.checkoutAbandoned(teleportId)
+
+            override fun teleportPageWentAway(teleportId: String) = redeemer.teleports.pageWentAway(teleportId)
+        }
+
+    /**
+     * Puts the purchase spinner up while a web purchase is redeemed, or takes it down. Each
+     * only applies to the loading state it expects, so a page that started loading again
+     * meanwhile keeps its own state and isn't told it's ready before it is.
+     */
+    internal fun setWebPurchaseLoading(isLoading: Boolean) {
+        if (isLoading) {
+            controller.updateState(PaywallViewState.Updates.BeginPurchaseLoading)
+            return
+        }
+        val wasLoadingPurchase = loadingState is PaywallLoadingState.LoadingPurchase
+        controller.updateState(PaywallViewState.Updates.EndPurchaseLoading)
+        if (wasLoadingPurchase && loadingState is PaywallLoadingState.Ready) {
+            mainScope.launch { webView.onPaywallReady() }
+        }
+    }
 
     //endregion
 

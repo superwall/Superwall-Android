@@ -4,13 +4,20 @@ import com.superwall.sdk.Given
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
 import com.superwall.sdk.misc.Either
+import com.superwall.sdk.models.internal.UserId
+import com.superwall.sdk.misc.primitives.SequentialActor
 import com.superwall.sdk.network.NetworkError
 import com.superwall.sdk.storage.PendingTeleportStorage
 import com.superwall.sdk.storage.Storable
 import com.superwall.sdk.storage.Storage
 import com.superwall.sdk.web.WebPaywallRedeemer.CheckoutRedemption
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,12 +25,19 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TeleportManagerTest {
     private class MemoryStorage : Storage {
         val values = mutableMapOf<String, Any>()
 
+        // Runs once, as the next read starts: what another thread might do at that moment.
+        var beforeNextRead: (() -> Unit)? = null
+
         @Suppress("UNCHECKED_CAST")
-        override fun <T> read(storable: Storable<T>): T? = values[storable.key] as T?
+        override fun <T> read(storable: Storable<T>): T? {
+            beforeNextRead?.also { beforeNextRead = null }?.invoke()
+            return values[storable.key] as T?
+        }
 
         override fun <T : Any> write(
             storable: Storable<T>,
@@ -61,24 +75,39 @@ class TeleportManagerTest {
         product: String? = null,
     ): Either<TeleportStatusResponse, NetworkError> = Either.Success(TeleportStatusResponse(status, checkoutContextId, product))
 
-    private fun TestScope.manager() =
-        TeleportManager(
+    private var user = RedemptionUser(userId = null, aliasId = "alias_1")
+    private val checkouts = mutableListOf<PaidCheckout>()
+
+    // What happens while a teleport's status is being read, such as a reset.
+    private var duringStatusRequest: () -> Unit = {}
+
+    private fun TestScope.manager(): TeleportManager {
+        // The production actor, on a dispatcher that runs each action as it is dispatched.
+        val actorScope = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
+        return TeleportManager(
             storage = storage,
             scope = this,
             teleportStatus = {
                 teleportStatusCalls++
+                duringStatusRequest()
                 teleportStatuses.removeFirst()
             },
             checkoutStatus = { checkoutStatuses.removeFirst() },
-            redeemCheckout = { id, completion ->
-                redeemed += Redeemed(id, completion)
+            redeemCheckout = { checkout ->
+                checkouts += checkout
+                redeemed += Redeemed(checkout.checkoutContextId, checkout.completion)
                 redemption
             },
-            isPaywallPresented = { isPaywallPresented },
-            currentTimeMillis = { now },
+            paywallPresented = { isPaywallPresented },
+            currentUser = { user },
+            now = { now },
+            actor = SequentialActor(TeleportState(), actorScope),
         )
+    }
 
     private fun stored() = storage.read(PendingTeleportStorage)
+
+    private val pagePresentation = WebPurchaseTarget.Presentation("presentation_1")
 
     @Test
     fun `an opened teleport is saved`() =
@@ -381,7 +410,7 @@ class TeleportManagerTest {
                 manager.teleportOpened(teleport)
 
                 When("the page reports its checkout paid") {
-                    manager.checkoutCompleted("tp_1", "cc_1", "pro", shouldDismiss = null)
+                    manager.checkoutCompleted("tp_1", "cc_1", "pro", shouldDismiss = null, target = pagePresentation)
                     advanceUntilIdle()
                 }
 
@@ -390,6 +419,8 @@ class TeleportManagerTest {
                         listOf(Redeemed("cc_1", WebPurchaseCompletion.Purchase("pro", shouldDismiss = true))),
                         redeemed,
                     )
+                    assertEquals(pagePresentation, checkouts.single().target)
+                    assertEquals(user, checkouts.single().requestedFor)
                     assertNull(stored())
                 }
             }
@@ -405,7 +436,7 @@ class TeleportManagerTest {
                 redemption = CheckoutRedemption.Unfinished
 
                 When("the page reports its checkout paid") {
-                    manager.checkoutCompleted("tp_1", "cc_1", "pro", shouldDismiss = true)
+                    manager.checkoutCompleted("tp_1", "cc_1", "pro", shouldDismiss = true, target = pagePresentation)
                     advanceUntilIdle()
                 }
 
@@ -434,6 +465,117 @@ class TeleportManagerTest {
                         assertEquals(teleport, keptAfterOther)
                         assertNull(stored())
                     }
+                }
+            }
+        }
+
+    @Test
+    fun `a teleport opened while an older one is being forgotten is kept`() =
+        runTest {
+            Given("an open teleport, and a page that opens a newer one just as the first is read to be forgotten") {
+                val manager = manager()
+                val newer = teleport.copy(teleportId = "tp_2")
+                manager.teleportOpened(teleport)
+                storage.beforeNextRead = { manager.teleportOpened(newer) }
+
+                When("the first is abandoned") {
+                    manager.checkoutAbandoned("tp_1")
+                    advanceUntilIdle()
+                }
+
+                Then("the newer teleport is still saved") {
+                    assertEquals(newer, stored())
+                }
+            }
+        }
+
+    @Test
+    fun `a teleport found paid after a reset isn't redeemed for the next user`() =
+        runTest {
+            Given("a saved teleport, and a reset while its status is read") {
+                storage.write(PendingTeleportStorage, teleport)
+                teleportStatuses += status("completed", "cc_1")
+                duringStatusRequest = {
+                    storage.clean()
+                    user = RedemptionUser(userId = null, aliasId = "alias_2")
+                }
+
+                val recovered = When("a check runs") { manager().recover() }
+
+                Then("nothing is redeemed") {
+                    assertFalse(recovered)
+                    assertTrue(redeemed.isEmpty())
+                }
+            }
+        }
+
+    @Test
+    fun `a teleport found paid after another user took over isn't redeemed for them`() =
+        runTest {
+            Given("a saved teleport of an identified user, and another user identified while its status is read") {
+                user = RedemptionUser(UserId("first"), "alias_1")
+                storage.write(PendingTeleportStorage, teleport)
+                teleportStatuses += status("completed", "cc_1")
+                duringStatusRequest = { user = RedemptionUser(UserId("second"), "alias_1") }
+
+                val recovered = When("a check runs") { manager().recover() }
+
+                Then("nothing is redeemed") {
+                    assertFalse(recovered)
+                    assertTrue(redeemed.isEmpty())
+                }
+            }
+        }
+
+    @Test
+    fun `a recovered teleport is redeemed for the user who had it, in the paywall that opened it`() =
+        runTest {
+            Given("a saved teleport that a paywall opened") {
+                storage.write(PendingTeleportStorage, teleport.copy(paywallIdentifier = "paywall_1"))
+                teleportStatuses += status("completed", "cc_1")
+
+                When("a check runs") { manager().recover() }
+
+                Then("its checkout names that user and that paywall") {
+                    assertEquals(user, checkouts.single().requestedFor)
+                    assertEquals(WebPurchaseTarget.Paywall("paywall_1"), checkouts.single().target)
+                }
+            }
+        }
+
+    @Test
+    fun `a teleport that names no paywall finishes in none`() =
+        runTest {
+            Given("a saved teleport with no paywall") {
+                storage.write(PendingTeleportStorage, teleport)
+                teleportStatuses += status("completed", "cc_1")
+
+                When("a check runs") { manager().recover() }
+
+                Then("its purchase is only credited to the account") {
+                    assertEquals(WebPurchaseTarget.None, checkouts.single().target)
+                }
+            }
+        }
+
+    @Test
+    fun `a second check doesn't read a teleport the first is still reading`() =
+        runTest {
+            Given("a claimed teleport that a check is waiting to look at again") {
+                storage.write(PendingTeleportStorage, teleport)
+                teleportStatuses += status("claimed", "cc_1")
+                checkoutStatuses += Either.Success(CheckoutStatusResponse("pending"))
+                val manager = manager()
+                val first = async { manager.recover() }
+                runCurrent()
+
+                val second = When("another check runs meanwhile") { manager.recover() }
+
+                Then("it leaves the teleport to the first, and can run once that is over") {
+                    assertFalse(second)
+                    assertEquals(1, teleportStatusCalls)
+                    teleportStatuses += status("completed", "cc_1")
+                    assertTrue(first.await())
                 }
             }
         }

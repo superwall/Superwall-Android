@@ -4,6 +4,7 @@ import com.superwall.sdk.Given
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
 import com.superwall.sdk.misc.IOScope
+import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.paywall.presentation.internal.PresentationRequest
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallState
 import com.superwall.sdk.paywall.view.PaywallView
@@ -108,6 +109,14 @@ class PresentationCoordinatorTest {
 
                 Then("it is the last presentation") {
                     assertEquals(LastPresentationItems(request, publisher), coordinator.presentationItems.last)
+                }
+            }
+
+            When("a gated paywall's request is stored") {
+                coordinator.storePresentationObjects(request, publisher, FeatureGatingBehavior.Gated)
+
+                Then("its gating is remembered for a paywall that replaces it") {
+                    assertEquals(FeatureGatingBehavior.Gated, coordinator.presentationItems.last?.featureGatingBehavior)
                 }
             }
         }

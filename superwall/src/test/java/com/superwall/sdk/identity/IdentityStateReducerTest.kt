@@ -334,7 +334,7 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Assignments)
 
             val result = When("AssignmentsCompleted is applied") {
-                Updates.AssignmentsCompleted(userId = null).reduce(state)
+                Updates.AssignmentsCompleted(userId = null, aliasId = state.aliasId).reduce(state)
             }
 
             Then("state is Ready") {
@@ -348,11 +348,36 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Assignments, appUserId = "user-2")
 
             val result = When("user-1's assignments come in") {
-                Updates.AssignmentsCompleted(userId = "user-1").reduce(state)
+                Updates.AssignmentsCompleted(userId = "user-1", aliasId = state.aliasId).reduce(state)
             }
 
             Then("user-2 still waits for theirs") {
                 assertEquals(Phase.Pending(setOf(Pending.Assignments)), result.phase)
+            }
+        }
+
+    @Test
+    fun `AssignmentsCompleted from before a reset leaves the same user's new wait`() =
+        Given("user-1 restoring assignments, reset, then logged in again and restoring") {
+            val first = Updates.Identify("user-1", restoreAssignments = true, seed = 1).reduce(readyState())
+            val afterReset = Updates.Reset.reduce(first)
+            val second = Updates.Identify("user-1", restoreAssignments = true, seed = 1).reduce(afterReset)
+            assertNotEquals(first.aliasId, second.aliasId)
+
+            val afterStale = When("the fetch started before the reset comes in") {
+                Updates.AssignmentsCompleted(userId = "user-1", aliasId = first.aliasId).reduce(second)
+            }
+
+            Then("the new session still waits for its own fetch") {
+                assertEquals(Phase.Pending(setOf(Pending.Assignments)), afterStale.phase)
+            }
+
+            val afterOwn = When("the new session's fetch comes in") {
+                Updates.AssignmentsCompleted(userId = "user-1", aliasId = second.aliasId).reduce(afterStale)
+            }
+
+            Then("the identity is ready") {
+                assertTrue(afterOwn.isReady)
             }
         }
 
@@ -362,7 +387,7 @@ class IdentityStateReducerTest {
             val state = readyState()
 
             val result = When("AssignmentsCompleted is applied") {
-                Updates.AssignmentsCompleted(userId = null).reduce(state)
+                Updates.AssignmentsCompleted(userId = null, aliasId = state.aliasId).reduce(state)
             }
 
             Then("state is unchanged") {
@@ -376,7 +401,7 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Seed, Pending.Assignments)
 
             val result = When("AssignmentsCompleted is applied") {
-                Updates.AssignmentsCompleted(userId = null).reduce(state)
+                Updates.AssignmentsCompleted(userId = null, aliasId = state.aliasId).reduce(state)
             }
 
             Then("only Seed remains pending") {
@@ -700,7 +725,7 @@ class IdentityStateReducerTest {
             }
 
             val afterAssignments = When("AssignmentsCompleted is applied") {
-                Updates.AssignmentsCompleted(userId = "user-1").reduce(afterSeed)
+                Updates.AssignmentsCompleted(userId = "user-1", aliasId = afterSeed.aliasId).reduce(afterSeed)
             }
 
             Then("now Ready") {
