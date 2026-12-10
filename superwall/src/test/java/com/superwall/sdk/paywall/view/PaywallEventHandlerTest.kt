@@ -387,6 +387,10 @@ class PaywallEventHandlerTest {
         assert(isRedemptionLink("myapp://superwall/re%64eem/?code=abc"))
         // The router compares the raw key, so an encoded `code` isn't one.
         assert(!isRedemptionLink("myapp://superwall/redeem?%63ode=abc"))
+        // The router reads a host `java.net.URI` has none for.
+        assert(isRedemptionLink("myapp://superwall_app/redeem?code=abc"))
+        assert(isRedemptionLink("myapp://user@superwall_app:8080/redeem?code=abc"))
+        assert(!isRedemptionLink("myapp://superwall@my_app/redeem?code=abc"))
     }
 
     @Test

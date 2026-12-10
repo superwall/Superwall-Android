@@ -254,7 +254,15 @@ internal class PaywallEventHandler(
  */
 internal fun isRedemptionLink(url: String): Boolean {
     val uri = parsePaywallUrl(url) ?: return false
-    if (uri.host?.contains("superwall") != true) return false
+    // `URI.host` is null for a host RFC 2396 doesn't allow, such as `superwall_app`, which
+    // Android's `Uri.host` reads from the authority all the same: between the last `@` and `:`.
+    val host =
+        uri.host
+            ?: uri.rawAuthority
+                ?.substringAfterLast('@')
+                ?.substringBeforeLast(':')
+                ?.let(::decodeUriComponent)
+    if (host?.contains("superwall") != true) return false
     // Split the raw path and decode only the last segment, as Android's `Uri.lastPathSegment`
     // does: `foo%2Fredeem` is one segment, `foo/redeem`, not a path ending in `redeem`.
     val lastSegment = uri.rawPath?.trimEnd('/')?.substringAfterLast('/')?.let(::decodeUriComponent)
