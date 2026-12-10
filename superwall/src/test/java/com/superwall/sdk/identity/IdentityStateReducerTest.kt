@@ -194,7 +194,7 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Seed, appUserId = "user-1", seed = 42)
 
             val result = When("SeedResolved is applied") {
-                Updates.SeedResolved(userId = "user-1", seed = 77).reduce(state)
+                Updates.SeedResolved(userId = "user-1", aliasId = state.aliasId, seed = 77).reduce(state)
             }
 
             Then("seed is updated") {
@@ -214,7 +214,7 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Seed, Pending.Assignments, appUserId = "user-1")
 
             val result = When("SeedResolved is applied") {
-                Updates.SeedResolved(userId = "user-1", seed = 55).reduce(state)
+                Updates.SeedResolved(userId = "user-1", aliasId = state.aliasId, seed = 55).reduce(state)
             }
 
             Then("Seed is resolved but Assignments remains") {
@@ -235,7 +235,7 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Seed, appUserId = "user-1", seed = 42)
 
             val result = When("SeedSkipped is applied") {
-                Updates.SeedSkipped(userId = "user-1").reduce(state)
+                Updates.SeedSkipped(userId = "user-1", aliasId = state.aliasId).reduce(state)
             }
 
             Then("seed is unchanged") {
@@ -252,7 +252,7 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Seed, Pending.Assignments, appUserId = "user-1")
 
             val result = When("SeedSkipped is applied") {
-                Updates.SeedSkipped(userId = "user-1").reduce(state)
+                Updates.SeedSkipped(userId = "user-1", aliasId = state.aliasId).reduce(state)
             }
 
             Then("only Assignments remains pending") {
@@ -266,11 +266,40 @@ class IdentityStateReducerTest {
             val state = pendingState(Pending.Seed, appUserId = "user-2")
 
             val result = When("user-1's seed wait times out") {
-                Updates.SeedSkipped(userId = "user-1").reduce(state)
+                Updates.SeedSkipped(userId = "user-1", aliasId = state.aliasId).reduce(state)
             }
 
             Then("user-2's seed is still pending") {
                 assertEquals(Phase.Pending(setOf(Pending.Seed)), result.phase)
+            }
+        }
+
+    @Test
+    fun `a seed result from before a reset leaves the same user's new wait`() =
+        Given("user-1 waiting for their seed, reset, then logged in again and waiting") {
+            val first = Updates.Identify("user-1", restoreAssignments = false).reduce(readyState())
+            val second = Updates.Identify("user-1", restoreAssignments = false).reduce(Updates.Reset.reduce(first))
+            assertNotEquals(first.aliasId, second.aliasId)
+
+            val stale =
+                When("each result of the wait started before the reset comes in") {
+                    listOf(
+                        Updates.SeedSkipped("user-1", first.aliasId),
+                        Updates.SeedNotDerived("user-1", first.aliasId),
+                        Updates.SeedResolved("user-1", first.aliasId, seed = 77),
+                    ).map { it.reduce(second) }
+                }
+
+            Then("the new session is left as it was, still waiting for its own") {
+                stale.forEach { assertEquals(second, it) }
+            }
+
+            val own = When("the new session's result comes in") {
+                Updates.SeedSkipped("user-1", second.aliasId).reduce(second)
+            }
+
+            Then("the identity is ready") {
+                assertTrue(own.isReady)
             }
         }
 
@@ -688,7 +717,7 @@ class IdentityStateReducerTest {
             }
 
             val afterSeed = When("SeedResolved is applied") {
-                Updates.SeedResolved(userId = "user-1", seed = 77).reduce(afterIdentify)
+                Updates.SeedResolved(userId = "user-1", aliasId = afterIdentify.aliasId, seed = 77).reduce(afterIdentify)
             }
 
             Then("state is Ready") {
@@ -716,7 +745,7 @@ class IdentityStateReducerTest {
             }
 
             val afterSeed = When("SeedResolved is applied") {
-                Updates.SeedResolved(userId = "user-1", seed = 50).reduce(afterIdentify)
+                Updates.SeedResolved(userId = "user-1", aliasId = afterIdentify.aliasId, seed = 50).reduce(afterIdentify)
             }
 
             Then("still not ready — Assignments pending") {

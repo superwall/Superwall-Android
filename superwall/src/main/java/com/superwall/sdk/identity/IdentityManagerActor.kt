@@ -87,6 +87,12 @@ data class IdentityState(
                         pending is Pending.Assignments
             }
 
+    /** Whether [userId] is logged in under [aliasId]: the same login, not a later one after a reset. */
+    internal fun isSession(
+        userId: String,
+        aliasId: String,
+    ): Boolean = appUserId == userId && this.aliasId == aliasId
+
     fun resolve(item: Pending): IdentityState {
         val current = (phase as? Phase.Pending)?.items ?: return this
         val next = current - item
@@ -150,15 +156,18 @@ data class IdentityState(
         })
 
         /**
-         * The seed derived from [userId]. It applies only while [userId] is still the logged-in
-         * user: a user who has since been reset or replaced keeps their own seed, and their
-         * [Pending.Seed] (if any) is resolved by their own resolution.
+         * The seed derived from [userId], logged in under [aliasId]. It applies only while that
+         * is still the session: a user who has since been reset or replaced keeps their own seed,
+         * and their [Pending.Seed] (if any) is resolved by their own resolution. So does the same
+         * user logged in again after a reset: a reset mints a new alias, so [aliasId] tells the
+         * two sessions apart.
          */
         data class SeedResolved(
             val userId: String,
+            val aliasId: String,
             val seed: Int,
         ) : Updates({ state ->
-            if (state.appUserId != userId) {
+            if (!state.isSession(userId, aliasId)) {
                 state
             } else {
                 val merged =
@@ -182,8 +191,9 @@ data class IdentityState(
         /** The config says not to derive [userId]'s seed from their id: their seed stays as it is. */
         data class SeedNotDerived(
             val userId: String,
+            val aliasId: String,
         ) : Updates({ state ->
-            if (state.appUserId != userId) {
+            if (!state.isSession(userId, aliasId)) {
                 state
             } else {
                 state.copy(seedAwaitsConfig = false).resolve(Pending.Seed)
@@ -192,13 +202,14 @@ data class IdentityState(
 
         /**
          * No config to decide [userId]'s seed with: stop waiting, but leave [seedAwaitsConfig] for
-         * the next launch. Like [SeedResolved], it concerns that user only: another user's seed
-         * may still be on its way.
+         * the next launch. Like [SeedResolved], it concerns that session only: another user's seed,
+         * or the same user's after a reset, may still be on its way.
          */
         data class SeedSkipped(
             val userId: String,
+            val aliasId: String,
         ) : Updates({ state ->
-            if (state.appUserId != userId) state else state.resolve(Pending.Seed)
+            if (!state.isSession(userId, aliasId)) state else state.resolve(Pending.Seed)
         })
 
         data class AttributesMerged(
@@ -325,7 +336,7 @@ data class IdentityState(
             // drops the wait, identify starts its own (a second one here is harmless).
             val current = state.value
             if (current.seedAwaitsConfig) {
-                current.appUserId?.let { effect(ResolveSeed(it)) }
+                current.appUserId?.let { effect(ResolveSeed(it, current.aliasId)) }
             }
         })
 
@@ -394,7 +405,7 @@ data class IdentityState(
                 ),
             )
 
-            if (current.seedAwaitsConfig) effect(ResolveSeed(id))
+            if (current.seedAwaitsConfig) effect(ResolveSeed(id, alias))
             effect(CheckWebEntitlements)
             sdkContext.reevaluateTestMode(id, alias)
             effect(FetchAssignments)
@@ -407,10 +418,11 @@ data class IdentityState(
          */
         data class ResolveSeed(
             val userId: String,
+            val aliasId: String,
         ) : Actions({
             if (derivesSeedFromUserId()) {
                 // The app's options decide, so there is no config to wait for.
-                effect(ApplyConfigToSeed(userId, config = null))
+                effect(ApplyConfigToSeed(userId, aliasId, config = null))
             } else {
                 sideEffect {
                     val config =
@@ -421,13 +433,14 @@ data class IdentityState(
                         } catch (_: Exception) {
                             null
                         }
-                    effect(ApplyConfigToSeed(userId, config))
+                    effect(ApplyConfigToSeed(userId, aliasId, config))
                 }
             }
         })
 
         data class ApplyConfigToSeed(
             val userId: String,
+            val aliasId: String,
             val config: Config?,
         ) : Actions({
             val mapped =
@@ -446,7 +459,7 @@ data class IdentityState(
                     // for a second resolution of the same seed, and for a user whose seed
                     // already was the one derived from their id.
                     val seedBefore = state.value.seed
-                    update(Updates.SeedResolved(userId, mapped))
+                    update(Updates.SeedResolved(userId, aliasId, mapped))
                     if (state.value.seed != seedBefore) {
                         // Track user_attributes after seed change.
                         // Old code did this via saveIds() → _mergeUserAttributes(shouldTrackMerge=true).
@@ -459,8 +472,8 @@ data class IdentityState(
                         )
                     }
                 }
-                config != null && !config.featureFlags.enableUserIdSeed -> update(Updates.SeedNotDerived(userId))
-                else -> update(Updates.SeedSkipped(userId))
+                config != null && !config.featureFlags.enableUserIdSeed -> update(Updates.SeedNotDerived(userId, aliasId))
+                else -> update(Updates.SeedSkipped(userId, aliasId))
             }
         })
 
