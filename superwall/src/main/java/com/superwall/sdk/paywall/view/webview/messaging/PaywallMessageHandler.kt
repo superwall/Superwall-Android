@@ -127,6 +127,10 @@ class PaywallMessageHandler(
     // The last open or close on its way to the page (guarded by lifecycleLock).
     private var lastLifecycleSend: Job? = null
 
+    // Opens that left the queue and are waiting for the templates (guarded by lifecycleLock).
+    // A page that pings meanwhile gets that open, so it isn't queued a second one.
+    private var opensAwaitingTemplates = 0
+
     private fun launchTemplateSend(block: suspend () -> Unit) {
         synchronized(lifecycleLock) {
             launchTemplateSendLocked(block)
@@ -149,7 +153,8 @@ class PaywallMessageHandler(
         job.start()
     }
 
-    private suspend fun awaitInFlightTemplates() {
+    /** Whether every template send finished, as opposed to the wait timing out. */
+    private suspend fun awaitInFlightTemplates(): Boolean {
         val completed =
             withTimeoutOrNull(TEMPLATE_OPEN_WAIT_MS) {
                 while (true) {
@@ -165,6 +170,7 @@ class PaywallMessageHandler(
                 "Timed out waiting for template_variables; sending lifecycle anyway",
             )
         }
+        return completed != null
     }
 
     private fun sendLifecycleWhenReady(pending: PendingLifecycle) {
@@ -181,10 +187,24 @@ class PaywallMessageHandler(
             if (tookBackOpen) return
             // Each send waits for the one before it, so a close can't overtake its open.
             val previous = lastLifecycleSend
+            val isOpen = pending.message is PaywallMessage.PaywallOpen
+            if (isOpen) opensAwaitingTemplates++
             lastLifecycleSend =
                 ioScope.launch {
                     previous?.join()
-                    awaitInFlightTemplates()
+                    // Stop counting as waiting only when no template send is left: a ping that
+                    // starts one after the wait ended is either waited for here or, once this
+                    // open is on its way, queues its own.
+                    while (true) {
+                        val finished = awaitInFlightTemplates()
+                        val done =
+                            synchronized(lifecycleLock) {
+                                (!finished || inFlightTemplateSends.isEmpty()).also {
+                                    if (it && isOpen) opensAwaitingTemplates--
+                                }
+                            }
+                        if (done) break
+                    }
                     if (!pending.shouldSend()) return@launch
                     // Reload nulls the version; an open that was already in flight must not
                     // land on the replacement document before it is ready.
@@ -300,7 +320,11 @@ class PaywallMessageHandler(
                         PaywallViewState.Updates.SetPaywallJsVersion(message.paywallJsVersion),
                     )
                     // A page that reloaded itself pings again: tell it the paywall is open.
-                    if (isPaywallOpen && queue.none { it.message is PaywallMessage.PaywallOpen }) {
+                    if (
+                        isPaywallOpen &&
+                        opensAwaitingTemplates == 0 &&
+                        queue.none { it.message is PaywallMessage.PaywallOpen }
+                    ) {
                         queueOpenIfPresentedLocked()
                     }
                     launchTemplateSendLocked {
