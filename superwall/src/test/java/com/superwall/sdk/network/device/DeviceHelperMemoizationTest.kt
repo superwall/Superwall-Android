@@ -36,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.util.Date
 
 @RunWith(RobolectricTestRunner::class)
@@ -173,6 +174,25 @@ class DeviceHelperMemoizationTest {
                         @Suppress("UNCHECKED_CAST")
                         val objects = second["activeEntitlementObjects"] as List<Map<String, Any?>>
                         assertEquals(false, objects.single()["willRenew"])
+                    }
+                }
+            }
+        }
+
+    @Test
+    @Config(qualifiers = "sw320dp")
+    fun `unfolding to a tablet-sized screen invalidates the memoized template`() =
+        runTest {
+            Given("a memoized template on a phone-sized screen") {
+                val first = deviceHelper.getTemplateDevice()
+                assertEquals("phone", first["interfaceType"])
+
+                When("the screen becomes tablet-sized") {
+                    RuntimeEnvironment.setQualifiers("+sw720dp")
+                    val second = deviceHelper.getTemplateDevice()
+
+                    Then("the template says it is a tablet") {
+                        assertEquals("tablet", second["interfaceType"])
                     }
                 }
             }

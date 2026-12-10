@@ -673,6 +673,8 @@ class DeviceHelper internal constructor(
             radioType,
             interfaceStyle,
             if (interfaceStyleOverride == null) "automatic" else "manual",
+            // Changes when a foldable is opened or closed.
+            interfaceType,
             fontSize.toString(),
             fontScale.toString(),
             isLowPowerModeEnabled,
