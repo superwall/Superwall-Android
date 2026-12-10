@@ -67,6 +67,27 @@ class CustomStoreProductTest {
     }
 
     @Test
+    fun `a product from an unknown store is still unsupported after being saved and read back`() {
+        Given("a store_product payload from a store this SDK doesn't know") {
+            val payload = """{"store": "FUTURE_STORE", "product_identifier": "future_pro"}"""
+            val decoded = json.decodeFromString(StoreProductSerializer, payload)
+            assertTrue(decoded is ProductItem.StoreProductType.Other)
+
+            When("it is encoded, as the config cache does, and decoded again") {
+                val reloaded =
+                    json.decodeFromString(
+                        StoreProductSerializer,
+                        json.encodeToString(StoreProductSerializer, decoded),
+                    )
+
+                Then("it hasn't become a custom store product") {
+                    assertEquals(decoded, reloaded)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `deserializes an OTHER store product with custom fields as Custom`() {
         Given("a store_product payload with store OTHER carrying a product_identifier") {
             // API contract: the backend resolves custom store products to OTHER so SDKs

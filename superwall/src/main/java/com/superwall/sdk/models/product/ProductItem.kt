@@ -274,6 +274,9 @@ object PlayStoreProductSerializer : KSerializer<PlayStoreProduct> {
 }
 
 object StoreProductSerializer : KSerializer<ProductItem.StoreProductType> {
+    /** Written as the store of a saved product from a store this SDK doesn't know. */
+    private const val UNSUPPORTED_STORE = "UNSUPPORTED"
+
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor("StoreProduct")
 
     override fun serialize(
@@ -303,11 +306,20 @@ object StoreProductSerializer : KSerializer<ProductItem.StoreProductType> {
                 is ProductItem.StoreProductType.Custom ->
                     jsonEncoder.json.encodeToJsonElement(CustomStoreProduct.serializer(), value.product)
 
-                is ProductItem.StoreProductType.Other ->
-                    jsonEncoder.json.encodeToJsonElement(
-                        UnknownStoreProduct.serializer(),
-                        value.product,
-                    )
+                is ProductItem.StoreProductType.Other -> {
+                    val encoded =
+                        jsonEncoder.json.encodeToJsonElement(
+                            UnknownStoreProduct.serializer(),
+                            value.product,
+                        )
+                    if (value.product.store == Store.OTHER) {
+                        // The store's own name isn't kept, and the literal OTHER would be read
+                        // back as a custom store product. Any other unknown name reads back as this.
+                        JsonObject(encoded.jsonObject + ("store" to JsonPrimitive(UNSUPPORTED_STORE)))
+                    } else {
+                        encoded
+                    }
+                }
             }
         jsonEncoder.encodeJsonElement(jsonElement)
     }
