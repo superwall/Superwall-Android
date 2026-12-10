@@ -20,7 +20,9 @@ cd "$(dirname "$0")/.."
 read_env() {
   [ -f .env ] || return 0
   sed -n "s/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}$1[[:space:]]*=[[:space:]]*//p" .env |
-    tail -n 1 | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+    tail -n 1 | sed 's/[[:space:]]*$//' |
+    # One pair of enclosing quotes only (t skips the second): "'secret'" is 'secret'.
+    sed -e 's/^"\(.*\)"$/\1/' -e t -e "s/^'\(.*\)'$/\1/"
 }
 TEST_USER="${TEST_USER:-$(read_env TEST_USER)}"
 TEST_PW="${TEST_PW:-$(read_env TEST_PW)}"
