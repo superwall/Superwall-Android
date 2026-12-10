@@ -7,6 +7,7 @@ import com.superwall.sdk.models.assignment.Assignment
 import com.superwall.sdk.models.assignment.ConfirmableAssignment
 import com.superwall.sdk.models.config.Config
 import com.superwall.sdk.models.config.PreloadingDisabled
+import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.paywall.Paywall
 import com.superwall.sdk.models.product.CrossplatformProduct
 import com.superwall.sdk.models.product.ProductItem
@@ -46,7 +47,8 @@ object ConfigLogic {
 
         val variantSum = variants.sumOf { it.percentage }
 
-        if (variantSum == 0) {
+        // All variants at 0% (or invalid, negative percentages): choose a random one, as iOS does.
+        if (variantSum <= 0) {
             val randomVariantIndex = randomiser(0 until variants.size)
             val variant = variants[randomVariantIndex]
             return Experiment.Variant(
@@ -107,7 +109,10 @@ object ConfigLogic {
     fun chooseAssignments(
         fromTriggers: Set<Trigger>,
         confirmedAssignments: Map<ExperimentID, Experiment.Variant>,
+        // Kept while their variant still exists: a user keeps the variant they were first given.
+        unconfirmedAssignments: Map<ExperimentID, Experiment.Variant> = emptyMap(),
     ): AssignmentOutcome {
+        val previouslyUnconfirmed = unconfirmedAssignments
         var confirmedAssignments = confirmedAssignments.toMutableMap()
         var unconfirmedAssignments: MutableMap<ExperimentID, Experiment.Variant> = mutableMapOf()
 
@@ -134,8 +139,13 @@ object ConfigLogic {
                         confirmedAssignments.remove(rule.experiment.id)
                     }
                 } else {
+                    // As the config has it now, in case its paywall changed.
+                    val kept =
+                        previouslyUnconfirmed[rule.experiment.id]?.let { previous ->
+                            rule.experiment.variants.firstOrNull { it.id == previous.id }?.toVariant()
+                        }
                     val variant =
-                        try {
+                        kept ?: try {
                             chooseVariant(rule.experiment.variants)
                         } catch (e: TriggerRuleError) {
                             continue
@@ -219,7 +229,8 @@ object ConfigLogic {
         return if (config.locales.contains(deviceLocale)) {
             null
         } else {
-            val shortLocale = deviceLocale.split("_").firstOrNull() ?: return null
+            // Like iOS, an empty locale (or an empty first part) has no short locale.
+            val shortLocale = deviceLocale.split("_").firstOrNull { it.isNotEmpty() } ?: return null
             if (shortLocale == "en" || !config.locales.contains(shortLocale)) {
                 config.paywalls.firstOrNull { it.identifier == paywallId }
             } else {
@@ -305,14 +316,30 @@ object ConfigLogic {
         return triggers.associateBy { it.eventName }
     }
 
-    // Returns entitlements mapped by product ID
-    fun extractEntitlementsByProductId(from: List<ProductItem>) =
-        from.associate { it.fullProductId to it.entitlements }
+    // Returns entitlements mapped by product ID. A product ID listed more than once gets the
+    // entitlements of every listing, as on iOS.
+    fun extractEntitlementsByProductId(from: List<ProductItem>): Map<String, Set<Entitlement>> =
+        from
+            .groupBy { it.fullProductId }
+            .mapValues { (_, products) -> products.flatMap { it.entitlements }.toSet() }
 
-    // Returns entitlements mapped by product ID for CrossplatformProduct
-    fun extractEntitlementsByProductIdFromCrossplatform(from: List<CrossplatformProduct>) =
-        from.associate {
-            it.fullProductId to
-                    it.entitlements.toSet()
+    // Returns entitlements mapped by product ID for CrossplatformProduct, merging the
+    // entitlements of a product ID listed more than once.
+    fun extractEntitlementsByProductIdFromCrossplatform(from: List<CrossplatformProduct>): Map<String, Set<Entitlement>> =
+        from
+            .groupBy { it.fullProductId }
+            .mapValues { (_, products) -> products.flatMap { it.entitlements }.toSet() }
+
+    /**
+     * The entitlements of each product in [config]: its legacy `products` and its `products_v3`,
+     * merged so a product in both gets the entitlements of each.
+     */
+    fun extractAllEntitlementsByProductId(config: Config): Map<String, Set<Entitlement>> {
+        val legacy = extractEntitlementsByProductId(config.products)
+        val crossplatform =
+            config.productsV3?.let { extractEntitlementsByProductIdFromCrossplatform(it) } ?: emptyMap()
+        return (legacy.keys + crossplatform.keys).associateWith {
+            legacy[it].orEmpty() + crossplatform[it].orEmpty()
         }
+    }
 }

@@ -1,6 +1,7 @@
 package com.superwall.sdk.models.triggers
 
 import com.superwall.sdk.models.config.ComputedPropertyRequest
+import com.superwall.sdk.models.config.ComputedPropertyRequestsSerializer
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -93,6 +94,7 @@ data class TriggerRule(
     @SerialName("occurrence")
     val occurrence: TriggerRuleOccurrence? = null,
     @SerialName("computed_properties")
+    @Serializable(with = ComputedPropertyRequestsSerializer::class)
     val computedPropertyRequests: List<ComputedPropertyRequest> = emptyList(),
     @SerialName("preload")
     val preload: TriggerPreload,

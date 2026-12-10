@@ -17,6 +17,7 @@ import com.superwall.sdk.misc.AppLifecycleObserver
 import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.misc.MainScope
 import com.superwall.sdk.models.config.ComputedPropertyRequest
+import com.superwall.sdk.models.config.FeatureGatingBehavior
 import com.superwall.sdk.models.config.FeatureFlags
 import com.superwall.sdk.models.customer.CustomerInfo
 import com.superwall.sdk.models.entitlements.Entitlement
@@ -171,6 +172,7 @@ interface PresentationFactory {
     suspend fun storePresentationObject(
         request: PresentationRequest?,
         publisher: MutableSharedFlow<PaywallState>,
+        featureGatingBehavior: FeatureGatingBehavior,
     )
 
     suspend fun internallyGetPresentationResult(

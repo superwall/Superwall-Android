@@ -22,16 +22,21 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import java.util.Calendar
+import java.util.SimpleTimeZone
+import java.util.TimeZone
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.util.Date
 
 @RunWith(RobolectricTestRunner::class)
@@ -153,6 +158,77 @@ class DeviceHelperMemoizationTest {
         }
 
     @Test
+    fun `a renewal change on the same entitlement invalidates the memoized template`() =
+        runTest {
+            Given("a memoized template with an entitlement that will renew") {
+                currentEntitlements = setOf(Entitlement("basic", isActive = true, willRenew = true))
+                deviceHelper.getTemplateDevice()
+                val cachedAfterFirst = deviceHelper.cachedTemplate
+
+                When("the subscription is cancelled, keeping the same id and type") {
+                    currentEntitlements = setOf(Entitlement("basic", isActive = true, willRenew = false))
+                    val second = deviceHelper.getTemplateDevice()
+
+                    Then("activeEntitlementObjects carries the new renewal state") {
+                        assertNotSame(cachedAfterFirst, deviceHelper.cachedTemplate)
+                        @Suppress("UNCHECKED_CAST")
+                        val objects = second["activeEntitlementObjects"] as List<Map<String, Any?>>
+                        assertEquals(false, objects.single()["willRenew"])
+                    }
+                }
+            }
+        }
+
+    @Test
+    @Config(qualifiers = "sw320dp")
+    fun `unfolding to a tablet-sized screen invalidates the memoized template`() =
+        runTest {
+            Given("a memoized template on a phone-sized screen") {
+                val first = deviceHelper.getTemplateDevice()
+                assertEquals("phone", first["interfaceType"])
+
+                When("the screen becomes tablet-sized") {
+                    RuntimeEnvironment.setQualifiers("+sw720dp")
+                    val second = deviceHelper.getTemplateDevice()
+
+                    Then("the template says it is a tablet") {
+                        assertEquals("tablet", second["interfaceType"])
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a daylight saving change invalidates the memoized template`() =
+        runTest {
+            val previous = TimeZone.getDefault()
+            try {
+                Given("a memoized template in a zone with a one-hour offset") {
+                    TimeZone.setDefault(SimpleTimeZone(3_600_000, "Test/Standard"))
+                    val first = deviceHelper.getTemplateDevice()
+                    assertEquals(3600.0, first["timezoneOffset"])
+
+                    When("the effective offset changes but the raw offset doesn't") {
+                        TimeZone.setDefault(
+                            SimpleTimeZone(
+                                3_600_000, "Test/Summer",
+                                Calendar.JANUARY, 1, 0, 0,
+                                Calendar.DECEMBER, 31, 0, 86_399_999,
+                            ),
+                        )
+                        val second = deviceHelper.getTemplateDevice()
+
+                        Then("timezoneOffset includes daylight saving time") {
+                            assertEquals(7200.0, second["timezoneOffset"])
+                        }
+                    }
+                }
+            } finally {
+                TimeZone.setDefault(previous)
+            }
+        }
+
+    @Test
     fun `platform wrapper change invalidates the memoized template`() =
         runTest {
             Given("a memoized device template") {
@@ -197,17 +273,16 @@ class DeviceHelperMemoizationTest {
         }
 
     @Test
-    fun `null time-since-paywall fields stay null on cache hits`() =
+    fun `null time-since-paywall fields stay out on cache hits`() =
         runTest {
             Given("a device helper with no recorded paywall view") {
                 When("getting the template twice") {
                     deviceHelper.getTemplateDevice()
                     val second = deviceHelper.getTemplateDevice()
 
-                    Then("the null time-since fields are preserved") {
-                        assertTrue(second.containsKey("daysSinceLastPaywallView"))
-                        assertNull(second["daysSinceLastPaywallView"])
-                        assertNull(second["minutesSinceLastPaywallView"])
+                    Then("the null time-since fields are left out, as on iOS") {
+                        assertFalse(second.containsKey("daysSinceLastPaywallView"))
+                        assertFalse(second.containsKey("minutesSinceLastPaywallView"))
                     }
                 }
             }

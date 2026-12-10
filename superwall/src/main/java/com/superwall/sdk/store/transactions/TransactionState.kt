@@ -1,5 +1,6 @@
 package com.superwall.sdk.store.transactions
 
+import com.superwall.sdk.R
 import com.superwall.sdk.billing.StorePurchase
 import com.superwall.sdk.analytics.superwall.SuperwallEvents
 import com.superwall.sdk.delegate.PurchaseResult
@@ -13,6 +14,7 @@ import com.superwall.sdk.misc.primitives.TypedAction
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallResult
 import com.superwall.sdk.paywall.request.PaywallLogic
 import com.superwall.sdk.paywall.view.PaywallViewState
+import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.paywall.view.delegate.PaywallLoadingState
 import com.superwall.sdk.storage.PurchasingProductdIds
 import com.superwall.sdk.store.abstractions.product.StoreProduct
@@ -354,6 +356,7 @@ internal data class TransactionState(
                     is PurchaseSource.Internal -> {
                         scope.launch { transactionLog(message = "Transaction Purchasing", info = mapOf("paywall_vc" to source)) }
                         dependencies.track(TransactionAnalytics.start(product, source, dependencies.demand()))
+                        dependencies.notifyPaywall(source.paywallInfo.cacheKey, PaywallMessage.TransactionStart)
                     }
 
                     is PurchaseSource.ExternalPurchase, is PurchaseSource.ObserverMode -> {
@@ -583,6 +586,7 @@ private suspend fun TransactionContext.didFail(
                 info = mapOf("product_id" to product.fullIdentifier, "paywall_state" to source.state),
             )
             dependencies.ioScope.launchWithTracking { dependencies.track(event) }
+            dependencies.notifyPaywall(source.paywallInfo.cacheKey, PaywallMessage.TransactionFail)
 
             val factory = dependencies.factory
             val transactionFailExists = factory.makeTriggers().contains(SuperwallEvents.TransactionFail.rawName)
@@ -594,7 +598,7 @@ private suspend fun TransactionContext.didFail(
                         error = Error(message),
                     )
                 }
-                dependencies.showAlert(AlertProps("An error occurred", message))
+                dependencies.showAlert(AlertProps(dependencies.localizedString(R.string.superwall_purchase_error_title), message))
             } else {
                 dependencies.updateState(
                     source.paywallInfo.cacheKey,
@@ -654,12 +658,7 @@ private suspend fun TransactionContext.didPend(source: PurchaseSource) {
                 transactionLog(message = "Transaction Pending", info = mapOf("paywall" to source.paywallInfo))
             }
             dependencies.track(event)
-            dependencies.showAlert(
-                AlertProps(
-                    "Waiting for Approval",
-                    "Thank you! This purchase is pending approval from your parent. Please try again once it is approved.",
-                ),
-            )
+            dependencies.notifyPaywall(source.paywallInfo.cacheKey, PaywallMessage.TransactionFail)
         }
 
         is PurchaseSource.ExternalPurchase, is PurchaseSource.ObserverMode -> {
@@ -667,6 +666,13 @@ private suspend fun TransactionContext.didPend(source: PurchaseSource) {
             dependencies.track(event)
         }
     }
+    // Every pending purchase gets the alert, wherever it started, as on iOS.
+    dependencies.showAlert(
+        AlertProps(
+            dependencies.localizedString(R.string.superwall_purchase_pending_title),
+            dependencies.localizedString(R.string.superwall_purchase_pending_message),
+        ),
+    )
 }
 
 internal suspend fun TransactionContext.trackTransactionDidSucceed(
@@ -683,6 +689,7 @@ internal suspend fun TransactionContext.trackTransactionDidSucceed(
             demand = dependencies.demand(),
             userAttributes = dependencies.factory.getCurrentUserAttributes(),
             storefrontCountryCode = dependencies.storeManager.storefrontCountryCode,
+            didStartFreeTrial = didStartFreeTrial,
         ),
     )
     dependencies.eventsQueue.flushInternal()

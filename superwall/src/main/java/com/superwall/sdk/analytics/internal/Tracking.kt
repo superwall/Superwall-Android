@@ -19,6 +19,7 @@ import com.superwall.sdk.paywall.presentation.internal.PresentationRequestType
 import com.superwall.sdk.paywall.presentation.internal.internallyPresent
 import com.superwall.sdk.paywall.presentation.internal.operators.logErrors
 import com.superwall.sdk.paywall.presentation.internal.operators.waitForEntitlementsAndConfig
+import com.superwall.sdk.paywall.presentation.internal.request.PaywallOverrides
 import com.superwall.sdk.paywall.presentation.internal.request.PresentationInfo
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallState
 import com.superwall.sdk.paywall.presentation.result.PresentationResult
@@ -51,8 +52,9 @@ suspend fun Superwall.track(event: Trackable): Result<TrackingResult> {
                 appSessionId = dependencyContainer.appSessionManager.appSession.id,
             )
 
-        // For a trackable superwall event, send params to delegate
-        if (event is TrackableSuperwallEvent) {
+        // For a trackable superwall event, send params to delegate. The SDK's own
+        // diagnostics, such as error_thrown, only go to Superwall's servers.
+        if (event is TrackableSuperwallEvent && TrackingLogic.notifiesDelegate(event)) {
             val info =
                 SuperwallEventInfo(
                     event = event.superwallPlacement,
@@ -201,9 +203,15 @@ private suspend fun Superwall.internallyHandleImplicitTrigger(
 
             TrackingLogic.ImplicitTriggerOutcome.ClosePaywallThenTriggerPaywall -> {
                 val lastPresentationItems = presentationItems.last ?: return@withErrorTracking
-                val presentationResult = internallyGetPresentationResult(event, true)
+                val presentationResult = internallyGetPresentationResult(event, PresentationRequestType.HandleImplicitTrigger)
                 if (presentationResult is PresentationResult.Paywall) {
                     dismissForNextPaywall()
+                    // The feature block belongs to the original register call, so the next
+                    // paywall keeps the gating of the one it replaces, as on iOS.
+                    request.paywallOverrides =
+                        PaywallOverrides().apply {
+                            featureGatingBehavior = lastPresentationItems.featureGatingBehavior
+                        }
                     statePublisher = lastPresentationItems.statePublisher
                 } else {
                     return@withErrorTracking

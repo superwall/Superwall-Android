@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.timeout
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -116,7 +117,7 @@ class PaywallViewTest {
         every { factory.getCurrentUserAttributes() } returns emptyMap()
         coEvery { factory.track(any()) } returns Result.success(trackingResult)
         coEvery { factory.internallyGetPresentationResult(any(), any()) } just Runs
-        coEvery { factory.storePresentationObject(any(), any()) } just Runs
+        coEvery { factory.storePresentationObject(any(), any(), any()) } just Runs
 
         deviceHelper = mockk(relaxed = true)
         storage = mockk(relaxed = true)
@@ -573,7 +574,7 @@ class PaywallViewTest {
         every { localFactory.getCurrentUserAttributes() } returns emptyMap()
         coEvery { localFactory.track(any()) } returns Result.success(localTrackingResult)
         coEvery { localFactory.internallyGetPresentationResult(any(), any()) } just Runs
-        coEvery { localFactory.storePresentationObject(any(), any()) } just Runs
+        coEvery { localFactory.storePresentationObject(any(), any(), any()) } just Runs
 
         viewRef =
             PaywallView(
@@ -852,6 +853,19 @@ class PaywallViewTest {
             }
         }
 
+    @Test
+    fun destroyed_tellsThePageThePaywallClosed() {
+        Given("a paywall on screen") {
+            When("it is torn down after a dismissal") {
+                runBlocking { paywallView.destroyed(forceCleanup = true) }
+
+                Then("the page is told paywall_close, as it is told paywall_open") {
+                    verify(timeout = 5_000) { messageHandler.handle(PaywallMessage.PaywallClose) }
+                }
+            }
+        }
+    }
+
     private fun makePaywallView(
         cache: com.superwall.sdk.paywall.manager.PaywallViewCache?,
         paywall: Paywall = Paywall.stub(),
@@ -959,7 +973,7 @@ class PaywallViewTest {
                         assertEquals(
                             "Expected one PaywallClose, got $trackedEvents",
                             1,
-                            trackedEvents.count {
+                            trackedEvents.toList().count {
                                 it is com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallClose
                             },
                         )
@@ -1257,7 +1271,7 @@ class PaywallViewTest {
                             assertEquals(
                                 "Expected exactly one PaywallClose tracked, got $trackedEvents",
                                 1,
-                                trackedEvents.count {
+                                trackedEvents.toList().count {
                                     it is com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallClose
                                 },
                             )
@@ -1318,7 +1332,7 @@ class PaywallViewTest {
 
                     When("the Activity resumes again with no background close in between") {
                         val openCountAfterFirstResume =
-                            trackedEvents.count {
+                            trackedEvents.toList().count {
                                 it is com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallOpen
                             }
                         view.onViewCreated()
@@ -1329,7 +1343,7 @@ class PaywallViewTest {
                             assertEquals(
                                 "Expected no extra PaywallOpen on a plain resume, got $trackedEvents",
                                 openCountAfterFirstResume,
-                                trackedEvents.count {
+                                trackedEvents.toList().count {
                                     it is com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallOpen
                                 },
                             )
@@ -1453,7 +1467,7 @@ class PaywallViewTest {
 
                         Then("the full teardown runs and the close carries the SystemLogic reason") {
                             val closeEvent =
-                                trackedEvents.filterIsInstance<
+                                trackedEvents.toList().filterIsInstance<
                                     com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallClose,
                                 >().firstOrNull()
                             assertNotNull("Expected PaywallClose on finishing teardown", closeEvent)
@@ -1998,8 +2012,10 @@ class PaywallViewTest {
                             assert(second != "live") { "Expected a new presentation id, got $second" }
                             assertEquals(second, willInfos[1].presentationId)
                             assertEquals(second, didInfos[1].presentationId)
+                            // Events are still being tracked on other threads; copy the list (which
+                            // takes its lock) before iterating it.
                             val opens =
-                                trackedEvents.filterIsInstance<com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallOpen>()
+                                trackedEvents.toList().filterIsInstance<com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.PaywallOpen>()
                             assertEquals(listOf("live", second), opens.map { it.paywallInfo.presentationId })
                         }
                     }

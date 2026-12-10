@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">เกิดข้อผิดพลาด</string>
+    <string name="superwall_purchase_pending_title">รอการอนุมัติ</string>
+    <string name="superwall_purchase_pending_message">ขอบคุณ! การซื้อนี้อยู่ระหว่างรอการอนุมัติจากผู้ปกครองของคุณ กรุณาลองอีกครั้งหลังจากได้รับการอนุมัติ</string>
+    <string name="superwall_restore_web_has_subs_title">กู้คืนผ่านเว็บ?</string>
+    <string name="superwall_restore_web_has_subs_message">การสมัครสมาชิก Play Store ของคุณถูกกู้คืนแล้ว คุณต้องการตรวจสอบเพิ่มเติมบนเว็บหรือไม่?</string>
+    <string name="superwall_restore_web_no_subs_title">ไม่พบการสมัครสมาชิก</string>
+    <string name="superwall_restore_web_no_subs_message">ไม่พบการสมัครสมาชิก Play Store คุณต้องการตรวจสอบบนเว็บหรือไม่?</string>
+    <string name="superwall_restore_web_action_yes">ใช่</string>
+    <string name="superwall_restore_web_action_cancel">ยกเลิก</string>
+</resources>

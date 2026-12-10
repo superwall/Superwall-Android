@@ -638,7 +638,7 @@ class PaywallMessageParsingTest {
     }
 
     @Test
-    fun parse_request_store_review_unknown_type_defaults_to_INAPP() {
+    fun parse_request_store_review_unknown_type_is_skipped() {
         Given("a JSON with request_store_review event with unknown type") {
             val json =
                 """
@@ -658,12 +658,12 @@ class PaywallMessageParsingTest {
             When("parsed") {
                 val result = parseWrappedPaywallMessages(json)
 
-                Then("it returns RequestReview with INAPP type as default") {
+                // Like iOS, an unknown review type is rejected rather than read as in-app
+                // (parity finding webview-9).
+                Then("the message is skipped") {
                     assertTrue(result.isSuccess)
                     val messages = result.getOrThrow().payload.messages
-                    assertEquals(1, messages.size)
-                    val message = messages[0] as PaywallMessage.RequestReview
-                    assertEquals(PaywallMessage.RequestReview.Type.INAPP, message.type)
+                    assertTrue(messages.isEmpty())
                 }
             }
         }
@@ -815,7 +815,8 @@ class PaywallMessageParsingTest {
                     assertEquals(1, messages.size)
                     val message = messages[0] as PaywallMessage.UserAttributesUpdated
                     assertEquals("male", message.data["gender"])
-                    assertEquals(25.0, message.data["age"])
+                    // Integers stay integers, as on iOS (parity finding webview-11).
+                    assertEquals(25, message.data["age"])
                     assertEquals(true, message.data["is_premium"])
                 }
             }
@@ -846,13 +847,16 @@ class PaywallMessageParsingTest {
             When("parsed") {
                 val result = parseWrappedPaywallMessages(json)
 
-                Then("it returns UserAttributesUpdated with empty string for null value") {
+                // A null value is kept as null, which removes the attribute, instead of
+                // becoming "" (parity finding webview-12).
+                Then("it returns UserAttributesUpdated with a null value") {
                     assertTrue(result.isSuccess)
                     val messages = result.getOrThrow().payload.messages
                     assertEquals(1, messages.size)
                     val message = messages[0] as PaywallMessage.UserAttributesUpdated
                     assertEquals("John", message.data["name"])
-                    assertEquals("", message.data["nickname"])
+                    assertTrue(message.data.containsKey("nickname"))
+                    assertNull(message.data["nickname"])
                 }
             }
         }

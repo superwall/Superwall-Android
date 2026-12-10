@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Hiba történt</string>
+    <string name="superwall_purchase_pending_title">Jóváhagyásra vár</string>
+    <string name="superwall_purchase_pending_message">Köszönjük! Ez a vásárlás szülői jóváhagyásra vár. Kérjük, próbálja újra, miután jóváhagyták.</string>
+    <string name="superwall_restore_web_has_subs_title">Visszaállítás a weben?</string>
+    <string name="superwall_restore_web_has_subs_message">Az Play Store előfizetései visszaállításra kerültek. Szeretne további előfizetéseket keresni a weben?</string>
+    <string name="superwall_restore_web_no_subs_title">Nem található előfizetés</string>
+    <string name="superwall_restore_web_no_subs_message">Nem található Play Store előfizetés. Szeretne a weben ellenőrizni?</string>
+    <string name="superwall_restore_web_action_yes">Igen</string>
+    <string name="superwall_restore_web_action_cancel">Mégse</string>
+</resources>

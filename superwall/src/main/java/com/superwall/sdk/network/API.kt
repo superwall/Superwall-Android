@@ -31,6 +31,13 @@ data class Api(
         val host: String
             get() = networkEnvironment.baseHost
 //            get() = "10.0.2.2:9909"
+
+        /** A custom environment's scheme and port apply to the hosts it names. */
+        val scheme: String
+            get() = networkEnvironment.scheme
+
+        val port: Int?
+            get() = networkEnvironment.port
     }
 
     data class Subscriptions(
@@ -54,6 +61,12 @@ data class Api(
         val host: String
             //            get() = "10.0.2.2:9909"
             get() = networkEnvironment.collectorHost
+
+        val scheme: String
+            get() = networkEnvironment.scheme
+
+        val port: Int?
+            get() = networkEnvironment.port
     }
 
     data class Enrichment(

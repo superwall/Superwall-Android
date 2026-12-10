@@ -8,6 +8,7 @@ import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.models.config.Config
 import com.superwall.sdk.models.triggers.Experiment
 import com.superwall.sdk.models.triggers.Trigger
+import com.superwall.sdk.models.triggers.TriggerPreloadBehavior
 import com.superwall.sdk.models.triggers.TriggerRule
 import com.superwall.sdk.models.paywall.Paywall
 import com.superwall.sdk.paywall.manager.PaywallManager
@@ -25,6 +26,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -296,6 +298,345 @@ class PaywallPreloadTest {
                         assertEquals(
                             setOf("other_paywall", "unconfirmed_paywall"),
                             requestedPaywallIds.drop(1).toSet(),
+                        )
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `preloadPaywallsByNames skips NEVER audiences and the paywall on screen`() =
+        runTest(testDispatcher) {
+            Given("a placement with NEVER, ALWAYS and on-screen paywall audiences") {
+                val factory = mockk<PaywallPreload.Factory>(relaxed = true)
+                val storage = mockk<LocalStorage>(relaxed = true)
+                val assignments = mockk<Assignments>(relaxed = true)
+                val paywallManager = mockk<PaywallManager>(relaxed = true)
+
+                fun rule(
+                    experimentId: String,
+                    behavior: TriggerPreloadBehavior,
+                ) = TriggerRule.stub().apply {
+                    this.experimentId = experimentId
+                    this.experimentGroupId = "campaign"
+                    this.preload.behavior = behavior
+                }
+
+                fun treatment(paywallId: String) =
+                    Experiment.Variant("variant_$paywallId", Experiment.Variant.VariantType.TREATMENT, paywallId)
+
+                val config =
+                    Config.stub().copy(
+                        triggers =
+                            setOf(
+                                Trigger(
+                                    eventName = "placement",
+                                    rules =
+                                        listOf(
+                                            rule("never_exp", TriggerPreloadBehavior.NEVER),
+                                            rule("always_exp", TriggerPreloadBehavior.ALWAYS),
+                                            rule("presented_exp", TriggerPreloadBehavior.ALWAYS),
+                                        ),
+                                ),
+                            ),
+                    )
+                every { storage.getConfirmedAssignments() } returns
+                    mapOf(
+                        "never_exp" to treatment("never_paywall"),
+                        "always_exp" to treatment("always_paywall"),
+                        "presented_exp" to treatment("presented_paywall"),
+                    )
+                every { assignments.unconfirmedAssignments } returns emptyMap()
+                val presentedView =
+                    mockk<PaywallView> {
+                        every { state } returns
+                            PaywallViewState(Paywall.stub().copy(identifier = "presented_paywall"), locale = "en")
+                    }
+                every { paywallManager.currentView } returns presentedView
+
+                mockkObject(WebviewChecker)
+                every { WebviewChecker.webviewExists } returns true
+
+                val requestedPaywallIds = mutableListOf<String?>()
+                every {
+                    factory.makePaywallRequest(any(), any(), any(), any(), any())
+                } answers {
+                    requestedPaywallIds.add(secondArg<ResponseIdentifiers>().paywallId)
+                    mockk(relaxed = true)
+                }
+
+                val preload =
+                    PaywallPreload(
+                        factory = factory,
+                        scope = IOScope(testDispatcher),
+                        storage = storage,
+                        assignments = assignments,
+                        paywallManager = paywallManager,
+                        track = {},
+                        ruleEvaluator = { mockk(relaxed = true) },
+                    )
+
+                When("the placement's paywalls are preloaded") {
+                    preload.preloadPaywallsByNames(config, setOf("placement"))
+                    testDispatcher.scheduler.advanceUntilIdle()
+
+                    Then("only the ALWAYS audience's paywall that isn't on screen is preloaded") {
+                        assertEquals(listOf("always_paywall"), requestedPaywallIds)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `preloadAllPaywalls waits for the app's first foreground`() =
+        runTest(testDispatcher) {
+            Given("a campaign with a treatment assignment, in a process that has had no UI yet") {
+                val factory = mockk<PaywallPreload.Factory>(relaxed = true)
+                val storage = mockk<LocalStorage>(relaxed = true)
+                val assignments = mockk<Assignments>(relaxed = true)
+                val paywallManager = mockk<PaywallManager>(relaxed = true)
+
+                val config =
+                    Config.stub().copy(
+                        triggers =
+                            setOf(
+                                Trigger(
+                                    eventName = "event",
+                                    rules =
+                                        listOf(
+                                            TriggerRule.stub().apply {
+                                                this.experimentId = "exp"
+                                                this.experimentGroupId = "campaign"
+                                            },
+                                        ),
+                                ),
+                            ),
+                    )
+                every { storage.getConfirmedAssignments() } returns
+                    mapOf(
+                        "exp" to
+                            Experiment.Variant("variant", Experiment.Variant.VariantType.TREATMENT, "paywall"),
+                    )
+
+                mockkObject(WebviewChecker)
+                every { WebviewChecker.webviewExists } returns true
+
+                val requestedPaywallIds = mutableListOf<String?>()
+                every {
+                    factory.makePaywallRequest(any(), any(), any(), any(), any())
+                } answers {
+                    requestedPaywallIds.add(secondArg<ResponseIdentifiers>().paywallId)
+                    mockk(relaxed = true)
+                }
+
+                val preloadEvents = mutableListOf<InternalSuperwallEvent.PaywallPreload.State>()
+                val firstForeground = CompletableDeferred<Unit>()
+                val preload =
+                    PaywallPreload(
+                        factory = factory,
+                        scope = IOScope(testDispatcher),
+                        storage = storage,
+                        assignments = assignments,
+                        paywallManager = paywallManager,
+                        track = { event ->
+                            if (event is InternalSuperwallEvent.PaywallPreload) {
+                                preloadEvents.add(event.state)
+                            }
+                        },
+                        awaitFirstForeground = { firstForeground.await() },
+                    )
+
+                When("preloadAllPaywalls runs before the app has been in the foreground") {
+                    preload.preloadAllPaywalls(config, mockk())
+                    testDispatcher.scheduler.advanceUntilIdle()
+
+                    Then("nothing is preloaded") {
+                        assertEquals(emptyList<String?>(), requestedPaywallIds)
+                        assertEquals(emptyList<InternalSuperwallEvent.PaywallPreload.State>(), preloadEvents)
+                    }
+                }
+
+                When("the app comes to the foreground") {
+                    firstForeground.complete(Unit)
+                    testDispatcher.scheduler.advanceUntilIdle()
+
+                    Then("the paywall is preloaded") {
+                        assertEquals(listOf<String?>("paywall"), requestedPaywallIds)
+                        assertEquals(
+                            listOf(
+                                InternalSuperwallEvent.PaywallPreload.State.Start,
+                                InternalSuperwallEvent.PaywallPreload.State.Complete,
+                            ),
+                            preloadEvents,
+                        )
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a preload that waited for the foreground uses the config applied meanwhile`() =
+        runTest(testDispatcher) {
+            Given("a preload of the cached config waiting for the app's first foreground") {
+                val factory = mockk<PaywallPreload.Factory>(relaxed = true)
+                val storage = mockk<LocalStorage>(relaxed = true)
+                val assignments = mockk<Assignments>(relaxed = true)
+                val paywallManager = mockk<PaywallManager>(relaxed = true)
+
+                fun configWith(experimentId: String) =
+                    Config.stub().copy(
+                        triggers =
+                            setOf(
+                                Trigger(
+                                    eventName = "event",
+                                    rules =
+                                        listOf(
+                                            TriggerRule.stub().apply {
+                                                this.experimentId = experimentId
+                                                this.experimentGroupId = "campaign"
+                                            },
+                                        ),
+                                ),
+                            ),
+                    )
+                val cachedConfig = configWith("old_exp")
+                val refreshedConfig = configWith("new_exp")
+                every { storage.getConfirmedAssignments() } returns
+                    mapOf(
+                        "old_exp" to
+                            Experiment.Variant("old", Experiment.Variant.VariantType.TREATMENT, "old_paywall"),
+                        "new_exp" to
+                            Experiment.Variant("new", Experiment.Variant.VariantType.TREATMENT, "new_paywall"),
+                    )
+                every { assignments.unconfirmedAssignments } returns emptyMap()
+                every { paywallManager.currentView } returns null
+
+                mockkObject(WebviewChecker)
+                every { WebviewChecker.webviewExists } returns true
+
+                val requestedPaywallIds = mutableListOf<String?>()
+                every {
+                    factory.makePaywallRequest(any(), any(), any(), any(), any())
+                } answers {
+                    requestedPaywallIds.add(secondArg<ResponseIdentifiers>().paywallId)
+                    mockk(relaxed = true)
+                }
+
+                var appliedConfig = cachedConfig
+                val firstForeground = CompletableDeferred<Unit>()
+                val preload =
+                    PaywallPreload(
+                        factory = factory,
+                        scope = IOScope(testDispatcher),
+                        storage = storage,
+                        assignments = assignments,
+                        paywallManager = paywallManager,
+                        track = {},
+                        awaitFirstForeground = { firstForeground.await() },
+                        latestConfig = { appliedConfig },
+                    )
+                preload.preloadAllPaywalls(cachedConfig, mockk())
+                testDispatcher.scheduler.advanceUntilIdle()
+
+                When("a refreshed config is applied, and then the app comes to the foreground") {
+                    appliedConfig = refreshedConfig
+                    // Dropped: the first preload is still running.
+                    preload.preloadAllPaywalls(refreshedConfig, mockk())
+                    firstForeground.complete(Unit)
+                    testDispatcher.scheduler.advanceUntilIdle()
+
+                    Then("the refreshed config's paywalls are preloaded, not the cached config's") {
+                        assertEquals(listOf<String?>("new_paywall"), requestedPaywallIds)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `preloadPaywallsByNames waits for the app's first foreground`() =
+        runTest(testDispatcher) {
+            Given("a placement with a treatment assignment, in a process that has had no UI yet") {
+                val factory = mockk<PaywallPreload.Factory>(relaxed = true)
+                val storage = mockk<LocalStorage>(relaxed = true)
+                val assignments = mockk<Assignments>(relaxed = true)
+                val paywallManager = mockk<PaywallManager>(relaxed = true)
+
+                val config =
+                    Config.stub().copy(
+                        triggers =
+                            setOf(
+                                Trigger(
+                                    eventName = "placement",
+                                    rules =
+                                        listOf(
+                                            TriggerRule.stub().apply {
+                                                this.experimentId = "exp"
+                                                this.experimentGroupId = "campaign"
+                                            },
+                                        ),
+                                ),
+                            ),
+                    )
+                every { storage.getConfirmedAssignments() } returns
+                    mapOf(
+                        "exp" to
+                            Experiment.Variant("variant", Experiment.Variant.VariantType.TREATMENT, "paywall"),
+                    )
+                every { assignments.unconfirmedAssignments } returns emptyMap()
+                every { paywallManager.currentView } returns null
+
+                // Asking whether a WebView exists loads the WebView provider on API 23 to 25.
+                mockkObject(WebviewChecker)
+                every { WebviewChecker.webviewExists } returns true
+
+                val requestedPaywallIds = mutableListOf<String?>()
+                every {
+                    factory.makePaywallRequest(any(), any(), any(), any(), any())
+                } answers {
+                    requestedPaywallIds.add(secondArg<ResponseIdentifiers>().paywallId)
+                    mockk(relaxed = true)
+                }
+
+                val preloadEvents = mutableListOf<InternalSuperwallEvent.PaywallPreload.State>()
+                val firstForeground = CompletableDeferred<Unit>()
+                val preload =
+                    PaywallPreload(
+                        factory = factory,
+                        scope = IOScope(testDispatcher),
+                        storage = storage,
+                        assignments = assignments,
+                        paywallManager = paywallManager,
+                        track = { event ->
+                            if (event is InternalSuperwallEvent.PaywallPreload) {
+                                preloadEvents.add(event.state)
+                            }
+                        },
+                        awaitFirstForeground = { firstForeground.await() },
+                    )
+
+                When("the placement's paywalls are preloaded before the app has been in the foreground") {
+                    preload.preloadPaywallsByNames(config, setOf("placement"))
+                    testDispatcher.scheduler.advanceUntilIdle()
+
+                    Then("nothing is preloaded or tracked, and the WebView isn't asked for") {
+                        assertEquals(emptyList<String?>(), requestedPaywallIds)
+                        assertEquals(emptyList<InternalSuperwallEvent.PaywallPreload.State>(), preloadEvents)
+                        verify(exactly = 0) { WebviewChecker.webviewExists }
+                    }
+                }
+
+                When("the app comes to the foreground") {
+                    firstForeground.complete(Unit)
+                    testDispatcher.scheduler.advanceUntilIdle()
+
+                    Then("the paywall is preloaded") {
+                        assertEquals(listOf<String?>("paywall"), requestedPaywallIds)
+                        assertEquals(
+                            listOf(
+                                InternalSuperwallEvent.PaywallPreload.State.Start,
+                                InternalSuperwallEvent.PaywallPreload.State.Complete,
+                            ),
+                            preloadEvents,
                         )
                     }
                 }

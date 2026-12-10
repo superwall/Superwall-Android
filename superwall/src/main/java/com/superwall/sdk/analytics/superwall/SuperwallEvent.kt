@@ -150,6 +150,46 @@ sealed class SuperwallEvent {
             get() = SuperwallEvents.PaywallPageView.rawName
     }
 
+    // / When a Stripe checkout embedded in a paywall starts.
+    data class StripeCheckoutStart(
+        val paywallInfo: PaywallInfo,
+    ) : SuperwallEvent() {
+        override val rawName: String
+            get() = SuperwallEvents.StripeCheckoutStart.rawName
+    }
+
+    // / When the user submits a Stripe checkout embedded in a paywall.
+    data class StripeCheckoutSubmit(
+        val paywallInfo: PaywallInfo,
+    ) : SuperwallEvent() {
+        override val rawName: String
+            get() = SuperwallEvents.StripeCheckoutSubmit.rawName
+    }
+
+    // / When a Stripe checkout embedded in a paywall completes.
+    data class StripeCheckoutComplete(
+        val paywallInfo: PaywallInfo,
+    ) : SuperwallEvent() {
+        override val rawName: String
+            get() = SuperwallEvents.StripeCheckoutComplete.rawName
+    }
+
+    // / When a Stripe checkout embedded in a paywall fails.
+    data class StripeCheckoutFail(
+        val paywallInfo: PaywallInfo,
+    ) : SuperwallEvent() {
+        override val rawName: String
+            get() = SuperwallEvents.StripeCheckoutFail.rawName
+    }
+
+    // / When a paywall teleports the user to a web flow in the browser, such as its checkout page.
+    data class TeleportOpen(
+        val paywallInfo: PaywallInfo,
+    ) : SuperwallEvent() {
+        override val rawName: String
+            get() = SuperwallEvents.TeleportOpen.rawName
+    }
+
     // / When a paywall is closed.
     data class PaywallClose(
         val paywallInfo: PaywallInfo,

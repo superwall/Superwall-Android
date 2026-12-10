@@ -91,29 +91,41 @@ data class PaywallViewState(
     sealed class Updates(
         val transform: (PaywallViewState) -> PaywallViewState,
     ) {
-        class MergePaywall(
-            val from: Paywall,
-        ) : Updates({ state ->
-                val base = state.paywall
-                val merged =
-                    base.copy(
-                        _productItemsV3 = from._productItemsV3,
-                        productVariables = from.productVariables,
-                        swProductVariablesTemplate = from.swProductVariablesTemplate,
-                        isFreeTrialAvailable = from.isFreeTrialAvailable,
-                        productsLoadingInfo = from.productsLoadingInfo,
-                    )
-                // Note: `experiment`, `presentationSourceType` and `presentationId` are deliberately
-                // NOT merged here. The view is cached per paywall identifier and shared by every
-                // campaign that uses the paywall, and this merge runs before the caller binds its
-                // request. A second request for the same paywall (e.g. getPaywall/getPresentationResult
-                // while an implicit presentation is in flight) would otherwise overwrite the metadata
-                // the first presentation reports. Experiment and source are bound atomically with
-                // the request in [SetRequest]; the id is owned by [BeginPresentation].
-                // Update productItems via setter to also refresh related fields.
-                merged.productItems = from.productItems
-                state.copy(paywall = merged)
-            })
+        /**
+         * @param includeFeatureGating Whether to take [from]'s feature gating. Only a request that
+         * will present the view does: a result check must not change the gating of a paywall on
+         * screen, which may have taken on the gating of the paywall it replaced. iOS binds the
+         * gating when a presentation claims the view.
+         */
+        class MergePaywall
+            @JvmOverloads
+            constructor(
+                val from: Paywall,
+                val includeFeatureGating: Boolean = false,
+            ) : Updates({ state ->
+                    val base = state.paywall
+                    val merged =
+                        base.copy(
+                            _productItemsV3 = from._productItemsV3,
+                            productVariables = from.productVariables,
+                            swProductVariablesTemplate = from.swProductVariablesTemplate,
+                            isFreeTrialAvailable = from.isFreeTrialAvailable,
+                            productsLoadingInfo = from.productsLoadingInfo,
+                            // A paywall an implicit trigger shows in place of another takes on the
+                            // replaced paywall's gating (see PaywallRequestManager), as on iOS.
+                            featureGating = if (includeFeatureGating) from.featureGating else base.featureGating,
+                        )
+                    // Note: `experiment`, `presentationSourceType` and `presentationId` are deliberately
+                    // NOT merged here. The view is cached per paywall identifier and shared by every
+                    // campaign that uses the paywall, and this merge runs before the caller binds its
+                    // request. A second request for the same paywall (e.g. getPaywall/getPresentationResult
+                    // while an implicit presentation is in flight) would otherwise overwrite the metadata
+                    // the first presentation reports. Experiment and source are bound atomically with
+                    // the request in [SetRequest]; the id is owned by [BeginPresentation].
+                    // Update productItems via setter to also refresh related fields.
+                    merged.productItems = from.productItems
+                    state.copy(paywall = merged)
+                })
 
         class SetCustomerInfo(
             val customerInfo: CustomerInfo,

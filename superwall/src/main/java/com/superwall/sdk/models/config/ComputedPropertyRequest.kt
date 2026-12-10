@@ -1,5 +1,6 @@
 package com.superwall.sdk.models.config
 
+import com.superwall.sdk.models.serialization.LenientListSerializer
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -61,13 +62,14 @@ data class ComputedPropertyRequest(
                     DAYS_SINCE -> "daysSince_"
                     MONTHS_SINCE -> "monthsSince_"
                     YEARS_SINCE -> "yearsSince_"
-                    PLACEMENTS_IN_DAY -> "placementsInDay"
-                    PLACEMENTS_IN_HOUR -> "placementsInHour"
-                    PLACEMENTS_IN_WEEK -> "placementsInWeek"
-                    PLACEMENTS_IN_MONTH -> "placementsInMonth"
-                    PLACEMENTS_SINCE_INSTALL -> "placementsSinceInstall"
+                    PLACEMENTS_IN_DAY -> "placementsInDay_"
+                    PLACEMENTS_IN_HOUR -> "placementsInHour_"
+                    PLACEMENTS_IN_WEEK -> "placementsInWeek_"
+                    PLACEMENTS_IN_MONTH -> "placementsInMonth_"
+                    PLACEMENTS_SINCE_INSTALL -> "placementsSinceInstall_"
                 }
 
+        @Deprecated("No longer used by the SDK, which measures elapsed time and counts placements instead.")
         val calendarComponent: Int
             get() =
                 when (this) {
@@ -83,6 +85,7 @@ data class ComputedPropertyRequest(
                     PLACEMENTS_SINCE_INSTALL -> Calendar.YEAR
                 }
 
+        @Deprecated("No longer used by the SDK, which measures elapsed time and counts placements instead.")
         fun dateComponent(components: Map<Int, Int>): Int? =
             when (this) {
                 MINUTES_SINCE -> components[Calendar.MINUTE]
@@ -114,3 +117,11 @@ data class ComputedPropertyRequest(
         }
     }
 }
+
+/**
+ * Decodes computed property requests, dropping the ones that can't be decoded (such as one with a
+ * type this SDK doesn't know), as iOS does. A `null` list is empty.
+ */
+internal object ComputedPropertyRequestsSerializer : LenientListSerializer<ComputedPropertyRequest>(
+    ComputedPropertyRequest.serializer(),
+)

@@ -13,6 +13,7 @@ import com.superwall.sdk.storage.LocalStorage
 import com.superwall.sdk.utilities.withErrorTracking
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import java.util.Date
@@ -29,6 +30,7 @@ class AppSessionManager internal constructor(
     private val backgroundScope: IOScope,
     private val track: suspend (Trackable) -> Unit,
     private val republishAdConsentIfChanged: suspend () -> Unit,
+    private val flushEvents: suspend () -> Unit,
 ) : DefaultLifecycleObserver {
     interface Factory :
         AppManagerDelegate,
@@ -57,6 +59,10 @@ class AppSessionManager internal constructor(
         backgroundScope.launch {
             track(InternalSuperwallEvent.AppOpen())
         }
+        // A config that failed to load is fetched again on each return to the foreground.
+        backgroundScope.launch {
+            configManager.fetchConfigurationIfFailed()
+        }
         // A new session sends fresh device attributes, which already carry the current consent.
         val willSendDeviceAttributes =
             didTrackAppLaunch && AppSessionLogic.didStartNewSession(lastAppClose, appSessionTimeout)
@@ -73,8 +79,12 @@ class AppSessionManager internal constructor(
     // Called when the app goes to the background
     override fun onStop(owner: LifecycleOwner) {
         super.onStop(owner)
+        // After the first background, the device is no longer on its first app open.
+        storage.recordFirstSessionTracked()
         backgroundScope.launch {
             track(InternalSuperwallEvent.AppClose())
+            // Sends what's queued, app_close included, before the process can be frozen or killed.
+            flushEvents()
         }
         lastAppClose = Date()
         appSession.endAt = Date()
@@ -88,6 +98,8 @@ class AppSessionManager internal constructor(
         backgroundScope.launch {
             configManager.configState
                 .mapNotNull { it.getConfig() }
+                // A refresh starting or ending changes the state, not the config.
+                .distinctUntilChanged()
                 .collect { config ->
                     appSessionTimeout = config.appSessionTimeout
                     // Account for fact that dev may have delayed the init of Superwall

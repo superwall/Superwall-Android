@@ -21,11 +21,12 @@ import com.superwall.sdk.paywall.presentation.internal.state.PaywallResult
 import com.superwall.sdk.paywall.view.delegate.PaywallLoadingState
 import com.superwall.sdk.paywall.view.delegate.PaywallViewEventCallback
 import com.superwall.sdk.paywall.view.webview.messaging.PaywallWebEvent
+import com.superwall.sdk.paywall.view.webview.messaging.parsePaywallUrl
 import com.superwall.sdk.review.ReviewManager
 import com.superwall.sdk.storage.ReviewCount
 import com.superwall.sdk.storage.ReviewData
 import com.superwall.sdk.storage.Storage
-import com.superwall.sdk.storage.core_data.convertFromJsonElement
+import com.superwall.sdk.storage.core_data.convertFromJsonElementKeepingIntegers
 import com.superwall.sdk.store.transactions.TransactionManager
 import com.superwall.sdk.store.transactions.TransactionManager.PurchaseSource.Internal
 import kotlinx.coroutines.launch
@@ -126,6 +127,16 @@ internal class PaywallEventHandler(
 
                 is PaywallWebEvent.OpenedDeepLink -> {
                     delegate.paywallWillOpenDeepLink(url = paywallEvent.url)
+                    // The link has been handed to the app, which shows its own screen, so the
+                    // paywall closes as on iOS. A redemption link leaves it open: the
+                    // redemption result is shown on top of it.
+                    if (!isRedemptionLink(paywallEvent.url.toString())) {
+                        dismissPaywall(
+                            paywallView,
+                            PaywallResult.Declined(),
+                            PaywallCloseReason.SystemLogic,
+                        )
+                    }
                 }
 
                 is PaywallWebEvent.Custom -> {
@@ -138,7 +149,7 @@ internal class PaywallEventHandler(
                         CustomPlacement(
                             placementName = paywallEvent.name,
                             params =
-                                paywallEvent.params.convertFromJsonElement() as? Map<String, Any>
+                                paywallEvent.params.convertFromJsonElementKeepingIntegers() as? Map<String, Any>
                                     ?: emptyMap(),
                             paywallInfo = paywallView.info,
                         ),
@@ -211,8 +222,18 @@ internal class PaywallEventHandler(
                     val packageName = deviceHelper.urlScheme
                     val url = "https://play.google.com/store/apps/details?id=$packageName"
                     val activity =
-                        providedActivity() ?: paywallView.encapsulatingActivity?.get()
-                    activity?.let { openUrl(it, url) }
+                        providedActivity() ?: paywallView.encapsulatingActivity?.get() ?: return
+                    openUrl(activity, url)
+                    // Counted like an in-app review request, as on iOS.
+                    val currentCount = deviceHelper.reviewRequestsTotal()
+                    storage.write(ReviewData, ReviewCount(currentCount + 1))
+                    track(
+                        ReviewRequested(
+                            count = currentCount + 1,
+                            type = paywallEvent.type.rawValue,
+                        ),
+                    )
+                    recheckPreload()
                 }
             }
         } catch (e: Exception) {
@@ -225,3 +246,36 @@ internal class PaywallEventHandler(
         }
     }
 }
+
+/**
+ * Whether [url] is a Superwall web checkout redemption link, such as
+ * `myapp://superwall/redeem?code=…`, which the paywall stays open for. Matches the links
+ * [com.superwall.sdk.deeplinks.redeemableCode] accepts.
+ */
+internal fun isRedemptionLink(url: String): Boolean {
+    val uri = parsePaywallUrl(url) ?: return false
+    // `URI.host` is null for a host RFC 2396 doesn't allow, such as `superwall_app`, which
+    // Android's `Uri.host` reads from the authority all the same: between the last `@` and `:`.
+    val host =
+        uri.host
+            ?: uri.rawAuthority
+                ?.substringAfterLast('@')
+                ?.substringBeforeLast(':')
+                ?.let(::decodeUriComponent)
+    if (host?.contains("superwall") != true) return false
+    // Split the raw path and decode only the last segment, as Android's `Uri.lastPathSegment`
+    // does: `foo%2Fredeem` is one segment, `foo/redeem`, not a path ending in `redeem`.
+    val lastSegment = uri.rawPath?.trimEnd('/')?.substringAfterLast('/')?.let(::decodeUriComponent)
+    if (lastSegment != "redeem") return false
+    val names =
+        uri.rawQuery
+            ?.split('&')
+            // Raw, as Android's `Uri.getQueryParameter` compares the encoded key: `%63ode` isn't `code`.
+            ?.map { it.substringBefore('=') }
+            .orEmpty()
+    return "code" in names || "codes" in names
+}
+
+/** Percent-decodes [value] without turning `+` into a space, as Android's `Uri` does. */
+private fun decodeUriComponent(value: String): String =
+    java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")

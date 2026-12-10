@@ -75,6 +75,7 @@ import com.superwall.sdk.utilities.withErrorTracking
 import com.superwall.sdk.web.WebPaywallRedeemer
 import com.superwall.sdk.misc.primitives.StateActor
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -587,6 +588,13 @@ class PaywallView internal constructor(
         factory
             .delegate()
             .willDismissPaywall(info)
+        state.paywallStatePublisher?.let { publisher ->
+            val willDismiss = PaywallState.WillDismiss(info, state.paywallResult ?: PaywallResult.Declined())
+            // Undispatched, so it is handed to the collector before destroyed() emits Dismissed.
+            mainScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                publisher.emit(willDismiss)
+            }
+        }
     }
 
     suspend fun destroyed(forceCleanup: Boolean = false) {
@@ -769,8 +777,10 @@ class PaywallView internal constructor(
         }
 
         if (isPaymentSheetPresented) {
-            beforeOnDestroy()
-            cleanup()
+            // The checkout tab is still open over the paywall. The paywall is closing, so the
+            // tab's result no longer matters. Don't clean the view up here: that drops the
+            // activity, which then never finishes, and the paywall stays counted as presented.
+            // The activity cleans the view up when it is destroyed.
             paymentSheetNotOpened()
         }
 
@@ -847,7 +857,7 @@ class PaywallView internal constructor(
         }
         ioScope.launch {
             state.paywallStatePublisher?.let {
-                factory.storePresentationObject(state.request, it)
+                factory.storePresentationObject(state.request, it, state.paywall.featureGating)
             }
         }
         state.unsavedOccurrence?.let {
@@ -888,6 +898,7 @@ class PaywallView internal constructor(
     }
 
     private suspend fun trackClose() {
+        webView.messageHandler.handle(PaywallMessage.PaywallClose)
         val trackedEvent =
             InternalSuperwallEvent.PaywallClose(
                 info,

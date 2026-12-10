@@ -119,16 +119,24 @@ internal data class ExternalNavigationState(
                 }
             })
 
-        /** Reports the deep link as a paywall event, then hands it to the app. */
+        /**
+         * Hands the deep link to the app, then reports it as a paywall event, which closes the
+         * paywall. A link no activity handles isn't reported, so the paywall stays open rather
+         * than closing on a screen that never appears. `startActivity` returns before the new
+         * activity is shown, so the delegate still hears of the link before it opens.
+         */
         data class OpenDeepLink(
             val url: String,
         ) : Actions({
-                deepLinkOpened(url)
-                try {
-                    startDeepLink(url)
-                } catch (e: ActivityNotFoundException) {
-                    log(LogLevel.warn, "No activity found to handle deep link: $url")
-                }
+                val launched =
+                    try {
+                        startDeepLink(url)
+                        true
+                    } catch (e: ActivityNotFoundException) {
+                        log(LogLevel.warn, "No activity found to handle deep link: $url")
+                        false
+                    }
+                if (launched) deepLinkOpened(url)
             })
     }
 }

@@ -160,6 +160,8 @@ class TransactionManagerTest {
                     setSubscriptionStatus = null,
                     activeDeviceEntitlements = { emptySet() },
                     openRestoreOnWeb = {},
+                    notifyPaywall = { _, _ -> },
+                    localizedString = { "string:$it" },
                 ),
             )
     }

@@ -21,6 +21,14 @@ sealed class PaywallState {
         val error: Throwable,
     ) : PaywallState()
 
+    /**
+     * The paywall is about to be dismissed. [Dismissed] follows once it has gone.
+     */
+    data class WillDismiss(
+        val paywallInfo: PaywallInfo,
+        val paywallResult: PaywallResult,
+    ) : PaywallState()
+
     data class Dismissed(
         val paywallInfo: PaywallInfo,
         val paywallResult: PaywallResult,

@@ -9,8 +9,15 @@ import com.superwall.sdk.store.abstractions.product.receipt.LatestPeriodType
 import com.superwall.sdk.store.abstractions.product.receipt.LatestSubscriptionState
 import kotlinx.serialization.Contextual
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import java.util.*
 
 /**
@@ -122,7 +129,9 @@ data class Entitlement(
     @SerialName("store")
     val store: Store? = null,
 ) {
-    @Serializable
+    // Not coerced to a default: a product granting an entitlement of a type this SDK doesn't
+    // know is dropped, as on iOS.
+    @Serializable(with = TypeSerializer::class)
     enum class Type(
         val raw: String,
     ) {
@@ -133,17 +142,30 @@ data class Entitlement(
         SERVICE_LEVEL("SERVICE_LEVEL"),
     }
 
+    internal object TypeSerializer : KSerializer<Type> {
+        override val descriptor: SerialDescriptor =
+            PrimitiveSerialDescriptor("com.superwall.sdk.models.entitlements.Entitlement.Type", PrimitiveKind.STRING)
+
+        override fun serialize(
+            encoder: Encoder,
+            value: Type,
+        ) = encoder.encodeString(value.raw)
+
+        override fun deserialize(decoder: Decoder): Type {
+            val raw = decoder.decodeString()
+            return Type.values().firstOrNull { it.raw == raw }
+                ?: throw SerializationException("Unsupported entitlement type $raw")
+        }
+    }
+
     /**
      * Indicates whether the last subscription transaction associated with this
      * entitlement was revoked.
      *
      * This is `null` if there aren't any transactions that unlock this entitlement.
-     *
-     * Note: In Android, revocation is tracked at the transaction level rather than
-     * as a subscription state, so this property returns `null` for now.
      */
     val isRevoked: Boolean?
-        get() = null // Android doesn't have a direct revoked state in LatestSubscriptionState
+        get() = state?.let { it == LatestSubscriptionState.REVOKED }
 
     /**
      * The `Date` at which the subscription renews, if at all.
@@ -170,9 +192,10 @@ data class Entitlement(
      * Returns `true` if this entitlement differs from [other] on any field other than
      * the product identifiers (`productIds`, `latestProductId`).
      *
-     * Used to dedupe re-emissions where billing enrichment refills product fields but
-     * the user-facing entitlement state (id, active, dates, renewal, store, …) is unchanged.
+     * The SDK no longer uses it: subscription status changes are deduped on each
+     * entitlement's id, type and `isActive` alone, as on iOS.
      */
+    @Deprecated("No longer used by the SDK; compare id, type and isActive instead.")
     fun isDistinct(other: Entitlement): Boolean =
         id != other.id ||
             type != other.type ||

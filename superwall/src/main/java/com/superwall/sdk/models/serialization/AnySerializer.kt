@@ -6,6 +6,7 @@ import com.superwall.sdk.logger.Logger
 import kotlinx.serialization.*
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.StructureKind
@@ -36,17 +37,15 @@ object AnySerializer : KSerializer<Any> {
             is Float -> encoder.encodeFloat(value)
             is Double -> encoder.encodeDouble(value)
             is List<*> -> {
-                val nonNullList = value.filterNotNull()
-                val serializer = ListSerializer(AnySerializer)
-                encoder.encodeSerializableValue(serializer, nonNullList)
+                // A null stays in the list, so the values after it keep their positions.
+                val serializer = ListSerializer(AnySerializer.nullable)
+                encoder.encodeSerializableValue(serializer, value)
             }
             is Map<*, *> -> {
-                val convertedMap =
-                    value.entries
-                        .filter { it.value != null }
-                        .associate { it.key.toString() to it.value!! }
+                // A null value stays in the map, as it does in a list.
+                val convertedMap = value.entries.associate { it.key.toString() to it.value }
 
-                val mapSerializer = MapSerializer(String.serializer(), AnySerializer)
+                val mapSerializer = MapSerializer(String.serializer(), AnySerializer.nullable)
                 encoder.encodeSerializableValue(mapSerializer, convertedMap)
             }
             null -> encoder.encodeNull()
@@ -84,10 +83,11 @@ object AnySerializer : KSerializer<Any> {
             else -> throw SerializationException("Unknown primitive type")
         }
 
-    private fun deserializeObject(element: JsonObject): Map<String, Any> =
+    private fun deserializeObject(element: JsonObject): Map<String, Any?> =
         element
             .mapValues { (_, value) ->
                 when (value) {
+                    is JsonNull -> null
                     is JsonPrimitive -> deserializePrimitive(value)
                     is JsonObject -> deserializeObject(value)
                     is JsonArray -> deserializeArray(value)
@@ -95,9 +95,10 @@ object AnySerializer : KSerializer<Any> {
                 }
             }.toMap()
 
-    private fun deserializeArray(element: JsonArray): List<Any> =
+    private fun deserializeArray(element: JsonArray): List<Any?> =
         element.map { item ->
             when (item) {
+                is JsonNull -> null
                 is JsonPrimitive -> deserializePrimitive(item)
                 is JsonObject -> deserializeObject(item)
                 is JsonArray -> deserializeArray(item)

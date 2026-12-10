@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="superwall_purchase_error_title">Bir hata oluştu</string>
+    <string name="superwall_purchase_pending_title">Onay Bekleniyor</string>
+    <string name="superwall_purchase_pending_message">Teşekkürler! Bu satın alma ebeveyn onayı bekliyor. Lütfen onaylandıktan sonra tekrar deneyin.</string>
+    <string name="superwall_restore_web_has_subs_title">Web üzerinden geri yüklensin mi?</string>
+    <string name="superwall_restore_web_has_subs_message">Play Store abonelikleriniz geri yüklendi. Web üzerinden daha fazlasını kontrol etmek ister misiniz?</string>
+    <string name="superwall_restore_web_no_subs_title">Abonelik Bulunamadı</string>
+    <string name="superwall_restore_web_no_subs_message">Play Store aboneliği bulunamadı. Web üzerinden kontrol etmek ister misiniz?</string>
+    <string name="superwall_restore_web_action_yes">Evet</string>
+    <string name="superwall_restore_web_action_cancel">İptal</string>
+</resources>

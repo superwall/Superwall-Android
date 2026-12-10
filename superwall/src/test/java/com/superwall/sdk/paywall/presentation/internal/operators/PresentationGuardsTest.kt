@@ -110,4 +110,64 @@ class PresentationGuardsTest {
                 }
             }
         }
+
+    @Test
+    fun onlyBlocksPresentationsWhileDebuggerLaunched() =
+        runTest {
+            Given("non-presentation requests while the debugger is launched") {
+                val types =
+                    listOf(
+                        PresentationRequestType.GetPaywall(mockk(relaxed = true)),
+                        PresentationRequestType.GetPresentationResult,
+                        PresentationRequestType.GetImplicitPresentationResult,
+                        PresentationRequestType.HandleImplicitTrigger,
+                        PresentationRequestType.ConfirmAllAssignments,
+                    )
+
+                types.forEach { type ->
+                    val publisher = MutableSharedFlow<PaywallState>(replay = 1)
+                    val request = request(isPresented = false, isDebuggerLaunched = true)
+                    request.flags.type = type
+
+                    When("the debugger guard executes for ${type.description}") {
+                        innerCheckDebuggerPresentation(request, publisher)
+                    }
+
+                    Then("it doesn't throw or publish an error, as on iOS") {
+                        assertTrue(publisher.replayCache.isEmpty())
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun presentationErrorsCarryTheirCodeAndOneDomain() =
+        runTest {
+            Given("the debugger and already-presented guards") {
+                val debuggerPublisher = MutableSharedFlow<PaywallState>(replay = 1)
+                val presentedPublisher = MutableSharedFlow<PaywallState>(replay = 1)
+
+                When("both guards fail") {
+                    runCatching {
+                        innerCheckDebuggerPresentation(request(isPresented = false, isDebuggerLaunched = true), debuggerPublisher)
+                    }
+                    runCatching {
+                        checkNoPaywallAlreadyPresented(request(isPresented = true, isDebuggerLaunched = false), presentedPublisher)
+                    }
+                }
+
+                Then("the errors have codes 101 and 102 in the SWKPresentationError domain") {
+                    val errors =
+                        listOf(debuggerPublisher, presentedPublisher).map {
+                            (it.replayCache.first() as PaywallState.PresentationError).error
+                                as com.superwall.sdk.paywall.presentation.internal.PaywallPresentationError
+                        }
+                    assertTrue(errors.map { it.code } == listOf(101, 102))
+                    assertTrue(errors.all { it.domain == "SWKPresentationError" })
+                    // Still a RuntimeException with the same message, for existing catch sites.
+                    assertTrue(errors[0] is RuntimeException)
+                    assertTrue(errors[0].message!!.startsWith("SWKPresentationError: 101, "))
+                }
+            }
+        }
 }

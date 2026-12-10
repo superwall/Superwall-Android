@@ -3,14 +3,17 @@ package com.superwall.sdk.store.transactions
 import android.app.Activity
 import com.superwall.sdk.And
 import com.superwall.sdk.Given
+import com.superwall.sdk.R
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
 import com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent
 import com.superwall.sdk.analytics.internal.trackable.TrackableSuperwallEvent
 import com.superwall.sdk.delegate.PurchaseResult
+import com.superwall.sdk.misc.AlertControllerFactory
 import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.misc.primitives.TypedAction
 import com.superwall.sdk.paywall.view.PaywallViewState
+import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.storage.PurchasingProductdIds
 import com.superwall.sdk.storage.Storage
 import com.superwall.sdk.store.StoreManager
@@ -37,6 +40,9 @@ class PurchaseFlowTest {
     private val storage = mockk<Storage>(relaxed = true)
     private val tracked = mutableListOf<TrackableSuperwallEvent>()
     private val observed = mutableListOf<ObservedPurchase>()
+    private val paywallMessages = mutableListOf<PaywallMessage>()
+    private val alerts = mutableListOf<AlertControllerFactory.AlertProps>()
+    private val factory = mockk<TransactionManager.Factory>(relaxed = true)
     private val gate = CompletableDeferred<PurchaseResult>()
     private val product = product("com.app.monthly")
 
@@ -57,11 +63,11 @@ class PurchaseFlowTest {
                     eventsQueue = mockk(relaxed = true),
                     storage = storage,
                     activityProvider = mockk { every { getCurrentActivity() } returns mockk<Activity>() },
-                    factory = mockk(relaxed = true),
+                    factory = factory,
                     ioScope = IOScope(Dispatchers.Unconfined),
                     track = { tracked += it },
                     dismiss = { _, _ -> },
-                    showAlert = {},
+                    showAlert = { alerts += it },
                     subscriptionStatus = { mockk() },
                     entitlementsById = { emptySet() },
                     allEntitlementsByProductId = { emptyMap() },
@@ -78,6 +84,8 @@ class PurchaseFlowTest {
                     setSubscriptionStatus = null,
                     activeDeviceEntitlements = { emptySet() },
                     openRestoreOnWeb = {},
+                    notifyPaywall = { _, message -> paywallMessages += message },
+                    localizedString = { "string:$it" },
                 ),
             onObservedPurchase = { observed += it },
         )
@@ -234,6 +242,42 @@ class PurchaseFlowTest {
                     }
                 }
             }
+        }
+
+    @Test
+    fun `a pending paywall purchase tells the paywall and shows the localized pending alert`() =
+        runTest {
+            gate.complete(PurchaseResult.Pending())
+
+            flow.purchase(paywall(), true)
+
+            assertEquals(listOf(PaywallMessage.TransactionStart, PaywallMessage.TransactionFail), paywallMessages)
+            assertEquals("string:${R.string.superwall_purchase_pending_title}", alerts.single().title)
+            assertEquals("string:${R.string.superwall_purchase_pending_message}", alerts.single().message)
+        }
+
+    @Test
+    fun `a pending purchase the app started shows the pending alert too`() =
+        runTest {
+            gate.complete(PurchaseResult.Pending())
+
+            flow.purchase(PurchaseSource.ExternalPurchase(product), true)
+
+            assertTrue(paywallMessages.isEmpty())
+            assertEquals("string:${R.string.superwall_purchase_pending_title}", alerts.single().title)
+        }
+
+    @Test
+    fun `a failed paywall purchase tells the paywall and alerts with a localized title`() =
+        runTest {
+            every { factory.makeSuperwallOptions().paywalls.shouldShowPurchaseFailureAlert } returns true
+            gate.complete(PurchaseResult.Failed("Card declined"))
+
+            flow.purchase(paywall(), true)
+
+            assertEquals(listOf(PaywallMessage.TransactionStart, PaywallMessage.TransactionFail), paywallMessages)
+            assertEquals("string:${R.string.superwall_purchase_error_title}", alerts.single().title)
+            assertEquals("Card declined", alerts.single().message)
         }
 
     @Test

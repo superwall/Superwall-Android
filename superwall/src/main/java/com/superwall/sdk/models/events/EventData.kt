@@ -1,7 +1,7 @@
 package com.superwall.sdk.models.events
 
 import com.superwall.sdk.models.serialization.AnySerializer
-import com.superwall.sdk.models.serialization.DateSerializer
+import com.superwall.sdk.models.serialization.UtcDateSerializer
 import kotlinx.serialization.*
 import kotlinx.serialization.descriptors.*
 import java.util.*
@@ -18,7 +18,7 @@ data class EventData(
         @Serializable(with = AnySerializer::class)
         Any,
     >,
-    @Serializable(with = DateSerializer::class)
+    @Serializable(with = UtcDateSerializer::class)
     @SerialName("created_at")
     val createdAt: Date,
 ) {

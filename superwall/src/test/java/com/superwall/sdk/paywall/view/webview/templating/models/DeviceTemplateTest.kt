@@ -1,10 +1,17 @@
 package com.superwall.sdk.paywall.view.webview.templating.models
 
+import com.superwall.sdk.models.customer.CustomerInfo
+import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.storage.core_data.toNullableTypedMap
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.UUID
@@ -77,6 +84,33 @@ class DeviceTemplateTest {
         )
 
     @Test
+    fun `the page's device variables hold no null field in the SDK's entitlement objects`() {
+        val pro = Entitlement("pro", isActive = true)
+        val device = createSampleDeviceTemplate().copy(activeEntitlementObjects = listOf(pro)).toDictionary(json)
+        val customerInfo =
+            CustomerInfo(subscriptions = emptyList(), nonSubscriptions = emptyList(), userId = "u", entitlements = listOf(pro))
+
+        val variables =
+            Variables(
+                products = null,
+                params = emptyMap(),
+                userAttributes = emptyMap(),
+                templateDeviceDictionary = pageDeviceVariables(device, customerInfo),
+            )
+        val page = Json.encodeToJsonElement(Variables.serializer(), variables).jsonObject["device"]!!.jsonObject
+
+        val objects =
+            page["activeEntitlementObjects"]!!.jsonArray.map { it.jsonObject } +
+                page["customerInfo"]!!.jsonObject["entitlements"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(2, objects.size)
+        objects.forEach { entitlement ->
+            assertEquals(JsonPrimitive("pro"), entitlement["identifier"])
+            assertTrue(entitlement.toString(), entitlement.values.none { it == JsonNull })
+            assertFalse(entitlement.toString(), entitlement.containsKey("expiresAt"))
+        }
+    }
+
+    @Test
     fun `test DeviceTemplate serialization`() {
         val template = createSampleDeviceTemplate()
 
@@ -91,7 +125,21 @@ class DeviceTemplateTest {
         assertEquals("Pixel 6", dictionary["deviceModel"])
         assertEquals(-480.0, dictionary["timezoneOffset"])
         assertEquals(false, dictionary["isLowPowerModeEnabled"])
-        assertEquals(listOf("feature1", "feature2"), dictionary["capabilities"])
+        assertEquals("feature1,feature2", dictionary["capabilities"])
+    }
+
+    @Test
+    fun `template keys match iOS, with the old Android keys kept for one release`() {
+        val dictionary = createSampleDeviceTemplate().toDictionary(json)
+
+        for (key in listOf("platformWrapper", "platformWrapperVersion", "capabilitiesConfig", "totalReviewRequests", "activeEntitlementObjects")) {
+            assertTrue("missing $key", dictionary.containsKey(key))
+        }
+        assertEquals(dictionary["platformWrapper"], dictionary["platform_wrapper"])
+        assertEquals(dictionary["platformWrapperVersion"], dictionary["platform_wrapper_version"])
+        assertEquals(dictionary["capabilitiesConfig"], dictionary["capabilities_config"])
+        assertEquals(dictionary["totalReviewRequests"], dictionary["reviewRequestCount"])
+        assertFalse("null values are left out", dictionary.values.any { it == null })
     }
 
     @Test
@@ -174,6 +222,6 @@ class DeviceTemplateTest {
                 json.encodeToString(DeviceTemplate.serializer(), template),
             )
 
-        assertEquals(legacyRoundTrip, direct)
+        assertEquals(legacyRoundTrip.filterValues { it != null }, direct.filterKeys { it in legacyRoundTrip })
     }
 }
