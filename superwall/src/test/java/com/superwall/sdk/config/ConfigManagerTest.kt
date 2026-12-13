@@ -48,6 +48,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -112,6 +113,8 @@ class ConfigManagerTest {
         identityManager: IdentityManager? = null,
         storeManagerOverride: StoreManager? = null,
         entitlementsOverride: Entitlements? = null,
+        enrichmentAnswer: (suspend () -> Either<Enrichment, NetworkError>)? = null,
+        sessionDeviceAttributes: (suspend () -> HashMap<String, Any>)? = null,
     ): Setup {
         val context = mockk<Context>(relaxed = true)
         val storage =
@@ -140,7 +143,11 @@ class ConfigManagerTest {
                 every { bundleId } returns "com.test"
                 every { setEnrichment(any()) } just Runs
                 coEvery { getTemplateDevice() } returns emptyMap()
-                coEvery { getEnrichment(any(), any()) } returns Either.Success(Enrichment.stub())
+                if (enrichmentAnswer != null) {
+                    coEvery { getEnrichment(any(), any()) } coAnswers { enrichmentAnswer() }
+                } else {
+                    coEvery { getEnrichment(any(), any()) } returns Either.Success(Enrichment.stub())
+                }
                 coEvery { preloadFingerprint() } returns "stub-fingerprint"
             }
         val storeManager =
@@ -161,7 +168,11 @@ class ConfigManagerTest {
         val webRedeemer = mockk<WebPaywallRedeemer>(relaxed = true)
         val factory =
             mockk<ConfigManager.Factory>(relaxed = true) {
-                coEvery { makeSessionDeviceAttributes() } returns HashMap()
+                if (sessionDeviceAttributes != null) {
+                    coEvery { makeSessionDeviceAttributes() } coAnswers { sessionDeviceAttributes() }
+                } else {
+                    coEvery { makeSessionDeviceAttributes() } returns HashMap()
+                }
                 every { makeHasExternalPurchaseController() } returns false
             }
         val entitlements =
@@ -669,6 +680,59 @@ class ConfigManagerTest {
                 "Expected ConfigRefresh before DeviceAttributes, got ${s.tracked}",
                 s.tracked.indexOf(refresh.last()) < s.tracked.indexOf(deviceAttrs.first()),
             )
+        }
+
+    @Test
+    fun `device_attributes waits for an enrichment that lands within its window`() =
+        runTest(timeout = 30.seconds) {
+            var enriched = false
+            val s =
+                setup(
+                    backgroundScope,
+                    enrichmentAnswer = {
+                        delay(300)
+                        enriched = true
+                        Either.Success(Enrichment.stub())
+                    },
+                    // Like the device template, which reads enrichment as it is at that moment.
+                    sessionDeviceAttributes = {
+                        if (enriched) hashMapOf("demandScore" to 72) else hashMapOf()
+                    },
+                )
+
+            s.manager.fetchConfiguration()
+            s.manager.configState.first { it is ConfigState.Retrieved }
+
+            val deviceAttrs = s.tracked.filterIsInstance<InternalSuperwallEvent.DeviceAttributes>()
+            assertEquals(1, deviceAttrs.size)
+            assertEquals(72, deviceAttrs.single().deviceAttributes["demandScore"])
+        }
+
+    @Test
+    fun `device_attributes and Retrieved wait at most a second for an enrichment that never answers`() =
+        runTest(timeout = 30.seconds) {
+            val s = setup(backgroundScope, enrichmentAnswer = { awaitCancellation() })
+
+            s.manager.fetchConfiguration()
+            s.manager.configState.first { it is ConfigState.Retrieved }
+
+            assertTrue(
+                "Retrieved took ${testScheduler.currentTime}ms",
+                testScheduler.currentTime <= 1_000,
+            )
+            assertEquals(1, s.tracked.filterIsInstance<InternalSuperwallEvent.DeviceAttributes>().size)
+        }
+
+    @Test
+    fun `a failed enrichment doesn't hold up device_attributes`() =
+        runTest(timeout = 30.seconds) {
+            val s = setup(backgroundScope, enrichmentAnswer = { Either.Failure(NetworkError.Unknown()) })
+
+            s.manager.fetchConfiguration()
+            s.manager.configState.first { it is ConfigState.Retrieved }
+
+            assertEquals(0L, testScheduler.currentTime)
+            assertEquals(1, s.tracked.filterIsInstance<InternalSuperwallEvent.DeviceAttributes>().size)
         }
 
     @Test
