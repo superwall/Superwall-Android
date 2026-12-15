@@ -520,8 +520,6 @@ private suspend fun ConfigContext.fetchConfig(priorRetries: Int) {
             }
         }
 
-    val attributesDeferred = scope.async { factory.makeSessionDeviceAttributes() }
-
     @Suppress("UNCHECKED_CAST")
     val configResult = configDeferred.await() as Either<Config, Throwable>
 
@@ -540,16 +538,17 @@ private suspend fun ConfigContext.fetchConfig(priorRetries: Int) {
                 )
             }
         }.then {
+            // The device template reads enrichment as it is at that moment, and a fresh install
+            // has none saved, so the in-flight enrichment gets a bounded window to land before
+            // device attributes are read, as on iOS. Read any earlier and device_attributes
+            // goes out without demandScore and the rest on a first launch. This is the only
+            // enrichment wait before Retrieved, so Retrieved still waits 1s at most for it.
+            // await() is idempotent; the retry launch below reuses it.
+            withTimeoutOrNull(1.seconds) { enrichmentDeferred.await() }
             // Only with a config: device attributes carry what it enriches them with.
-            val attributes = attributesDeferred.await()
-            @Suppress("UNCHECKED_CAST")
-            tracker(InternalSuperwallEvent.DeviceAttributes(attributes as HashMap<String, Any>))
+            tracker(InternalSuperwallEvent.DeviceAttributes(factory.makeSessionDeviceAttributes()))
         }.then { config -> immediate(ConfigState.Actions.ApplyConfig(config)) }
         .then { config ->
-            // Fresh installs have no stored enrichment fallback, so give the
-            // in-flight enrichment a bounded window to land before publishing
-            // Retrieved; await() is idempotent, the retry launch below reuses it.
-            withTimeoutOrNull(1.seconds) { enrichmentDeferred.await() }
             update(ConfigState.Updates.SetRetrieved(config))
         }.thenIf(testMode?.isTestMode != true) {
                 sideEffect {
@@ -592,7 +591,6 @@ private suspend fun ConfigContext.fetchConfig(priorRetries: Int) {
                 }
             },
             onFailure = { e ->
-                attributesDeferred.cancel()
                 immediate(ConfigState.Actions.HandleFetchFailure(e, priorRetries, isConfigFromCache))
             },
         )
