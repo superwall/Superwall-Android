@@ -375,6 +375,76 @@ class PublicPresentationInternalsTest {
         }
 
     @Test
+    fun registerPaywall_finishesOnceWhenDismissalOvertakesPresentation() =
+        runTest(testDispatcher) {
+            mockkObject(TrackingLogic.Companion)
+            every { TrackingLogic.checkNotSuperwallEvent(any()) } answers { }
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val callbacks = mutableListOf<String>()
+            val handler = PaywallPresentationHandler()
+            handler.onPresent { callbacks += "present" }
+            handler.onWillDismiss { _, _ -> callbacks += "willDismiss" }
+            handler.onDismiss { _, _ -> callbacks += "dismiss" }
+            handler.onError { callbacks += "error" }
+            handler.onSkip { callbacks += "skip" }
+            val request = createPresentationRequest(PresentationInfo.ExplicitTrigger(EventData.stub()))
+
+            fun register(): MutableSharedFlow<PaywallState> {
+                callbacks.clear()
+                var captured: MutableSharedFlow<PaywallState>? = null
+                val scope = backgroundScope
+                val context =
+                    RegisterContext(
+                        dispatcher = dispatcher,
+                        collectionScope = scope,
+                        serialTaskManager = SerialTaskManager(scope),
+                        trackAndPresentContext =
+                            TrackAndPresentContext(
+                                track = { Result.success(TrackingResult(EventData.stub(), TrackingParameters.stub())) },
+                                makePresentationRequest = { _, _, _, _ -> request },
+                                isPaywallPresented = { false },
+                                present = { _, publisher -> captured = publisher },
+                            ),
+                    )
+                registerPaywall(context, RegisterRequest("placement", null, handler, { callbacks += "feature" }, null))
+                dispatcher.scheduler.runCurrent()
+                return requireNotNull(captured)
+            }
+
+            val gated = FeatureGatingBehavior.Gated
+            val nonGated = FeatureGatingBehavior.NonGated
+            val info = PaywallInfo.empty().copy(closeReason = PaywallCloseReason.ManualClose)
+            for ((gating, result, unlock) in listOf(
+                Triple(nonGated, PaywallResult.Declined(), true),
+                Triple(gated, PaywallResult.Declined(), false),
+                Triple(gated, PaywallResult.Purchased("prod"), true),
+                Triple(gated, PaywallResult.Restored(), true),
+            )) {
+                val publisher = register()
+                val wall = info.copy(featureGatingBehavior = gating)
+                publisher.emit(PaywallState.WillDismiss(wall, result))
+                publisher.emit(PaywallState.Dismissed(wall, result))
+                publisher.emit(PaywallState.Presented(wall))
+                publisher.emit(PaywallState.Dismissed(wall, result))
+                publisher.emit(PaywallState.Skipped(PaywallSkippedReason.NoAudienceMatch()))
+                dispatcher.scheduler.runCurrent()
+                val expected = listOf("willDismiss", "dismiss") + if (unlock) listOf("feature") else emptyList()
+                assertEquals(expected, callbacks)
+            }
+
+            val publisher = register()
+            val old = info.copy(presentationId = "old", closeReason = PaywallCloseReason.ForNextPaywall)
+            val next = info.copy(presentationId = "next", featureGatingBehavior = nonGated)
+            publisher.emit(PaywallState.Dismissed(old, PaywallResult.Declined()))
+            publisher.emit(PaywallState.Presented(old))
+            publisher.emit(PaywallState.Presented(next))
+            publisher.emit(PaywallState.Dismissed(old, PaywallResult.Declined()))
+            publisher.emit(PaywallState.Dismissed(next, PaywallResult.Declined()))
+            dispatcher.scheduler.runCurrent()
+            assertEquals(listOf("dismiss", "present", "dismiss", "feature"), callbacks)
+        }
+
+    @Test
     fun registerPaywall_propagatesWebViewFailureError() =
         runTest(testDispatcher) {
             Given("a register context where the paywall fails to load") {

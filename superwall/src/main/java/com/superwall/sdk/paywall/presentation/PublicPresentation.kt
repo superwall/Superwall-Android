@@ -146,12 +146,15 @@ internal fun registerPaywall(
         // One collector per register call. Commit the transition before invoking app code.
         var lifecycle = RegistrationLifecycle(gated = true)
         var sentWillDismiss = false
+        val replaced = mutableSetOf<String>()
         publisher.collect { state ->
             if (lifecycle.phase == RegistrationLifecycle.Phase.Finished) return@collect
             withErrorTracking {
                 when (state) {
                     is PaywallState.Presented -> {
-                        if (lifecycle.phase != RegistrationLifecycle.Phase.Waiting) return@withErrorTracking
+                        if (lifecycle.phase != RegistrationLifecycle.Phase.Waiting ||
+                            state.paywallInfo.presentationId in replaced
+                        ) return@withErrorTracking
                         lifecycle = RegistrationLifecycle(state.paywallInfo.featureGatingBehavior == FeatureGatingBehavior.Gated)
                         if (RegistrationLifecycle.Callback.OnPresent !in lifecycle.receive(RegistrationLifecycle.Signal.Present)) return@withErrorTracking
                         // Register custom callback handler if provided
@@ -165,13 +168,14 @@ internal fun registerPaywall(
                     }
 
                     is PaywallState.WillDismiss -> {
-                        if (sentWillDismiss) return@withErrorTracking
+                        if (sentWillDismiss || state.paywallInfo.presentationId in replaced) return@withErrorTracking
                         sentWillDismiss = true
                         request.handler?.onWillDismissHandler?.invoke(state.paywallInfo, state.paywallResult)
                     }
 
                     is PaywallState.Dismissed -> {
                         val (paywallInfo, paywallResult) = state
+                        if (paywallInfo.presentationId in replaced) return@withErrorTracking
                         val reason = paywallInfo.closeReason
                         val gated = paywallInfo.featureGatingBehavior == FeatureGatingBehavior.Gated
                         val webFailure = paywallResult is Declined && reason == PaywallCloseReason.WebViewFailedToLoad
@@ -181,14 +185,16 @@ internal fun registerPaywall(
                             is Restored -> RegistrationLifecycle.Signal.Restored
                             is Declined -> RegistrationLifecycle.Signal.Decline
                         }
-                        // A failed web view can close before Presented. It must still report 106.
-                        if (webFailure && !gated && lifecycle.phase == RegistrationLifecycle.Phase.Waiting) {
-                            lifecycle = RegistrationLifecycle(gated = false)
+                        // Presented is dispatched on ioScope and teardown can win the race.
+                        // Advance internally without reporting a late onPresent to the app.
+                        if (lifecycle.phase == RegistrationLifecycle.Phase.Waiting) {
+                            lifecycle = RegistrationLifecycle(gated)
                             lifecycle.receive(RegistrationLifecycle.Signal.Present)
                         }
                         val callbacks = lifecycle.receive(if (webFailure && gated) RegistrationLifecycle.Signal.Error else signal)
                         if (callbacks.isEmpty()) return@withErrorTracking
                         if (replacing) {
+                            paywallInfo.presentationId?.let { replaced.add(it) }
                             lifecycle = RegistrationLifecycle(gated = true)
                             sentWillDismiss = false
                         }
