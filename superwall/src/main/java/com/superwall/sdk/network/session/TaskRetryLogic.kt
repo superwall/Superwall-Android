@@ -1,5 +1,6 @@
 package com.superwall.sdk.network.session
 
+import com.superwall.sdk.network.GeneratedRetry
 import com.superwall.sdk.network.NetworkError
 import kotlin.math.pow
 import kotlin.random.Random
@@ -26,7 +27,7 @@ object TaskRetryLogic {
      * 408, 425, 429 or 499. Matches iOS's `Task.retrying`.
      */
     fun isRetryableStatus(statusCode: Int): Boolean =
-        statusCode in 500..599 || statusCode in setOf(408, 425, 429, 499)
+        GeneratedRetry.isTransient(statusCode)
 
     /**
      * Whether sending the request again can't change the result, so retrying it only delays
