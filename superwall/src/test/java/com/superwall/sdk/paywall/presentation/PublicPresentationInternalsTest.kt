@@ -358,13 +358,13 @@ class PublicPresentationInternalsTest {
                         publisher.emit(PaywallState.Dismissed(baseInfo, PaywallResult.Purchased(productId = "prod")))
                         publisher.emit(PaywallState.Skipped(PaywallSkippedReason.NoAudienceMatch()))
 
-                        Then("handlers capture each lifecycle event") {
+                        Then("a late skip cannot complete the purchase a second time") {
                             assertEquals(1, presented.size)
                             assertEquals(1, willDismiss.size)
                             assertEquals(listOf("willDismiss", "dismiss"), order)
                             assertEquals(1, dismissed.size)
-                            assertEquals(1, skipped.size)
-                            assertEquals(2, completions.size)
+                            assertEquals(0, skipped.size)
+                            assertEquals(1, completions.size)
                             assertTrue(errors.isEmpty())
                         }
                     }

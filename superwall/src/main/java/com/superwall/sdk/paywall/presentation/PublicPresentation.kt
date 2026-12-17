@@ -143,10 +143,17 @@ internal fun registerPaywall(
     context.collectionScope.launch {
         collectionWillStart.complete(Unit)
 
+        // One collector per register call. Commit the transition before invoking app code.
+        var lifecycle = RegistrationLifecycle(gated = true)
+        var sentWillDismiss = false
         publisher.collect { state ->
+            if (lifecycle.phase == RegistrationLifecycle.Phase.Finished) return@collect
             withErrorTracking {
                 when (state) {
                     is PaywallState.Presented -> {
+                        if (lifecycle.phase != RegistrationLifecycle.Phase.Waiting) return@withErrorTracking
+                        lifecycle = RegistrationLifecycle(state.paywallInfo.featureGatingBehavior == FeatureGatingBehavior.Gated)
+                        if (RegistrationLifecycle.Callback.OnPresent !in lifecycle.receive(RegistrationLifecycle.Signal.Present)) return@withErrorTracking
                         // Register custom callback handler if provided
                         request.handler?.onCustomCallbackHandler?.let { callbackHandler ->
                             context.registerCustomCallback?.invoke(
@@ -158,47 +165,58 @@ internal fun registerPaywall(
                     }
 
                     is PaywallState.WillDismiss -> {
+                        if (sentWillDismiss) return@withErrorTracking
+                        sentWillDismiss = true
                         request.handler?.onWillDismissHandler?.invoke(state.paywallInfo, state.paywallResult)
                     }
 
                     is PaywallState.Dismissed -> {
                         val (paywallInfo, paywallResult) = state
-                        // Unregister custom callback handler
+                        val reason = paywallInfo.closeReason
+                        val gated = paywallInfo.featureGatingBehavior == FeatureGatingBehavior.Gated
+                        val webFailure = paywallResult is Declined && reason == PaywallCloseReason.WebViewFailedToLoad
+                        val replacing = paywallResult is Declined && !reason.stateShouldComplete
+                        val signal = when (paywallResult) {
+                            is Purchased -> RegistrationLifecycle.Signal.Purchased
+                            is Restored -> RegistrationLifecycle.Signal.Restored
+                            is Declined -> RegistrationLifecycle.Signal.Decline
+                        }
+                        // A failed web view can close before Presented. It must still report 106.
+                        if (webFailure && !gated && lifecycle.phase == RegistrationLifecycle.Phase.Waiting) {
+                            lifecycle = RegistrationLifecycle(gated = false)
+                            lifecycle.receive(RegistrationLifecycle.Signal.Present)
+                        }
+                        val callbacks = lifecycle.receive(if (webFailure && gated) RegistrationLifecycle.Signal.Error else signal)
+                        if (callbacks.isEmpty()) return@withErrorTracking
+                        if (replacing) {
+                            lifecycle = RegistrationLifecycle(gated = true)
+                            sentWillDismiss = false
+                        }
                         context.unregisterCustomCallback?.invoke(paywallInfo.identifier)
                         request.handler?.onDismissHandler?.invoke(paywallInfo, paywallResult)
-                        when (paywallResult) {
-                            is Purchased, is Restored -> {
-                                request.completion?.invoke()
-                            }
-
-                            is Declined -> {
-                                val closeReason = paywallInfo.closeReason
-                                val featureGating = paywallInfo.featureGatingBehavior
-                                if (closeReason.stateShouldComplete && featureGating == FeatureGatingBehavior.NonGated) {
-                                    request.completion?.invoke()
-                                }
-                                if (closeReason == PaywallCloseReason.WebViewFailedToLoad && featureGating == FeatureGatingBehavior.Gated) {
-                                    val error =
-                                        InternalPresentationLogic.presentationError(
-                                            domain = PaywallPresentationError.DOMAIN,
-                                            code = 106,
-                                            title = "Webview Failed",
-                                            value = "Trying to present gated paywall but the webview could not load.",
-                                        )
-                                    request.handler?.onErrorHandler?.invoke(error)
-                                }
-                            }
+                        if (!replacing && RegistrationLifecycle.Callback.Feature in callbacks) request.completion?.invoke()
+                        if (webFailure && gated) {
+                            val error =
+                                InternalPresentationLogic.presentationError(
+                                    domain = PaywallPresentationError.DOMAIN,
+                                    code = 106,
+                                    title = "Webview Failed",
+                                    value = "Trying to present gated paywall but the webview could not load.",
+                                )
+                            request.handler?.onErrorHandler?.invoke(error)
                         }
                     }
 
                     is PaywallState.Skipped -> {
-                        val (reason) = state
-                        request.handler?.onSkipHandler?.invoke(reason)
-                        request.completion?.invoke()
+                        val callbacks = lifecycle.receive(RegistrationLifecycle.Signal.Skip)
+                        if (RegistrationLifecycle.Callback.OnSkip in callbacks) request.handler?.onSkipHandler?.invoke(state.paywallSkippedReason)
+                        if (RegistrationLifecycle.Callback.Feature in callbacks) request.completion?.invoke()
                     }
 
                     is PaywallState.PresentationError -> {
-                        request.handler?.onErrorHandler?.invoke(state.error)
+                        if (RegistrationLifecycle.Callback.OnError in lifecycle.receive(RegistrationLifecycle.Signal.Error)) {
+                            request.handler?.onErrorHandler?.invoke(state.error)
+                        }
                     }
                 }
             }

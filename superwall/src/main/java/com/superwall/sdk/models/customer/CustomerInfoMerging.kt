@@ -1,7 +1,6 @@
 package com.superwall.sdk.models.customer
 
 import com.superwall.sdk.models.entitlements.Entitlement
-import com.superwall.sdk.models.product.Store
 
 /**
  * Merges this CustomerInfo (device) with web CustomerInfo, as iOS's `merging(with:)` does.
@@ -125,65 +124,3 @@ fun mergeEntitlementsPrioritized(entitlements: List<Entitlement>): List<Entitlem
                 winner
             }
         }
-
-/**
- * Orders entitlements that share an id by iOS's priority rules (`shouldTakePriorityOver`).
- * The higher priority entitlement compares greater.
- *
- * Priority order (highest to lowest):
- * 1. Active entitlements (isActive = true)
- * 2. Has transaction history (latestProductId != null, or store == SUPERWALL, which is granted
- *    manually)
- * 3. Lifetime entitlements (isLifetime = true)
- * 4. Non-revoked entitlements (isRevoked = false)
- * 5. Latest expiry time; when only one has an expiry, that one
- * 6. Known willRenew over null, then willRenew = true
- * 7. Known state over null, then not in a grace period
- */
-internal object EntitlementPriorityComparator : Comparator<Entitlement> {
-    override fun compare(
-        a: Entitlement,
-        b: Entitlement,
-    ): Int =
-        when {
-            a.shouldTakePriorityOver(b) -> 1
-            b.shouldTakePriorityOver(a) -> -1
-            else -> 0
-        }
-
-    private fun Entitlement.shouldTakePriorityOver(other: Entitlement): Boolean {
-        if (isActive != other.isActive) return isActive
-
-        val hasHistory = latestProductId != null || store == Store.SUPERWALL
-        val otherHasHistory = other.latestProductId != null || other.store == Store.SUPERWALL
-        if (hasHistory != otherHasHistory) return hasHistory
-
-        val lifetime = isLifetime ?: false
-        val otherLifetime = other.isLifetime ?: false
-        if (lifetime != otherLifetime) return lifetime
-
-        val revoked = isRevoked ?: false
-        val otherRevoked = other.isRevoked ?: false
-        if (revoked != otherRevoked) return !revoked
-
-        val expiry = expiresAt
-        val otherExpiry = other.expiresAt
-        if (expiry != null && otherExpiry != null) {
-            if (expiry != otherExpiry) return expiry > otherExpiry
-        } else if (expiry != null || otherExpiry != null) {
-            return expiry != null
-        }
-
-        if ((willRenew == null) != (other.willRenew == null)) return willRenew != null
-        val renews = willRenew ?: false
-        val otherRenews = other.willRenew ?: false
-        if (renews != otherRenews) return renews
-
-        if ((state == null) != (other.state == null)) return state != null
-        val inGrace = isInGracePeriod ?: false
-        val otherInGrace = other.isInGracePeriod ?: false
-        if (inGrace != otherInGrace) return !inGrace
-
-        return false
-    }
-}
