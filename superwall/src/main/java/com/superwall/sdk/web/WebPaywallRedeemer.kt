@@ -333,7 +333,8 @@ class WebPaywallRedeemer(
                             )
                             return@also
                         }
-                        storeRedemption(response, redemption)
+                        storeRedemption(response)
+                        track(Redemptions(RedemptionState.Complete, redemption))
                         stored = response
                     }
             }
@@ -381,25 +382,18 @@ class WebPaywallRedeemer(
     }
 
     /**
-     * Stores what the server answered for [redemption] and publishes its entitlements and the
-     * subscription status. The caller holds [redemptionStoreMutex].
+     * Stores what the server answered and publishes its entitlements and the subscription
+     * status. Nothing here suspends, so a reset can't land between the caller's last check of
+     * the user and the access it applies. The caller holds [redemptionStoreMutex] and tracks the
+     * redemption once this returns.
      */
-    private suspend fun storeRedemption(
-        response: WebRedemptionResponse,
-        redemption: RedeemType,
-    ) {
+    private fun storeRedemption(response: WebRedemptionResponse) {
         storage.write(LatestRedemptionResponse, response)
         factory.setWebEntitlements(
             response.customerInfo
                 ?.entitlements
                 ?.filter { it.isActive }
                 ?.toSet() ?: emptySet(),
-        )
-        track(
-            Redemptions(
-                RedemptionState.Complete,
-                redemption,
-            ),
         )
         // Apply access before trial handling can wait for notification permission.
         factory.internallySetSubscriptionStatus(
@@ -516,15 +510,18 @@ class WebPaywallRedeemer(
                             vendorId = factory.getDeviceId(),
                         ).also { answer ->
                             val response = (answer as? Either.Success)?.value ?: return@also
-                            if (!requestedFor.isStill(currentRedemptionUser())) return@also
                             val code = response.codes.firstOrNull()?.code ?: return@also
-                            redeemedCheckouts += checkout.checkoutContextId
                             val redemption = RedeemType.Code(code)
-                            factory.willRedeemLink()
-                            track(Redemptions(RedemptionState.Start, redemption))
                             val merged = mergedWithStoredCodes(response)
-                            storeRedemption(merged, redemption)
+                            // Checked right before the store with nothing suspending in between,
+                            // so a reset can't clear access that this then writes back.
+                            if (!requestedFor.isStill(currentRedemptionUser())) return@also
+                            redeemedCheckouts += checkout.checkoutContextId
+                            factory.willRedeemLink()
+                            storeRedemption(merged)
                             redeemed = merged to redemption
+                            track(Redemptions(RedemptionState.Start, redemption))
+                            track(Redemptions(RedemptionState.Complete, redemption))
                         }
                 }
             val response =
@@ -545,6 +542,10 @@ class WebPaywallRedeemer(
                     }
                     delay(CHECKOUT_POLL_INTERVAL_MS)
                 }
+
+                // No code and no status says nothing about the checkout: keep it to ask again,
+                // as iOS does (`noRedemptionFound`).
+                null -> return CheckoutRedemption.Unfinished
 
                 else -> return CheckoutRedemption.Settled
             }

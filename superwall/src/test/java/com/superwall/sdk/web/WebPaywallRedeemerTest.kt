@@ -5,6 +5,8 @@ import com.superwall.sdk.And
 import com.superwall.sdk.Given
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
+import com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.Redemptions
+import com.superwall.sdk.analytics.internal.trackable.InternalSuperwallEvent.Redemptions.RedemptionState
 import com.superwall.sdk.analytics.internal.trackable.Trackable
 import com.superwall.sdk.misc.Either
 import com.superwall.sdk.misc.IOScope
@@ -123,7 +125,7 @@ class WebPaywallRedeemerTest {
     private val getDeviceId: () -> DeviceVendorId = { DeviceVendorId(VendorId("test_vendor")) }
     private val getAlias: () -> String? = { "test_alias" }
     private val setActiveWebEntitlements: (Set<Entitlement>) -> Unit = {}
-    private val track: suspend (Trackable) -> Unit = {}
+    private var track: suspend (Trackable) -> Unit = {}
     private lateinit var redeemer: WebPaywallRedeemer
     private val network: Network = mockk {}
 
@@ -383,6 +385,50 @@ class WebPaywallRedeemerTest {
                     Then("there is nothing more to try and the paywall's spinner comes down") {
                         assertEquals(WebPaywallRedeemer.CheckoutRedemption.Settled, result)
                         assertEquals(listOf("loading=true", "loading=false"), paywallCalls)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a checkout the server answers with no code and no status is left unfinished`() =
+        runTest(testDispatcher) {
+            Given("a poll answer that says nothing about the checkout") {
+                coEvery { network.pollRedemptionResult(any(), any(), any()) } returns
+                    Either.Success(PollRedemptionResultResponse(status = null))
+                withCheckoutRedeemer { redeemer ->
+                    val result =
+                        When("the checkout is redeemed") {
+                            redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Purchase("pro", shouldDismiss = true)))
+                        }
+
+                    Then("it is kept to be tried again, as on iOS") {
+                        assertEquals(WebPaywallRedeemer.CheckoutRedemption.Unfinished, result)
+                        assertTrue(mutableEntitlements.isEmpty())
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a reset while a checkout's redemption is tracked doesn't bring back the old user's access`() =
+        runTest(testDispatcher) {
+            Given("a redeemed checkout, and a reset that lands while the redemption is tracked") {
+                coEvery { network.pollRedemptionResult(any(), any(), any()) } returns Either.Success(redeemedCheckout())
+                track = { event ->
+                    if (event is Redemptions && event.state is RedemptionState.Start) {
+                        // What a reset does to the redeemer's view of the world.
+                        getUserId = { UserId("next_user") }
+                        mutableEntitlements.clear()
+                    }
+                }
+                withCheckoutRedeemer { redeemer ->
+                    When("the checkout is redeemed") {
+                        redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore))
+                    }
+
+                    Then("the reset's cleared access stays cleared") {
+                        assertTrue(mutableEntitlements.isEmpty())
                     }
                 }
             }
@@ -1056,6 +1102,33 @@ class WebPaywallRedeemerTest {
 
                     Then("it is not saved for the new user") {
                         verify(exactly = 0) { storage.write(LatestRedemptionResponse, response) }
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a reset while a redeem's completion is tracked doesn't bring back the old user's access`() =
+        runTest(testDispatcher) {
+            Given("a background redeem, and a reset that lands while its completion is tracked") {
+                coEvery {
+                    network.redeemToken(any(), any(), any(), any(), any(), any(), any())
+                } returns Either.Success(redemptionResponse(webEntitlement))
+                redeemer = redeemerWithoutReferral()
+                testScheduler.advanceUntilIdle()
+                mutableEntitlements.clear()
+                track = { event ->
+                    if (event is Redemptions && event.state is RedemptionState.Complete) {
+                        getUserId = { UserId("next_user") }
+                        mutableEntitlements.clear()
+                    }
+                }
+
+                When("the response arrives") {
+                    redeemer.redeem(WebPaywallRedeemer.RedeemType.Existing)
+
+                    Then("the reset's cleared access stays cleared") {
+                        assertTrue(mutableEntitlements.isEmpty())
                     }
                 }
             }
