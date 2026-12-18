@@ -29,27 +29,8 @@ internal data class PendingTeleport(
     /** The identifier of the paywall that opened it, which is the only one its purchase finishes in. */
     @SerialName("paywallIdentifier")
     val paywallIdentifier: String? = null,
-    /**
-     * The alias of the user who opened it. Null for a teleport stored before owners were, or
-     * opened before the user had one: those are taken to be the current user's.
-     */
-    @SerialName("ownerAliasId")
-    val ownerAliasId: String? = null,
-    /** The app user ID of the user who opened it, if they were identified. */
-    @SerialName("ownerUserId")
-    val ownerUserId: String? = null,
 ) {
     fun hasExpired(now: Long): Boolean = now - openedAt >= TIME_LIMIT_MS
-
-    /** This teleport, opened by [user]. */
-    fun ownedBy(user: RedemptionUser): PendingTeleport = copy(ownerAliasId = user.aliasId, ownerUserId = user.userId?.value)
-
-    /**
-     * Whether it's still [current]'s to finish: one opened before a reset or by another app
-     * user isn't. An anonymous user identified since still counts, as for a redemption.
-     */
-    fun belongsTo(current: RedemptionUser): Boolean =
-        ownerAliasId == null || RedemptionUser(ownerUserId?.let(::UserId), ownerAliasId).isStill(current)
 
     /**
      * Where its purchase finishes when no page reports it: in the paywall that opened it,

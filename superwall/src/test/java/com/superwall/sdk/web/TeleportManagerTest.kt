@@ -11,7 +11,6 @@ import com.superwall.sdk.storage.PendingTeleportStorage
 import com.superwall.sdk.storage.Storable
 import com.superwall.sdk.storage.Storage
 import com.superwall.sdk.web.WebPaywallRedeemer.CheckoutRedemption
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -20,7 +19,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -83,19 +81,16 @@ class TeleportManagerTest {
     // What happens while a teleport's status is being read, such as a reset.
     private var duringStatusRequest: () -> Unit = {}
 
-    // Status requests that stay out until the test answers them, by teleport.
-    private val heldStatuses = mutableMapOf<String, CompletableDeferred<Either<TeleportStatusResponse, NetworkError>>>()
-
     private fun TestScope.manager(): TeleportManager {
         // The production actor, on a dispatcher that runs each action as it is dispatched.
         val actorScope = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
         return TeleportManager(
             storage = storage,
             scope = this,
-            teleportStatus = { teleportId ->
+            teleportStatus = {
                 teleportStatusCalls++
                 duringStatusRequest()
-                heldStatuses.remove(teleportId)?.await() ?: teleportStatuses.removeFirst()
+                teleportStatuses.removeFirst()
             },
             checkoutStatus = { checkoutStatuses.removeFirst() },
             redeemCheckout = { checkout ->
@@ -104,7 +99,7 @@ class TeleportManagerTest {
                 redemption
             },
             paywallPresented = { isPaywallPresented },
-            user = { user },
+            currentUser = { user },
             now = { now },
             actor = SequentialActor(TeleportState(), actorScope),
         )
@@ -120,9 +115,8 @@ class TeleportManagerTest {
             Given("a paywall page opens a teleport") {
                 manager().teleportOpened(teleport)
 
-                Then("it is kept for a later check, as the current user's") {
-                    assertEquals(teleport.ownedBy(user), stored())
-                    assertEquals("alias_1", stored()?.ownerAliasId)
+                Then("it is kept for a later check") {
+                    assertEquals(teleport, stored())
                 }
             }
         }
@@ -345,7 +339,7 @@ class TeleportManagerTest {
                 Then("the page is left to finish it") {
                     assertFalse(recovered)
                     assertEquals(0, teleportStatusCalls)
-                    assertEquals(teleport.ownedBy(user), stored())
+                    assertEquals(teleport, stored())
                 }
             }
         }
@@ -447,7 +441,7 @@ class TeleportManagerTest {
                 }
 
                 Then("the teleport is kept, and the next check reads it though the paywall is presented") {
-                    assertEquals(teleport.ownedBy(user), stored())
+                    assertEquals(teleport, stored())
                     redemption = CheckoutRedemption.Redeemed
                     teleportStatuses += status("completed", "cc_1")
                     assertTrue(manager.recover())
@@ -468,7 +462,7 @@ class TeleportManagerTest {
                     manager.checkoutAbandoned("tp_1")
 
                     Then("only its own teleport is forgotten") {
-                        assertEquals(teleport.ownedBy(user), keptAfterOther)
+                        assertEquals(teleport, keptAfterOther)
                         assertNull(stored())
                     }
                 }
@@ -490,7 +484,7 @@ class TeleportManagerTest {
                 }
 
                 Then("the newer teleport is still saved") {
-                    assertEquals(newer.ownedBy(user), stored())
+                    assertEquals(newer, stored())
                 }
             }
         }
@@ -582,138 +576,6 @@ class TeleportManagerTest {
                     assertEquals(1, teleportStatusCalls)
                     teleportStatuses += status("completed", "cc_1")
                     assertTrue(first.await())
-                }
-            }
-        }
-
-    @Test
-    fun `a newer teleport is checked while an older one is still being read`() =
-        runTest {
-            Given("a check reading a teleport's status, and a newer teleport opened and paid meanwhile") {
-                storage.write(PendingTeleportStorage, teleport)
-                val olderStatus = CompletableDeferred<Either<TeleportStatusResponse, NetworkError>>()
-                heldStatuses["tp_1"] = olderStatus
-                val manager = manager()
-                val older = async { manager.recover() }
-                runCurrent()
-                manager.teleportOpened(teleport.copy(teleportId = "tp_2"))
-                teleportStatuses += status("completed", "cc_2")
-
-                val newer = When("the newer one's check runs while the older one's request is out") { manager.recover() }
-
-                Then("the newer one is redeemed and forgotten, and the older check drops its answer") {
-                    assertTrue(newer)
-                    olderStatus.complete(status("completed", "cc_1"))
-                    assertFalse(older.await())
-                    assertEquals(listOf("cc_2"), redeemed.map { it.checkoutContextId })
-                    assertNull(stored())
-                }
-            }
-        }
-
-    @Test
-    fun `a check claims each teleport once, and ends only its own claim`() {
-        val first = Any()
-        val second = Any()
-        val other = Any()
-        var state = TeleportState()
-        state = TeleportState.Updates.RecoveryStarted("tp_1", first).reduce(state)
-        state = TeleportState.Updates.RecoveryStarted("tp_1", second).reduce(state)
-        state = TeleportState.Updates.RecoveryStarted("tp_2", other).reduce(state)
-        assertEquals(mapOf("tp_1" to first, "tp_2" to other), state.recoveries)
-
-        state = TeleportState.Updates.RecoveryEnded("tp_1", second).reduce(state)
-        assertEquals(mapOf("tp_1" to first, "tp_2" to other), state.recoveries)
-        state = TeleportState.Updates.RecoveryEnded("tp_1", first).reduce(state)
-        assertEquals(mapOf("tp_2" to other), state.recoveries)
-    }
-
-    @Test
-    fun `a teleport opened before a reset isn't saved once the reset has run`() =
-        runTest {
-            Given("a teleport opened for one user, whose save is still queued when a reset clears storage") {
-                val manager = manager()
-                val opened = teleport.ownedBy(user)
-                storage.clean()
-                user = RedemptionUser(userId = null, aliasId = "alias_2")
-
-                When("the save runs") { manager.effect(TeleportState.Actions.Open(opened)) }
-
-                Then("nothing is saved for the next user") {
-                    assertNull(stored())
-                    teleportStatuses += status("completed", "cc_1")
-                    assertFalse(manager.recover())
-                    assertTrue(redeemed.isEmpty())
-                }
-            }
-        }
-
-    @Test
-    fun `a saved teleport of another user is forgotten, not redeemed`() =
-        runTest {
-            Given("a saved teleport whose owner is no longer the user") {
-                storage.write(PendingTeleportStorage, teleport.ownedBy(RedemptionUser(userId = null, aliasId = "alias_0")))
-
-                val recovered = When("a check runs") { manager().recover() }
-
-                Then("its status isn't read, and it's forgotten") {
-                    assertFalse(recovered)
-                    assertEquals(0, teleportStatusCalls)
-                    assertNull(stored())
-                }
-            }
-        }
-
-    @Test
-    fun `a saved teleport of another identified user is forgotten`() =
-        runTest {
-            Given("a teleport an identified user opened, and another app user ID since") {
-                storage.write(PendingTeleportStorage, teleport.ownedBy(RedemptionUser(UserId("first"), "alias_1")))
-                user = RedemptionUser(UserId("second"), "alias_1")
-
-                val recovered = When("a check runs") { manager().recover() }
-
-                Then("it's forgotten") {
-                    assertFalse(recovered)
-                    assertNull(stored())
-                }
-            }
-        }
-
-    @Test
-    fun `a teleport opened anonymously is still recovered once the user is identified`() =
-        runTest {
-            Given("a teleport opened by an anonymous user who has been identified since") {
-                storage.write(PendingTeleportStorage, teleport.ownedBy(user))
-                user = RedemptionUser(UserId("identified"), "alias_1")
-                teleportStatuses += status("completed", "cc_1")
-
-                val recovered = When("a check runs") { manager().recover() }
-
-                Then("it's redeemed") {
-                    assertTrue(recovered)
-                    assertEquals(listOf("cc_1"), redeemed.map { it.checkoutContextId })
-                }
-            }
-        }
-
-    @Test
-    fun `a teleport saved before owners were stored is decoded without one and recovered`() =
-        runTest {
-            Given("a teleport saved by an earlier release") {
-                val saved =
-                    Json.decodeFromString(
-                        PendingTeleport.serializer(),
-                        """{"teleportId":"tp_1","productId":"pro","openedAt":$now}""",
-                    )
-                storage.write(PendingTeleportStorage, saved)
-                teleportStatuses += status("completed", "cc_1")
-
-                val recovered = When("a check runs") { manager().recover() }
-
-                Then("it's taken to be the current user's") {
-                    assertNull(saved.ownerAliasId)
-                    assertTrue(recovered)
                 }
             }
         }

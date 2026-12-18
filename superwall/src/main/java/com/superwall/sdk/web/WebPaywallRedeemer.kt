@@ -139,7 +139,7 @@ class WebPaywallRedeemer(
             checkoutStatus = { network.checkoutStatus(it) },
             redeemCheckout = { redeemCheckout(it) },
             paywallPresented = { factory.isPaywallVisible() },
-            user = { currentRedemptionUser() },
+            currentUser = { currentRedemptionUser() },
             now = { factory.currentTimeMillis() },
         )
 

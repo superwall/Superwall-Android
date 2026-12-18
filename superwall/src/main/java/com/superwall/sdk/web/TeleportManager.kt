@@ -28,11 +28,8 @@ import kotlinx.coroutines.launch
 internal data class TeleportState(
     /** Teleports whose page is still there to report how they went. */
     val withPage: Set<String> = emptySet(),
-    /**
-     * The checks reading a teleport's status while they run, by teleport. One teleport is read
-     * by one check at a time, but a check of an older teleport doesn't hold up a newer one's.
-     */
-    val recoveries: Map<String, Any> = emptyMap(),
+    /** The check reading the stored teleport's status, while one runs. */
+    val recovery: Any? = null,
 ) {
     internal sealed class Updates(
         override val reduce: (TeleportState) -> TeleportState,
@@ -47,37 +44,26 @@ internal data class TeleportState(
             val teleportId: String,
         ) : Updates({ it.copy(withPage = it.withPage - teleportId) })
 
-        /** The check [claim] of [teleportId] starts, unless one of it is running. */
+        /** The check [claim] starts, unless one is running. */
         class RecoveryStarted(
-            val teleportId: String,
             val claim: Any,
-        ) : Updates({
-                if (teleportId in it.recoveries) it else it.copy(recoveries = it.recoveries + (teleportId to claim))
-            })
+        ) : Updates({ if (it.recovery == null) it.copy(recovery = claim) else it })
 
-        /** The check [claim] of [teleportId] is over. Another check's claim is left alone. */
+        /** The check [claim] is over. Another check's claim is left alone. */
         class RecoveryEnded(
-            val teleportId: String,
             val claim: Any,
-        ) : Updates({
-                if (it.recoveries[teleportId] === claim) it.copy(recoveries = it.recoveries - teleportId) else it
-            })
+        ) : Updates({ if (it.recovery === claim) it.copy(recovery = null) else it })
     }
 
     internal sealed class Actions(
         override val execute: suspend TeleportContext.() -> Unit,
     ) : TypedAction<TeleportContext> {
-        /**
-         * The page opened [teleport] in the browser: it replaces the one stored. Dropped if its
-         * owner is no longer the user, since a reset may have cleared storage after it was opened.
-         */
+        /** The page opened [teleport] in the browser: it replaces the one stored. */
         data class Open(
             val teleport: PendingTeleport,
         ) : Actions({
-                if (teleport.belongsTo(currentUser())) {
-                    update(Updates.PageHolds(teleport.teleportId))
-                    storage.write(PendingTeleportStorage, teleport)
-                }
+                update(Updates.PageHolds(teleport.teleportId))
+                storage.write(PendingTeleportStorage, teleport)
             })
 
         /** Forgets the stored teleport, but only if it's [teleportId], so a newer one stays. */
@@ -102,9 +88,8 @@ internal data class TeleportState(
 
         /**
          * Completes [claimed] with the stored teleport when the check [claim] is to read its
-         * status, or with null: there is none, it's past its time limit or another user's (and
-         * forgotten), its page is still on screen to finish it, or another check is already
-         * reading it.
+         * status, or with null: there is none, it's past its time limit (and forgotten), its
+         * page is still on screen to finish it, or another check is already reading it.
          */
         class ClaimRecovery(
             val claim: Any,
@@ -115,7 +100,7 @@ internal data class TeleportState(
                     when {
                         teleport == null -> null
 
-                        teleport.hasExpired(currentTimeMillis()) || !teleport.belongsTo(currentUser()) -> {
+                        teleport.hasExpired(currentTimeMillis()) -> {
                             update(Updates.PageLeft(teleport.teleportId))
                             storage.delete(PendingTeleportStorage)
                             null
@@ -123,10 +108,10 @@ internal data class TeleportState(
 
                         teleport.teleportId in state.value.withPage && isPaywallPresented() -> null
 
-                        teleport.teleportId in state.value.recoveries -> null
+                        state.value.recovery != null -> null
 
                         else -> {
-                            update(Updates.RecoveryStarted(teleport.teleportId, claim))
+                            update(Updates.RecoveryStarted(claim))
                             teleport
                         }
                     }
@@ -140,9 +125,6 @@ internal interface TeleportContext : StoreContext<TeleportState, TeleportContext
     val storage: Storage
 
     fun currentTimeMillis(): Long
-
-    /** Who the user is now. */
-    fun currentUser(): RedemptionUser
 
     suspend fun isPaywallPresented(): Boolean
 
@@ -170,7 +152,7 @@ internal class TeleportManager(
     private val checkoutStatus: suspend (checkoutId: String) -> Either<CheckoutStatusResponse, NetworkError>,
     private val redeemCheckout: suspend (PaidCheckout) -> CheckoutRedemption,
     private val paywallPresented: suspend () -> Boolean,
-    private val user: () -> RedemptionUser,
+    private val currentUser: () -> RedemptionUser,
     private val now: () -> Long = { System.currentTimeMillis() },
     /**
      * How long to wait before each further look at a teleport whose checkout was started but
@@ -181,15 +163,13 @@ internal class TeleportManager(
 ) : TeleportContext {
     override fun currentTimeMillis(): Long = now()
 
-    override fun currentUser(): RedemptionUser = user()
-
     override suspend fun isPaywallPresented(): Boolean = paywallPresented()
 
     /**
      * The paywall page opened [teleport] in the browser. Kept until the page settles it or a
-     * check reads how it went, for the user who is current now. Nothing is blocked by it.
+     * check reads how it went. Nothing is blocked by it.
      */
-    fun teleportOpened(teleport: PendingTeleport) = effect(TeleportState.Actions.Open(teleport.ownedBy(currentUser())))
+    fun teleportOpened(teleport: PendingTeleport) = effect(TeleportState.Actions.Open(teleport))
 
     /**
      * The paywall that opened the teleport was dismissed, or its page loaded again, so the page
@@ -254,12 +234,10 @@ internal class TeleportManager(
         // Read before the teleport is, so a reset in between shows as a change of user.
         val requestedFor = currentUser()
         val claim = Any()
-        var claimedId: String? = null
         try {
             val claimed = CompletableDeferred<PendingTeleport?>()
             immediate(TeleportState.Actions.ClaimRecovery(claim, claimed))
             val teleport = claimed.await() ?: return false
-            claimedId = teleport.teleportId
             for (wait in listOf(0L) + claimedRecheckDelaysMs) {
                 delay(wait)
                 // The page settled it, a newer teleport replaced it, or the user changed, while this waited.
@@ -290,7 +268,7 @@ internal class TeleportManager(
             }
             return false
         } finally {
-            claimedId?.let { update(TeleportState.Updates.RecoveryEnded(it, claim)) }
+            update(TeleportState.Updates.RecoveryEnded(claim))
         }
     }
 
