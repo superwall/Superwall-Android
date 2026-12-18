@@ -87,6 +87,19 @@ data class IdentityState(
                         pending is Pending.Assignments
             }
 
+    /**
+     * Whether an action queued or running will clear this user's web access and replace them: a
+     * reset, or an identify that logs in someone else. It's marked when the action is queued and
+     * lifted once the identity has changed, so it covers the gap in which the action has cleared
+     * access but the identity is still the old one.
+     */
+    internal val isReplacingUser: Boolean
+        get() =
+            pending.any { pending ->
+                pending is Pending.Reset ||
+                    (pending is Pending.Identification && appUserId != null && IdentityLogic.sanitize(pending.id) != appUserId)
+            }
+
     /** Whether [userId] is logged in under [aliasId]: the same login, not a later one after a reset. */
     internal fun isSession(
         userId: String,

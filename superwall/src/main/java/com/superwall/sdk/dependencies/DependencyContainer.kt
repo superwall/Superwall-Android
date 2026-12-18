@@ -915,6 +915,7 @@ class DependencyContainer internal constructor(
                 factory = this,
             )
         reedemer.purchasePaywall = makeWebPurchasePaywall()
+        reedemer.isReplacingUser = { identityManager.isReplacingUser }
 
         ioScope.launch {
             appLifecycleObserver.isInBackground.filter { !it }.collect {

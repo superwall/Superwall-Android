@@ -264,14 +264,11 @@ class WebPaywallRedeemer(
     // paywall, which can wait on the user.
     private val redemptionStoreMutex = Mutex()
 
-    // A reset clears access on the identity queue, then changes the identity. The check of the
-    // user and the store of an answer hold this, as clear() does, so they can't interleave
-    // across threads, and [clears] marks the user as gone from the moment their access is
-    // cleared. Nothing that waits, or calls the app, runs while it's held.
-    private val accessLock = Any()
-
-    // Guarded by [accessLock].
-    private var clears = 0
+    /**
+     * Whether an identity action that clears the current user's access and replaces them is
+     * queued or running (`IdentityState.isReplacingUser`). Set by the dependency container.
+     */
+    internal var isReplacingUser: () -> Boolean = { false }
 
     private suspend fun performRedeem(redemption: RedeemType) {
         Logger.debug(
@@ -335,13 +332,11 @@ class WebPaywallRedeemer(
                         // identity change starts a redeem of its own. A code redemption is kept, since the
                         // code was redeemed regardless.
                         val isStored =
-                            synchronized(accessLock) {
-                                if (redemption !is RedeemType.Code && currentRedemptionUser() != requestedFor) {
-                                    false
-                                } else {
-                                    storeRedemption(response)
-                                    true
-                                }
+                            if (redemption is RedeemType.Code) {
+                                storeRedemption(response)
+                                true
+                            } else {
+                                storeIfStill(response) { it == requestedFor }
                             }
                         if (!isStored) {
                             Logger.debug(
@@ -399,9 +394,31 @@ class WebPaywallRedeemer(
     }
 
     /**
+     * Stores [response] if [belongsTo] the current user, and returns whether it was kept. The
+     * caller holds [redemptionStoreMutex].
+     *
+     * A reset (or an identify that replaces a user) clears access in an identity action and
+     * changes the identity later in that same action, and the action shows in
+     * [isReplacingUser] from when it's queued until the identity has changed. So the user is
+     * looked at again after the store: an answer stored after the reset cleared access then
+     * sees the reset or the new user, and takes the access it wrote back out. One stored before
+     * the clear is removed by the clear itself. Nothing here locks the identity queue.
+     */
+    private fun storeIfStill(
+        response: WebRedemptionResponse,
+        belongsTo: (current: RedemptionUser) -> Boolean,
+    ): Boolean {
+        fun isCurrent() = !isReplacingUser() && belongsTo(currentRedemptionUser())
+        if (!isCurrent()) return false
+        storeRedemption(response)
+        if (isCurrent()) return true
+        clearAccess(RedemptionOwnershipType.AppUser)
+        return false
+    }
+
+    /**
      * Stores what the server answered and publishes its entitlements and the subscription
-     * status. The caller holds [redemptionStoreMutex], and [accessLock] from its last check of
-     * the user until this returns, so a reset's [clear] runs wholly before or after it.
+     * status. The caller holds [redemptionStoreMutex].
      */
     private fun storeRedemption(response: WebRedemptionResponse) {
         storage.write(LatestRedemptionResponse, response)
@@ -529,13 +546,7 @@ class WebPaywallRedeemer(
                             val code = response.codes.firstOrNull()?.code ?: return@also
                             val redemption = RedeemType.Code(code)
                             val merged = mergedWithStoredCodes(response)
-                            // Checked and stored under the lock clear() takes, so a reset can't
-                            // clear access that this then writes back.
-                            val isStored =
-                                synchronized(accessLock) {
-                                    requestedFor.isStill(currentRedemptionUser()).also { if (it) storeRedemption(merged) }
-                                }
-                            if (!isStored) return@also
+                            if (!storeIfStill(merged, requestedFor::isStill)) return@also
                             redeemedCheckouts += checkout.checkoutContextId
                             factory.willRedeemLink()
                             redeemed = merged to redemption
@@ -597,8 +608,7 @@ class WebPaywallRedeemer(
         )
     }
 
-    private fun currentRedemptionUser() =
-        synchronized(accessLock) { RedemptionUser(factory.getUserId(), factory.getAliasId(), clears) }
+    private fun currentRedemptionUser() = RedemptionUser(factory.getUserId(), factory.getAliasId())
 
     private fun currentUser(): Pair<UserId?, String?> = factory.getUserId() to factory.getAliasId()
 
@@ -744,12 +754,7 @@ class WebPaywallRedeemer(
     }
 
     fun clear(ownership: RedemptionOwnershipType) {
-        // Under the lock a redemption checks its user and stores under, and counted, so one
-        // that checks after this (the identity changes only later) is dropped.
-        synchronized(accessLock) {
-            clears++
-            clearAccess(ownership)
-        }
+        clearAccess(ownership)
         redemptionJob?.cancel()
         redemptionJob =
             ioScope.launch {
