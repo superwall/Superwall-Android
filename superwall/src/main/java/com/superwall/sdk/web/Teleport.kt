@@ -171,13 +171,23 @@ internal interface WebPurchasePaywall {
 internal data class RedemptionUser(
     val userId: UserId?,
     val aliasId: String?,
+    /**
+     * How many times the redeemer had cleared a user's access when this was read, or null when
+     * not known (an owner read back from storage). A reset clears access before the identity
+     * changes, so a count that moved on marks a user who is on their way out.
+     */
+    val clears: Int? = null,
 ) {
     /**
      * Whether a redemption started for this user still belongs to [current]. A reset gives a
      * new alias, and a different app user ID is a different user. An anonymous user who has
-     * been identified since is the same person, as on iOS.
+     * been identified since is the same person, as on iOS. Access cleared since (by a reset or
+     * an identify that replaces a user) counts as another user, even before the identity changes.
      */
-    fun isStill(current: RedemptionUser): Boolean = aliasId == current.aliasId && (userId == null || userId == current.userId)
+    fun isStill(current: RedemptionUser): Boolean =
+        aliasId == current.aliasId &&
+            (userId == null || userId == current.userId) &&
+            (clears == null || current.clears == null || clears == current.clears)
 }
 
 /** A paid web checkout to redeem. */

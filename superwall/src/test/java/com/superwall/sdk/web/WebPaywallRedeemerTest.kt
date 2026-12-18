@@ -226,7 +226,7 @@ class WebPaywallRedeemerTest {
         checkoutContextId: String,
         completion: WebPurchaseCompletion,
         target: WebPurchaseTarget = reportingPresentation,
-    ) = PaidCheckout(checkoutContextId, completion, target, RedemptionUser(getUserId(), getAlias()))
+    ) = PaidCheckout(checkoutContextId, completion, target, RedemptionUser(getUserId(), getAlias(), clears = 0))
 
     // What a checkout redemption asked of the presented paywall, in order.
     private val paywallCalls = mutableListOf<String>()
@@ -262,8 +262,12 @@ class WebPaywallRedeemerTest {
         )
 
     /** A redeemer with nothing to redeem at launch, for the checkout redemption tests. */
+    // The web entitlements the redeemer published, in order.
+    private val publishedWebEntitlements = mutableListOf<Set<Entitlement>>()
+
     private suspend fun withCheckoutRedeemer(
         nowFn: () -> Long = { 10_000L },
+        willRedeemLink: () -> Unit = {},
         block: suspend (WebPaywallRedeemer) -> Unit,
     ) {
         val scope = IOScope(testDispatcher)
@@ -280,7 +284,12 @@ class WebPaywallRedeemerTest {
                     network,
                     storage,
                     customerInfoManager = mockk(relaxed = true),
-                    factory = TestFactory(nowFn = nowFn),
+                    factory =
+                        TestFactory(
+                            nowFn = nowFn,
+                            willRedeemLinkFn = willRedeemLink,
+                            setWebEntitlementsFn = { publishedWebEntitlements += it },
+                        ),
                 ).also {
                     it.pollingContext = testDispatcher
                     it.purchasePaywall = testPaywall
@@ -429,6 +438,52 @@ class WebPaywallRedeemerTest {
 
                     Then("the reset's cleared access stays cleared") {
                         assertTrue(mutableEntitlements.isEmpty())
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a reset that clears access while a checkout's answer is out drops the answer`() =
+        runTest(testDispatcher) {
+            Given("a redeemed checkout whose user is reset while the request is out") {
+                // A reset clears the redeemer's access first and changes the identity only after,
+                // so the answer can arrive while the user still looks the same.
+                lateinit var current: WebPaywallRedeemer
+                coEvery { network.pollRedemptionResult(any(), any(), any()) } coAnswers {
+                    current.clear(RedemptionOwnershipType.AppUser)
+                    Either.Success(redeemedCheckout())
+                }
+                withCheckoutRedeemer { redeemer ->
+                    current = redeemer
+                    val result =
+                        When("the checkout is redeemed") {
+                            redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore))
+                        }
+
+                    Then("the old user's access isn't written back over the reset") {
+                        assertEquals(WebPaywallRedeemer.CheckoutRedemption.Settled, result)
+                        assertEquals(emptySet<Entitlement>(), publishedWebEntitlements.last())
+                        verify(exactly = 0) { storage.write(LatestRedemptionResponse, match { it.codes.isNotEmpty() }) }
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `an app that resets in willRedeemLink keeps the reset's cleared access`() =
+        runTest(testDispatcher) {
+            Given("a redeemed checkout, and an app whose willRedeemLink resets the user") {
+                lateinit var current: WebPaywallRedeemer
+                coEvery { network.pollRedemptionResult(any(), any(), any()) } returns Either.Success(redeemedCheckout())
+                withCheckoutRedeemer(willRedeemLink = { current.clear(RedemptionOwnershipType.AppUser) }) { redeemer ->
+                    current = redeemer
+                    When("the checkout is redeemed") {
+                        redeemer.redeemCheckout(paid("cc_1", WebPurchaseCompletion.Restore))
+                    }
+
+                    Then("the reset comes after the store, so access stays cleared") {
+                        assertEquals(emptySet<Entitlement>(), publishedWebEntitlements.last())
                     }
                 }
             }
@@ -1129,6 +1184,50 @@ class WebPaywallRedeemerTest {
 
                     Then("the reset's cleared access stays cleared") {
                         assertTrue(mutableEntitlements.isEmpty())
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a reset that clears access while a redeem's answer is out drops the answer`() =
+        runTest(testDispatcher) {
+            Given("a background redeem whose user is reset while the request is out") {
+                val response = redemptionResponse(webEntitlement)
+                val published = mutableListOf<Set<Entitlement>>()
+                var hasReset = false
+                coEvery { deepLinkReferrer.checkForReferral() } returns Result.failure(Exception("no referral"))
+                lateinit var current: WebPaywallRedeemer
+                coEvery {
+                    network.redeemToken(any(), any(), any(), any(), any(), any(), any())
+                } coAnswers {
+                    // Once: the reset's own redeem asks again.
+                    if (!hasReset) {
+                        hasReset = true
+                        current.clear(RedemptionOwnershipType.AppUser)
+                    }
+                    Either.Success(response)
+                }
+                current =
+                    WebPaywallRedeemer(
+                        context,
+                        IOScope(testDispatcher),
+                        deepLinkReferrer,
+                        network,
+                        storage,
+                        customerInfoManager = mockk(relaxed = true),
+                        factory = TestFactory(setWebEntitlementsFn = { published += it }),
+                    )
+                testScheduler.runCurrent()
+                published.clear()
+                hasReset = false
+
+                When("the response arrives") {
+                    current.redeem(WebPaywallRedeemer.RedeemType.Existing)
+
+                    Then("the answer for the reset user isn't stored after the reset's clear") {
+                        assertEquals(emptySet<Entitlement>(), published.first())
+                        assertEquals(1, published.size)
                     }
                 }
             }

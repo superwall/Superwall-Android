@@ -264,6 +264,15 @@ class WebPaywallRedeemer(
     // paywall, which can wait on the user.
     private val redemptionStoreMutex = Mutex()
 
+    // A reset clears access on the identity queue, then changes the identity. The check of the
+    // user and the store of an answer hold this, as clear() does, so they can't interleave
+    // across threads, and [clears] marks the user as gone from the moment their access is
+    // cleared. Nothing that waits, or calls the app, runs while it's held.
+    private val accessLock = Any()
+
+    // Guarded by [accessLock].
+    private var clears = 0
+
     private suspend fun performRedeem(redemption: RedeemType) {
         Logger.debug(
             LogLevel.debug,
@@ -309,7 +318,7 @@ class WebPaywallRedeemer(
                     }
                 }
                 track(Redemptions(RedemptionState.Start, redemption))
-                val requestedFor = currentUser()
+                val requestedFor = currentRedemptionUser()
                 network
                     .redeemToken(
                         allCodes,
@@ -325,7 +334,16 @@ class WebPaywallRedeemer(
                         // meanwhile (identify or reset), its entitlements aren't theirs, so drop it; the
                         // identity change starts a redeem of its own. A code redemption is kept, since the
                         // code was redeemed regardless.
-                        if (redemption !is RedeemType.Code && currentUser() != requestedFor) {
+                        val isStored =
+                            synchronized(accessLock) {
+                                if (redemption !is RedeemType.Code && currentRedemptionUser() != requestedFor) {
+                                    false
+                                } else {
+                                    storeRedemption(response)
+                                    true
+                                }
+                            }
+                        if (!isStored) {
                             Logger.debug(
                                 logLevel = LogLevel.debug,
                                 scope = LogScope.webEntitlements,
@@ -333,7 +351,6 @@ class WebPaywallRedeemer(
                             )
                             return@also
                         }
-                        storeRedemption(response)
                         track(Redemptions(RedemptionState.Complete, redemption))
                         stored = response
                     }
@@ -383,9 +400,8 @@ class WebPaywallRedeemer(
 
     /**
      * Stores what the server answered and publishes its entitlements and the subscription
-     * status. Nothing here suspends, so a reset can't land between the caller's last check of
-     * the user and the access it applies. The caller holds [redemptionStoreMutex] and tracks the
-     * redemption once this returns.
+     * status. The caller holds [redemptionStoreMutex], and [accessLock] from its last check of
+     * the user until this returns, so a reset's [clear] runs wholly before or after it.
      */
     private fun storeRedemption(response: WebRedemptionResponse) {
         storage.write(LatestRedemptionResponse, response)
@@ -513,12 +529,15 @@ class WebPaywallRedeemer(
                             val code = response.codes.firstOrNull()?.code ?: return@also
                             val redemption = RedeemType.Code(code)
                             val merged = mergedWithStoredCodes(response)
-                            // Checked right before the store with nothing suspending in between,
-                            // so a reset can't clear access that this then writes back.
-                            if (!requestedFor.isStill(currentRedemptionUser())) return@also
+                            // Checked and stored under the lock clear() takes, so a reset can't
+                            // clear access that this then writes back.
+                            val isStored =
+                                synchronized(accessLock) {
+                                    requestedFor.isStill(currentRedemptionUser()).also { if (it) storeRedemption(merged) }
+                                }
+                            if (!isStored) return@also
                             redeemedCheckouts += checkout.checkoutContextId
                             factory.willRedeemLink()
-                            storeRedemption(merged)
                             redeemed = merged to redemption
                             track(Redemptions(RedemptionState.Start, redemption))
                             track(Redemptions(RedemptionState.Complete, redemption))
@@ -578,7 +597,8 @@ class WebPaywallRedeemer(
         )
     }
 
-    private fun currentRedemptionUser() = RedemptionUser(factory.getUserId(), factory.getAliasId())
+    private fun currentRedemptionUser() =
+        synchronized(accessLock) { RedemptionUser(factory.getUserId(), factory.getAliasId(), clears) }
 
     private fun currentUser(): Pair<UserId?, String?> = factory.getUserId() to factory.getAliasId()
 
@@ -724,6 +744,20 @@ class WebPaywallRedeemer(
     }
 
     fun clear(ownership: RedemptionOwnershipType) {
+        // Under the lock a redemption checks its user and stores under, and counted, so one
+        // that checks after this (the identity changes only later) is dropped.
+        synchronized(accessLock) {
+            clears++
+            clearAccess(ownership)
+        }
+        redemptionJob?.cancel()
+        redemptionJob =
+            ioScope.launch {
+                redeem(RedeemType.Existing)
+            }
+    }
+
+    private fun clearAccess(ownership: RedemptionOwnershipType) {
         val latestResponse = storage.read(LatestRedemptionResponse)
         // User has not redeemed anything yet
         // Find success codes that belong to the user
@@ -763,11 +797,6 @@ class WebPaywallRedeemer(
                 factory.getActiveDeviceEntitlements(),
             ),
         )
-        redemptionJob?.cancel()
-        redemptionJob =
-            ioScope.launch {
-                redeem(RedeemType.Existing)
-            }
     }
 
     /**
