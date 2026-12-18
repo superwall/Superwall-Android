@@ -355,6 +355,30 @@ data class PaywallViewState(
                 state.copy(loadingState = newState)
             })
 
+        /**
+         * Puts the purchase spinner up over a paywall that is ready. A paywall in any other
+         * loading state, such as one whose page is loading again, is left as it is.
+         */
+        internal object BeginPurchaseLoading : Updates({ state ->
+            if (state.loadingState is PaywallLoadingState.Ready) {
+                state.copy(loadingState = PaywallLoadingState.LoadingPurchase)
+            } else {
+                state
+            }
+        })
+
+        /**
+         * Takes the purchase spinner down, if it's still up. A loading state set since, such as
+         * by the page loading again, is left as it is, so the paywall isn't marked ready early.
+         */
+        internal object EndPurchaseLoading : Updates({ state ->
+            if (state.loadingState is PaywallLoadingState.LoadingPurchase) {
+                state.copy(loadingState = PaywallLoadingState.Ready)
+            } else {
+                state
+            }
+        })
+
         object ClearStatePublisher : Updates({
             it.copy(paywallStatePublisher = null)
         })

@@ -21,6 +21,7 @@ import com.superwall.sdk.paywall.view.survey.SurveyPresentationResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotSame
 import org.junit.Test
 import java.util.Date
@@ -46,6 +47,28 @@ class PaywallViewStateTest {
             paywallOverrides = null,
             flags = flags,
         )
+    }
+
+    @Test
+    fun purchaseLoading_onlyBeginsFromReadyAndOnlyEndsItself() {
+        Given("paywalls in each loading state") {
+            val ready = makeState().copy(loadingState = PaywallLoadingState.Ready)
+            val loadingUrl = makeState().copy(loadingState = PaywallLoadingState.LoadingURL)
+            val loadingPurchase = makeState().copy(loadingState = PaywallLoadingState.LoadingPurchase)
+            val begin = PaywallViewState.Updates.BeginPurchaseLoading
+            val end = PaywallViewState.Updates.EndPurchaseLoading
+
+            Then("the purchase spinner goes up only over a ready paywall") {
+                assertEquals(PaywallLoadingState.LoadingPurchase, begin.transform(ready).loadingState)
+                assertSame(loadingUrl, begin.transform(loadingUrl))
+            }
+
+            Then("and comes down only if it's still up, leaving a page that is loading again as it is") {
+                assertEquals(PaywallLoadingState.Ready, end.transform(loadingPurchase).loadingState)
+                assertSame(loadingUrl, end.transform(loadingUrl))
+                assertSame(ready, end.transform(ready))
+            }
+        }
     }
 
     @Test

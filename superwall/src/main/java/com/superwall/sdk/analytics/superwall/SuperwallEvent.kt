@@ -190,6 +190,16 @@ sealed class SuperwallEvent {
             get() = SuperwallEvents.TeleportOpen.rawName
     }
 
+    // / When a return link brings the user back to the app from a teleported web flow.
+    // /
+    // / `paywallInfo` is the `PaywallInfo` of the presented paywall, if one is presented.
+    data class TeleportReturn(
+        val paywallInfo: PaywallInfo?,
+    ) : SuperwallEvent() {
+        override val rawName: String
+            get() = SuperwallEvents.TeleportReturn.rawName
+    }
+
     // / When a paywall is closed.
     data class PaywallClose(
         val paywallInfo: PaywallInfo,

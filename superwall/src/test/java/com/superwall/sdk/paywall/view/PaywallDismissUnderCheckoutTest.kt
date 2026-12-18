@@ -86,7 +86,7 @@ class PaywallDismissUnderCheckoutTest {
                 object : SendPaywallMessages {
                     override fun handle(message: PaywallMessage) = Unit
                 },
-            redeemer = mockk(),
+            redeemer = mockk(relaxed = true),
             mainScope = MainScope(Dispatchers.Main),
             // Unconfined, so the dismissal runs on the test's thread and not on a pool.
             ioScope = IOScope(Dispatchers.Unconfined),
