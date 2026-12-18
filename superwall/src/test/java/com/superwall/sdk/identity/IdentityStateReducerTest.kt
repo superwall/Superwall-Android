@@ -805,4 +805,100 @@ class IdentityStateReducerTest {
                 assertNull(afterReset.appUserId)
             }
         }
+
+    // -----------------------------------------------------------------------
+    // isReplacingUser: decides whether a web redemption keeps its access
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun `isReplacingUser - a pending reset replaces the user`() =
+        Given("a logged-in user") {
+            val state = readyState(appUserId = "user-1")
+
+            val after =
+                When("a reset is queued") {
+                    Updates.BeginReset.reduce(state)
+                }
+
+            Then("the user is being replaced") {
+                assertTrue(after.isReplacingUser)
+            }
+            And("not once the reset is over") {
+                assertFalse(Updates.EndReset.reduce(after).isReplacingUser)
+            }
+        }
+
+    @Test
+    fun `isReplacingUser - a pending reset replaces an anonymous user too`() =
+        Given("an anonymous user") {
+            val state = readyState(appUserId = null)
+
+            val after =
+                When("a reset is queued") {
+                    Updates.BeginReset.reduce(state)
+                }
+
+            Then("the user is being replaced") {
+                assertTrue(after.isReplacingUser)
+            }
+        }
+
+    @Test
+    fun `isReplacingUser - identifying someone else while logged in replaces the user`() =
+        Given("a logged-in user") {
+            val state = readyState(appUserId = "user-1")
+
+            val after =
+                When("an identify of another user is queued") {
+                    Updates.BeginIdentify("user-2").reduce(state)
+                }
+
+            Then("the user is being replaced") {
+                assertTrue(after.isReplacingUser)
+            }
+            And("not once the identify is over") {
+                assertFalse(Updates.EndIdentify("user-2").reduce(after).isReplacingUser)
+            }
+        }
+
+    @Test
+    fun `isReplacingUser - a first identify while anonymous keeps the user`() =
+        Given("an anonymous user") {
+            val state = readyState(appUserId = null)
+
+            val after =
+                When("their first identify is queued") {
+                    Updates.BeginIdentify("user-1").reduce(state)
+                }
+
+            Then("the user isn't being replaced: their access carries over") {
+                assertFalse(after.isReplacingUser)
+            }
+        }
+
+    @Test
+    fun `isReplacingUser - identifying the same id, once sanitized, keeps the user`() =
+        Given("a logged-in user") {
+            val state = readyState(appUserId = "user-1")
+
+            val after =
+                When("an identify of the same id with surrounding whitespace is queued") {
+                    Updates.BeginIdentify("  user-1\n").reduce(state)
+                }
+
+            Then("the user isn't being replaced") {
+                assertFalse(after.isReplacingUser)
+            }
+        }
+
+    @Test
+    fun `isReplacingUser - other pending work doesn't replace the user`() =
+        Given("a logged-in user with attributes, seed and assignments pending") {
+            val state = pendingState(Pending.Attributes, Pending.Seed, Pending.Assignments, Pending.Configuration, appUserId = "user-1")
+
+            Then("the user isn't being replaced") {
+                assertFalse(state.isReplacingUser)
+            }
+        }
 }
+
