@@ -12484,6 +12484,9 @@ public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessa
 }
 
 public final class com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$OpenUrlInBrowser : com/superwall/sdk/paywall/view/webview/messaging/PaywallMessage {
+	public fun <init> (Ljava/net/URI;)V
+	public fun <init> (Ljava/net/URI;Z)V
+	public fun <init> (Ljava/net/URI;ZZ)V
 	public fun <init> (Ljava/net/URI;ZZLcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;)V
 	public synthetic fun <init> (Ljava/net/URI;ZZLcom/superwall/sdk/paywall/view/webview/messaging/PaywallMessage$TeleportOpening;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/net/URI;

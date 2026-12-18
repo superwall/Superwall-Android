@@ -48,6 +48,9 @@ class IdentityManager internal constructor(
     val userAttributes: Map<String, Any> get() = identity.enrichedAttributes
     val isLoggedIn: Boolean get() = identity.isLoggedIn
 
+    /** See [IdentityState.isReplacingUser]. */
+    internal val isReplacingUser: Boolean get() = identity.isReplacingUser
+
     val externalAccountId: String
         get() =
             if (options().passIdentifiersToPlayStore) {
