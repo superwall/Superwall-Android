@@ -1,6 +1,7 @@
 package com.superwall.sdk.store.transactions
 
 import com.superwall.sdk.R
+import com.superwall.sdk.billing.PurchaseOwner
 import com.superwall.sdk.config.options.localized
 import com.superwall.sdk.delegate.RestorationResult
 import com.superwall.sdk.misc.AlertControllerFactory.AlertProps
@@ -17,6 +18,8 @@ import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 import com.superwall.sdk.store.transactions.TransactionManager.PurchaseSource
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeoutOrNull
 
 // Each primary read has up to 5s to connect, three 10s attempts and 3s of backoff.
@@ -32,46 +35,104 @@ internal sealed class RestoreState {
     /** No restore is running. */
     object Idle : RestoreState()
 
-    /** [running] restores are under way; the latest was started for [paywallInfo] (empty outside a paywall). */
+    class Reservation(
+        val owner: PurchaseOwner,
+        val automatic: Boolean,
+    ) {
+        val finished = CompletableDeferred<Unit>()
+        val superseded = CompletableDeferred<Unit>()
+    }
+
+    enum class Phase { Starting, Verifying, Settling }
+
     data class Restoring(
-        val paywallInfo: PaywallInfo,
-        val running: Int = 1,
+        val reservation: Reservation,
+        val phase: Phase = Phase.Starting,
+        val previous: Deferred<Unit>? = null,
     ) : RestoreState()
 
     val isRestoring: Boolean
         get() = this is Restoring
 
-    // -----------------------------------------------------------------------
-    // Pure state mutations — (RestoreState) -> RestoreState
-    // -----------------------------------------------------------------------
-
     internal sealed class Updates(
         override val reduce: (RestoreState) -> RestoreState,
     ) : Reducer<RestoreState> {
-        data class Begin(
-            val paywallInfo: PaywallInfo,
+        class Reserve(
+            request: Reservation,
+            previous: Reservation?,
         ) : Updates({ state ->
-                when (state) {
-                    Idle -> Restoring(paywallInfo)
-                    is Restoring -> state.copy(paywallInfo = paywallInfo, running = state.running + 1)
+                if ((state as? Restoring)?.reservation === previous) {
+                    Restoring(request, previous = previous?.finished)
+                } else {
+                    state
                 }
             })
 
-        object Finish : Updates({ state ->
-            when (state) {
-                Idle -> Idle
-                is Restoring -> if (state.running <= 1) Idle else state.copy(running = state.running - 1)
-            }
-        })
-    }
+        class Advance(
+            request: Reservation,
+            phase: Phase,
+        ) : Updates({ state ->
+                if (state is Restoring && state.reservation === request && phase > state.phase) {
+                    state.copy(phase = phase, previous = null)
+                } else {
+                    state
+                }
+            })
 
-    // -----------------------------------------------------------------------
-    // Actions — async work via RestoreContext
-    // -----------------------------------------------------------------------
+        class Release(
+            request: Reservation,
+        ) : Updates({ state ->
+                if (state is Restoring && state.reservation === request) Idle else state
+            })
+    }
 
     internal sealed class Actions(
         override val execute: suspend RestoreContext.() -> Unit,
     ) : TypedAction<RestoreContext> {
+        class Reserve(
+            request: Reservation,
+            caller: Job,
+        ) : Actions(
+                exec@{
+                    if (!caller.isActive) return@exec
+                    val active = state.value as? Restoring
+                    val previous = active?.reservation
+                    if (previous != null) {
+                        // External UI, startup and settlement cannot be interrupted by re-entry.
+                        if (!request.automatic || active.phase != Phase.Verifying || previous.owner == request.owner) return@exec
+                        if (request.owner != dependencies.purchaseOwner()) return@exec
+                    }
+                    update(Updates.Reserve(request, previous))
+                    previous?.superseded?.complete(Unit)
+                },
+            )
+
+        class Verifying(
+            request: Reservation,
+        ) : Actions({
+                update(Updates.Advance(request, Phase.Verifying))
+            })
+
+        class SettleIfCurrent(
+            request: Reservation,
+        ) : Actions({
+                update(Updates.Advance(request, Phase.Settling))
+            })
+
+        class Release(
+            request: Reservation,
+        ) : Actions({
+                val active = state.value as? Restoring
+                val previous = active?.takeIf { it.reservation === request }?.previous
+                if (previous != null && !previous.isCompleted) {
+                    // A cancelled handoff must not let another restore overtake the old page events.
+                    previous.invokeOnCompletion { effect(Release(request)) }
+                } else {
+                    update(Updates.Release(request))
+                    request.finished.complete(Unit)
+                }
+            })
+
         /**
          * A restore asked for by the app, a paywall or the Customer Center: test mode, or the
          * purchase controller's restore followed by what its [RestoreOutcome] calls for.
@@ -81,25 +142,24 @@ internal sealed class RestoreState {
             val paywallView: PaywallView?,
             val presentsFailureAlert: Boolean,
             val result: CompletableDeferred<RestorationResult>,
-            val reservation: RestoreFlow.Reservation,
-        ) : Actions(exec@{
-                transactionLog(message = "Attempting Restore")
+            val reservation: Reservation,
+        ) : Actions(
+                exec@{
+                    transactionLog(message = "Attempting Restore")
 
-                // Test mode intercept: simulate restore without real billing
-                val testMode = dependencies.testMode
-                val testHandler = dependencies.testModeTransactionHandler
-                if (testMode?.isTestMode == true && testHandler != null) {
-                    val restored = testHandler.handleRestore()
-                    if (restored is RestorationResult.Restored) {
-                        dependencies.setSubscriptionStatus?.invoke(testMode.buildSubscriptionStatus())
+                    // Test mode intercept: simulate restore without real billing
+                    val testMode = dependencies.testMode
+                    val testHandler = dependencies.testModeTransactionHandler
+                    if (testMode?.isTestMode == true && testHandler != null) {
+                        val restored = testHandler.handleRestore()
+                        if (restored is RestorationResult.Restored) {
+                            dependencies.setSubscriptionStatus?.invoke(testMode.buildSubscriptionStatus())
+                        }
+                        result.complete(restored)
+                        return@exec
                     }
-                    result.complete(restored)
-                    return@exec
-                }
 
-                val paywallInfo = paywallView?.state?.info ?: PaywallInfo.empty()
-                update(Updates.Begin(paywallInfo))
-                try {
+                    val paywallInfo = paywallView?.state?.info ?: PaywallInfo.empty()
                     paywallView?.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.LoadingPurchase))
                     dependencies.track(TransactionAnalytics.restoreStart(paywallInfo))
                     paywallView?.handle(PaywallMessage.RestoreStart)
@@ -121,11 +181,13 @@ internal sealed class RestoreState {
                             restoreAndReload()
                         } else {
                             withTimeoutOrNull(AUTOMATIC_RESTORE_TIMEOUT_MS) {
-                                reservation.verify(dependencies.awaitPurchaseOwnerChange) { restoreAndReload() }
+                                verify(reservation) { restoreAndReload() }
                             } ?: RestorationResult.Failed(IllegalStateException("Restore timed out"))
                         }
                     // Both the controller and product reload suspend. Never settle against a new session.
-                    if (reservation.superseded.isCompleted || owner != dependencies.purchaseOwner()) {
+                    immediate(SettleIfCurrent(reservation))
+                    val current = (state.value as? Restoring)?.reservation
+                    if (current !== reservation || reservation.superseded.isCompleted || owner != dependencies.purchaseOwner()) {
                         val message = "Restore account changed"
                         runInline(Settle(RestoreOutcome.Failed(message), paywallView, false))
                         result.complete(RestorationResult.Failed(IllegalStateException(message)))
@@ -164,10 +226,8 @@ internal sealed class RestoreState {
                     } else {
                         result.complete(restorationResult)
                     }
-                } finally {
-                    update(Updates.Finish)
-                }
-            })
+                },
+            )
 
         /**
          * Acts on a finished restore, as iOS does: tracks it, tells the paywall, and dismisses,
@@ -248,7 +308,9 @@ internal sealed class RestoreState {
                     dependencies.notifyPaywall(source.paywallInfo.cacheKey, PaywallMessage.TransactionRestore)
                 }
 
-                if (dependencies.factory.makeSuperwallOptions().paywalls.automaticallyDismiss &&
+                if (dependencies.factory
+                        .makeSuperwallOptions()
+                        .paywalls.automaticallyDismiss &&
                     source is PurchaseSource.Internal
                 ) {
                     dependencies.dismiss(source.paywallInfo.cacheKey, PaywallResult.Restored())

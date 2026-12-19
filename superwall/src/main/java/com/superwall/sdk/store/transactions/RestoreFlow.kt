@@ -1,6 +1,5 @@
 package com.superwall.sdk.store.transactions
 
-import com.superwall.sdk.billing.PurchaseOwner
 import com.superwall.sdk.delegate.RestorationResult
 import com.superwall.sdk.misc.primitives.SequentialActor
 import com.superwall.sdk.misc.primitives.StateActor
@@ -13,6 +12,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 
@@ -30,81 +33,32 @@ internal class RestoreFlow(
     override val actor: StateActor<RestoreContext, RestoreState> =
         SequentialActor(RestoreState.Idle, scope),
 ) : RestoreContext {
-    internal class Reservation(
-        val owner: PurchaseOwner,
-        val automatic: Boolean,
-    ) {
-        val finished = CompletableDeferred<Unit>()
-        val superseded = CompletableDeferred<Unit>()
-
-        // Re-entry during start, settlement or custom UI must never wait for itself.
-        @Volatile
-        var verifying = false
-            private set
-
-        suspend fun verify(
-            awaitChange: suspend (PurchaseOwner) -> Unit,
-            block: suspend () -> RestorationResult,
-        ): RestorationResult =
-            coroutineScope {
-                // Both a session change and a competing request can invalidate this work.
-                val watcher =
-                    launch(start = CoroutineStart.UNDISPATCHED) {
-                        awaitChange(owner)
-                        superseded.complete(Unit)
-                    }
-                val work = async(start = CoroutineStart.UNDISPATCHED) { block() }
-                verifying = true
-                try {
-                    select {
-                        superseded.onAwait {
-                            work.cancel()
-                            RestorationResult.Failed(IllegalStateException("Restore account changed"))
-                        }
-                        work.onAwait { it }
-                    }
-                } finally {
-                    verifying = false
-                    watcher.cancel()
-                }
-            }
-    }
-
-    private val lock = Any()
-    private var active: Reservation? = null
-
     suspend fun restore(
         paywallView: PaywallView?,
         presentsFailureAlert: Boolean,
     ): RestorationResult {
-        // An external controller can own a still-visible UI. Never start a second one.
         val automatic = !dependencies.factory.makeHasExternalPurchaseController() && dependencies.testMode?.isTestMode != true
-        val previous: Reservation?
-        val current: Reservation
-        synchronized(lock) {
-            val owner = dependencies.purchaseOwner()
-            previous = active
-            if (previous != null && (!automatic || !previous.verifying || previous.owner == owner)) {
+        val request = RestoreState.Reservation(dependencies.purchaseOwner(), automatic)
+        val caller = currentCoroutineContext()
+        try {
+            immediate(RestoreState.Actions.Reserve(request, caller.job))
+            caller.ensureActive()
+            val active = state.value as? RestoreState.Restoring
+            if (active?.reservation !== request) {
                 return RestorationResult.Failed(IllegalStateException("A restore is already in progress."))
             }
-            current = Reservation(owner, automatic)
-            active = current
-        }
-        try {
-            // Cancellation can resume the old caller inline. Publish the new slot first.
-            if (previous != null) {
-                previous.superseded.complete(Unit)
-                // Finish the old page and tracker events before sending RestoreStart.
-                previous.finished.await()
+            // Let the displaced request finish its page and tracking events before RestoreStart.
+            active.previous?.await()
+            if (request.owner != dependencies.purchaseOwner()) {
+                return RestorationResult.Failed(IllegalStateException("Restore account changed"))
             }
             val result = CompletableDeferred<RestorationResult>()
-            runInline(RestoreState.Actions.Restore(paywallView, presentsFailureAlert, result, current))
+            runInline(RestoreState.Actions.Restore(paywallView, presentsFailureAlert, result, request))
             return result.await()
         } finally {
-            synchronized(lock) {
-                if (active === current) active = null
-            }
-            current.finished.complete(Unit)
+            // Cancellation can happen while Reserve is still queued. Release follows it in FIFO order.
+            val release = RestoreState.Actions.Release(request)
+            if (caller.isActive) immediate(release) else effect(release)
         }
     }
 
@@ -114,6 +68,36 @@ internal class RestoreFlow(
         source: PurchaseSource,
     ) = runInline(RestoreState.Actions.Restored(product, source))
 }
+
+/**
+ * A structured side effect of the caller, off the actor queue. The deadline and caller
+ * cancellation cover both the controller and product reload, including their cleanup.
+ */
+internal suspend fun RestoreContext.verify(
+    request: RestoreState.Reservation,
+    block: suspend () -> RestorationResult,
+): RestorationResult =
+    coroutineScope {
+        val watcher =
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                dependencies.awaitPurchaseOwnerChange(request.owner)
+                request.superseded.complete(Unit)
+            }
+        try {
+            // Synchronous re-entry from the controller must return busy, never wait on itself.
+            val work = async(start = CoroutineStart.UNDISPATCHED) { block() }
+            immediate(RestoreState.Actions.Verifying(request))
+            select {
+                request.superseded.onAwait {
+                    work.cancel()
+                    RestorationResult.Failed(IllegalStateException("Restore account changed"))
+                }
+                work.onAwait { it }
+            }
+        } finally {
+            watcher.cancel()
+        }
+    }
 
 /** Runs [action] in the calling coroutine; its state changes still go through [update]. */
 internal suspend fun RestoreContext.runInline(action: TypedAction<RestoreContext>) = action.execute(this)

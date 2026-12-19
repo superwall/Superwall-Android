@@ -24,17 +24,18 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -286,11 +287,48 @@ class RestoreFlowTest {
             assertTrue(old.isCompleted)
             assertEquals("Restore account changed", (old.await() as RestorationResult.Failed).error?.message)
             assertBusy(flow.restore(null, false))
-            assertEquals(1, (flow.state.value as RestoreState.Restoring).running)
+            assertEquals(RestoreState.Phase.Verifying, (flow.state.value as RestoreState.Restoring).phase)
             status = SubscriptionStatus.Active(setOf(Entitlement("pro")))
             replacement.complete(RestorationResult.Restored())
             assertTrue(next.await() is RestorationResult.Restored)
             assertEquals(RestoreState.Idle, flow.state.value)
+        }
+
+    @Test
+    fun `cancelling a replacement still waits for the displaced restore to finish cleanup`() =
+        runTest {
+            val cleaningUp = CompletableDeferred<Unit>()
+            val finishCleanup = CompletableDeferred<Unit>()
+            var calls = 0
+            coEvery { purchaseController.restorePurchases() } coAnswers {
+                if (++calls == 1) {
+                    try {
+                        kotlinx.coroutines.awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            cleaningUp.complete(Unit)
+                            finishCleanup.await()
+                        }
+                    }
+                }
+                RestorationResult.Restored()
+            }
+            val old = async(Dispatchers.Unconfined) { flow.restore(null, false) }
+            session = "next"
+            val replacement = async(Dispatchers.Unconfined) { flow.restore(null, false) }
+            try {
+                cleaningUp.await()
+                replacement.cancelAndJoin()
+                assertBusy(flow.restore(null, false))
+                assertEquals(1, calls)
+            } finally {
+                finishCleanup.complete(Unit)
+            }
+            assertEquals("Restore account changed", (old.await() as RestorationResult.Failed).error?.message)
+            assertEquals(RestoreState.Idle, flow.state.value)
+            status = SubscriptionStatus.Active(setOf(Entitlement("pro")))
+            assertTrue(flow.restore(null, false) is RestorationResult.Restored)
+            assertEquals(2, calls)
         }
 
     @Test
@@ -335,6 +373,35 @@ class RestoreFlowTest {
             assertEquals(0, changes.subscriptionCount.value)
             assertEquals(RestoreState.Idle, flow.state.value)
             assertFalse(restoreEvents().any { it is InternalSuperwallEvent.Restore.State.Failure })
+        }
+
+    @Test
+    fun `cancellation while admission is queued never starts the controller or strands the slot`() =
+        runTest {
+            val entered = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            flow.actor.onActionExecution { action, next ->
+                if (action is RestoreState.Actions.Reserve) {
+                    entered.complete(Unit)
+                    gate.await()
+                }
+                next()
+            }
+            var calls = 0
+            status = SubscriptionStatus.Active(setOf(Entitlement("pro")))
+            coEvery { purchaseController.restorePurchases() } coAnswers {
+                calls++
+                RestorationResult.Restored()
+            }
+            val first = async(Dispatchers.Unconfined) { flow.restore(null, false) }
+            entered.await()
+            first.cancelAndJoin()
+            gate.complete(Unit)
+            assertEquals(0, calls)
+            assertTrue(restoreEvents().isEmpty())
+            assertEquals(RestoreState.Idle, flow.state.value)
+            assertTrue(flow.restore(null, false) is RestorationResult.Restored)
+            assertEquals(1, calls)
         }
 
     @Test
@@ -422,7 +489,10 @@ class RestoreFlowTest {
                 }
 
                 When("the paywall restores") {
-                    val result = withContext(Dispatchers.Default) { withTimeout(10_000) { flow.restore(paywall("pro"), presentsFailureAlert = true) } }
+                    val result =
+                        withContext(
+                            Dispatchers.Default,
+                        ) { withTimeout(10_000) { flow.restore(paywall("pro"), presentsFailureAlert = true) } }
 
                     Then("the paywall completes and the callback gets busy") {
                         assertTrue(result is RestorationResult.Restored)
@@ -478,7 +548,7 @@ class RestoreFlowTest {
         }
 
     @Test
-    fun `the state counts restores while they run`() =
+    fun `the state tracks the restore while it runs`() =
         runTest {
             Given("a restore waiting on the purchase controller") {
                 val gate = CompletableDeferred<RestorationResult>()
