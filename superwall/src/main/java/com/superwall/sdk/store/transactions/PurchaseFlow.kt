@@ -17,7 +17,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -35,32 +34,15 @@ internal class PurchaseSession(
     private val dependencies: TransactionDependencies,
 ) {
     private val owner = dependencies.purchaseOwner()
-    private var sheet: Deferred<PurchaseResult>? = null
-
-    var completionStarted = false
-        private set
 
     class Changed : Exception()
-
-    suspend fun complete(block: suspend () -> Unit) =
-        whileCurrent {
-            completionStarted = true
-            block()
-        }
 
     fun isCurrent() = owner == dependencies.purchaseOwner()
 
     suspend fun launch(block: suspend () -> PurchaseResult): PurchaseResult {
         currentCoroutineContext().ensureActive()
         if (!isCurrent()) throw Changed()
-        val pending = dependencies.ioScope.async(start = CoroutineStart.UNDISPATCHED) { block() }
-        sheet = pending
-        return pending.await()
-    }
-
-    fun releaseAfterSheet(release: () -> Unit) {
-        val pending = sheet
-        if (pending == null) release() else pending.invokeOnCompletion { release() }
+        return dependencies.ioScope.async(start = CoroutineStart.UNDISPATCHED) { block() }.await()
     }
 
     suspend fun <T> whileCurrent(block: suspend () -> T): T =
@@ -89,7 +71,7 @@ internal class PurchaseSession(
  * Runs purchases on a [SequentialActor] holding [TransactionState].
  *
  * Only the short steps go through the actor's queue: [TransactionState.Actions.Admit] decides
- * whether a purchase may start and reserves it, [TransactionState.Actions.Finish] releases it.
+ * whether a purchase may start. The slot is released once both the caller and Play have finished.
  * The purchase in between waits on the user in the store's sheet, so it runs inline in the
  * caller's coroutine instead of holding the queue: a second paywall tap still reaches
  * [TransactionState.Actions.Admit] while the first purchase runs, and is turned away.
@@ -151,31 +133,37 @@ internal class PurchaseFlow(
                     result.await()
                 } catch (_: PurchaseSession.Changed) {
                     currentCoroutineContext().ensureActive()
-                    if (session?.completionStarted == true) {
-                        // Completion was already sent to analytics. Never follow it with abandon.
-                        if (source is PurchaseSource.Internal) {
-                            dependencies.updateState(
-                                source.paywallInfo.cacheKey,
-                                PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.Ready),
+                    val decision = CompletableDeferred<TransactionState.OwnerChange>()
+                    immediate(TransactionState.Actions.OwnerChanged(admitted.attemptId, decision))
+                    when (decision.await()) {
+                        TransactionState.OwnerChange.Abandon -> {
+                            runInline(
+                                TransactionState.Actions.Settle(
+                                    admitted.attemptId,
+                                    admitted.product,
+                                    source,
+                                    PurchaseOutcome.Cancelled,
+                                    false,
+                                ),
                             )
                         }
-                    } else {
-                        runInline(
-                            TransactionState.Actions.Settle(
-                                admitted.attemptId,
-                                admitted.product,
-                                source,
-                                PurchaseOutcome.Cancelled,
-                                false,
-                            ),
-                        )
+
+                        TransactionState.OwnerChange.ResetPaywall -> {
+                            if (source is PurchaseSource.Internal) {
+                                dependencies.updateState(
+                                    source.paywallInfo.cacheKey,
+                                    PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.Ready),
+                                )
+                            }
+                        }
+
+                        TransactionState.OwnerChange.Ignore -> {
+                            Unit
+                        }
                     }
                     PurchaseResult.Cancelled()
                 } finally {
-                    fun release() {
-                        effect(TransactionState.Actions.Finish(admitted.attemptId))
-                    }
-                    if (session == null) release() else session.releaseAfterSheet(::release)
+                    effect(TransactionState.Actions.Finish(admitted.attemptId))
                 }
             }
         }

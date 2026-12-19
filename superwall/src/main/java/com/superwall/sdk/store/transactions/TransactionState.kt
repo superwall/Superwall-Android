@@ -14,11 +14,12 @@ import com.superwall.sdk.misc.primitives.TypedAction
 import com.superwall.sdk.paywall.presentation.internal.state.PaywallResult
 import com.superwall.sdk.paywall.request.PaywallLogic
 import com.superwall.sdk.paywall.view.PaywallViewState
-import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.paywall.view.delegate.PaywallLoadingState
+import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.storage.PurchasingProductdIds
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 import com.superwall.sdk.store.abstractions.transactions.StoreTransaction
+import com.superwall.sdk.store.transactions.InFlightPurchase.Phase
 import com.superwall.sdk.store.transactions.TransactionManager.PurchaseSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
@@ -36,6 +37,10 @@ internal data class TransactionState(
     val inFlight: Map<String, InFlightPurchase> = emptyMap(),
     val purchasingProductIds: Set<String> = emptySet(),
 ) {
+    enum class OwnerChange { Abandon, ResetPaywall, Ignore }
+
+    fun phase(attemptId: String): Phase? = (inFlight[attemptId] as? InFlightPurchase.Purchasing)?.phase
+
     val isPurchasing: Boolean
         get() = inFlight.values.any { it is InFlightPurchase.Purchasing }
 
@@ -66,6 +71,20 @@ internal data class TransactionState(
                 state.copy(
                     inFlight = withoutSupersededPending + (attemptId to InFlightPurchase.Purchasing(product, source)),
                 )
+            })
+
+        /** A late callback must never advance a different attempt or reopen a settled one. */
+        class Advance(
+            attemptId: String,
+            from: Phase,
+            to: Phase,
+        ) : Updates({ state ->
+                val current = state.inFlight[attemptId]
+                if (current is InFlightPurchase.Purchasing && current.phase == from) {
+                    state.copy(inFlight = state.inFlight + (attemptId to current.copy(phase = to)))
+                } else {
+                    state
+                }
             })
 
         /** The store holds the purchase for approval: [attemptId] stays, as pending. */
@@ -221,7 +240,20 @@ internal data class TransactionState(
                             basePlanId = rawStoreProduct.basePlanId,
                             replacement = replacement,
                         )
-                    val outcome = if (session == null) launch() else session.launch { launch() }
+                    val outcome =
+                        if (session == null) {
+                            launch()
+                        } else {
+                            session.launch {
+                                // The SDK owns the Play call even after the caller stops awaiting it.
+                                effect(SheetOpened(attemptId))
+                                try {
+                                    launch()
+                                } finally {
+                                    effect(SheetClosed(attemptId))
+                                }
+                            }
+                        }
                     if (session != null && !session.isCurrent()) throw PurchaseSession.Changed()
                     // Play only names the subscription. Remember the selected base plan.
                     if (outcome is PurchaseResult.Purchased) {
@@ -409,22 +441,81 @@ internal data class TransactionState(
             val session: PurchaseSession? = null,
         ) : Actions({
                 when (outcome) {
-                    is PurchaseOutcome.Purchased -> didPurchase(product, source, outcome, shouldDismiss, session)
-                    is PurchaseOutcome.PurchasedWithoutReceipt ->
+                    is PurchaseOutcome.Purchased -> {
+                        didPurchase(attemptId, product, source, outcome, shouldDismiss, session)
+                    }
+
+                    is PurchaseOutcome.PurchasedWithoutReceipt -> {
                         didPurchaseWithoutReceipt(product, source, outcome, shouldDismiss)
-                    is PurchaseOutcome.Failed -> didFail(outcome.message, product, source)
-                    PurchaseOutcome.Cancelled -> didCancel(product, source)
+                    }
+
+                    is PurchaseOutcome.Failed -> {
+                        didFail(outcome.message, product, source)
+                    }
+
+                    PurchaseOutcome.Cancelled -> {
+                        didCancel(product, source)
+                    }
+
                     PurchaseOutcome.Pending -> {
-                        attemptId?.let { update(Updates.MarkPending(it)) }
+                        attemptId?.let { immediate(MarkPending(it)) }
                         didPend(source)
                     }
                 }
             })
 
-        /** Releases [attemptId]; queued after the purchase so the next paywall purchase can start. */
+        class SheetOpened(
+            attemptId: String,
+        ) : Actions({ update(Updates.Advance(attemptId, Phase.Preparing, Phase.SheetOpen)) })
+
+        /** Play may answer before or after an account switch releases the caller. */
+        class SheetClosed(
+            attemptId: String,
+        ) : Actions({
+                when (state.value.phase(attemptId)) {
+                    Phase.WaitingForSheet -> update(Updates.Finish(attemptId))
+                    Phase.SheetOpen -> update(Updates.Advance(attemptId, Phase.SheetOpen, Phase.Settling))
+                    else -> Unit
+                }
+            })
+
+        class BeginCompletion(
+            attemptId: String,
+            session: PurchaseSession,
+        ) : Actions({
+                if (session.isCurrent()) {
+                    update(Updates.Advance(attemptId, Phase.Settling, Phase.Completing))
+                }
+            })
+
+        /** A completion already handed to analytics must never be followed by abandon. */
+        class OwnerChanged(
+            attemptId: String,
+            decision: CompletableDeferred<OwnerChange>,
+        ) : Actions({
+                decision.complete(
+                    when (state.value.phase(attemptId)) {
+                        Phase.Completing -> OwnerChange.ResetPaywall
+                        Phase.Preparing, Phase.SheetOpen, Phase.Settling -> OwnerChange.Abandon
+                        Phase.WaitingForSheet, null -> OwnerChange.Ignore
+                    },
+                )
+            })
+
+        class MarkPending(
+            attemptId: String,
+        ) : Actions({ update(Updates.MarkPending(attemptId)) })
+
+        /** A cancelled caller cannot release a sheet whose untagged Play callback is still due. */
         data class Finish(
             val attemptId: String,
-        ) : Actions({ update(Updates.Finish(attemptId)) })
+        ) : Actions({
+                when (state.value.phase(attemptId)) {
+                    Phase.SheetOpen -> update(Updates.Advance(attemptId, Phase.SheetOpen, Phase.WaitingForSheet))
+                    Phase.WaitingForSheet, null -> Unit
+                    else -> update(Updates.Finish(attemptId))
+                }
+            })
 
         /** Removes finished purchases from the persisted purchasing product ids. */
         data class ClearPurchasingIds(
@@ -442,10 +533,13 @@ internal sealed class InFlightPurchase {
     abstract val product: StoreProduct
     abstract val source: PurchaseSource
 
-    /** The store's purchase sheet is open, or the purchase controller is still working. */
+    enum class Phase { Preparing, SheetOpen, WaitingForSheet, Settling, Completing }
+
+    /** Holds admission until both the SDK and any outstanding Play sheet have finished. */
     data class Purchasing(
         override val product: StoreProduct,
         override val source: PurchaseSource,
+        val phase: Phase = Phase.Preparing,
     ) : InFlightPurchase()
 
     /** The store accepted the purchase but holds it for approval, such as a parent's. */
@@ -509,6 +603,7 @@ internal fun PurchaseResult.toOutcome(): PurchaseOutcome =
 // ---------------------------------------------------------------------------
 
 private suspend fun TransactionContext.didPurchase(
+    attemptId: String?,
     product: StoreProduct,
     source: PurchaseSource,
     outcome: PurchaseOutcome.Purchased,
@@ -543,7 +638,16 @@ private suspend fun TransactionContext.didPurchase(
     dependencies.ioScope.launchWithTracking { dependencies.notifyBackendOfReceipts() }
 
     suspend fun publish() = trackTransactionDidSucceed(transaction, product, source, outcome.didStartFreeTrial)
-    if (session == null) publish() else session.complete { publish() }
+    if (session == null) {
+        publish()
+    } else {
+        session.whileCurrent {
+            val id = checkNotNull(attemptId)
+            immediate(TransactionState.Actions.BeginCompletion(id, session))
+            if (state.value.phase(id) != Phase.Completing || !session.isCurrent()) throw PurchaseSession.Changed()
+            publish()
+        }
+    }
     if (source is PurchaseSource.Internal && session?.isCurrent() != false) {
         dismissOrReady(product, source, shouldDismiss)
     }

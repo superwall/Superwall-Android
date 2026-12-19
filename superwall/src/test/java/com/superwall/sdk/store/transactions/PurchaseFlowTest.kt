@@ -19,6 +19,7 @@ import com.superwall.sdk.storage.Storage
 import com.superwall.sdk.store.StoreManager
 import com.superwall.sdk.store.abstractions.product.RawStoreProduct
 import com.superwall.sdk.store.abstractions.product.StoreProduct
+import com.superwall.sdk.store.transactions.InFlightPurchase.Phase
 import com.superwall.sdk.store.transactions.TransactionManager.PurchaseSource
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -113,6 +114,97 @@ class PurchaseFlowTest {
 
     private fun paywall(productId: String = "com.app.monthly") =
         PurchaseSource.Internal(productId, mockk<PaywallViewState>(relaxed = true))
+
+    private fun PurchaseFlow.phase() =
+        (
+            state.value.inFlight.values
+                .single() as InFlightPurchase.Purchasing
+        ).phase
+
+    @Test
+    fun `a delayed sheet callback cannot release a newer purchase of the same product`() =
+        runTest {
+            val first = async(Dispatchers.Unconfined) { flow.purchase(paywall(), true) }
+            val oldId =
+                flow.state.value.inFlight.keys
+                    .single()
+            assertEquals(Phase.SheetOpen, flow.phase())
+            first.cancelAndJoin()
+            assertEquals(Phase.WaitingForSheet, flow.phase())
+            flow.immediate(TransactionState.Actions.Finish(oldId))
+            assertEquals(Phase.WaitingForSheet, flow.phase())
+            gate.complete(PurchaseResult.Cancelled())
+            assertTrue(
+                flow.state.value.inFlight
+                    .isEmpty(),
+            )
+
+            val next = CompletableDeferred<PurchaseResult>()
+            coEvery { storeManager.purchaseController.purchase(any(), any<StoreProduct>(), any(), any(), any()) } coAnswers { next.await() }
+            val second = async(Dispatchers.Unconfined) { flow.purchase(paywall(), true) }
+            flow.immediate(TransactionState.Actions.SheetClosed(oldId))
+            flow.immediate(TransactionState.Actions.Finish(oldId))
+            assertEquals(Phase.SheetOpen, flow.phase())
+            next.complete(PurchaseResult.Cancelled())
+            assertEquals(PurchaseResult.Cancelled(), second.await())
+            assertTrue(
+                flow.state.value.inFlight
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `a switch after the sheet closes but before completion abandons the purchase once`() =
+        runTest {
+            coEvery { factory.makeTransactionVerifier().getLatestTransaction(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+            val caller = async(Dispatchers.Unconfined) { flow.purchase(paywall(), true) }
+            gate.complete(PurchaseResult.Purchased())
+            assertEquals(Phase.Settling, flow.phase())
+            owner.value = owner.value.copy(accountId = "other")
+            assertEquals(PurchaseResult.Cancelled(), caller.await())
+            val states = tracked.filterIsInstance<InternalSuperwallEvent.Transaction>().map { it.state }
+            assertEquals(1, states.count { it is InternalSuperwallEvent.Transaction.State.Abandon })
+            assertTrue(states.none { it is InternalSuperwallEvent.Transaction.State.Complete })
+            assertTrue(
+                flow.state.value.inFlight
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `a switch during completion resets the paywall without abandoning or dismissing it`() =
+        runTest {
+            coEvery { factory.makeTransactionVerifier().getLatestTransaction(any()) } returns null
+            var resets = 0
+            val completing =
+                PurchaseFlow(
+                    flow.dependencies.copy(
+                        track = {
+                            tracked += it
+                            if (it is InternalSuperwallEvent.Transaction && it.state is InternalSuperwallEvent.Transaction.State.Complete) {
+                                kotlinx.coroutines.awaitCancellation()
+                            }
+                        },
+                        dismiss = { _, _ -> error("stale dismissal") },
+                        notifyOfTransactionAbandon = { error("abandon after completion") },
+                        updateState = { _, _ -> resets++ },
+                    ),
+                    onObservedPurchase = {},
+                )
+            val caller = async(Dispatchers.Unconfined) { completing.purchase(paywall(), true) }
+            gate.complete(PurchaseResult.Purchased())
+            assertEquals(Phase.Completing, completing.phase())
+            owner.value = owner.value.copy(accountId = "other")
+            assertEquals(PurchaseResult.Cancelled(), caller.await())
+            val states = tracked.filterIsInstance<InternalSuperwallEvent.Transaction>().map { it.state }
+            assertEquals(1, states.count { it is InternalSuperwallEvent.Transaction.State.Complete })
+            assertTrue(states.none { it is InternalSuperwallEvent.Transaction.State.Abandon })
+            assertEquals(1, resets)
+            assertTrue(
+                completing.state.value.inFlight
+                    .isEmpty(),
+            )
+        }
 
     @Test
     fun `a switch cancels the caller but reserves the sheet until its reply`() =
