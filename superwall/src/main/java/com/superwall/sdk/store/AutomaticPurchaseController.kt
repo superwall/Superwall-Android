@@ -28,6 +28,7 @@ import com.superwall.sdk.store.abstractions.product.OfferType
 import com.superwall.sdk.store.abstractions.product.RawStoreProduct
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 import com.superwall.sdk.store.transactions.PlayBillingErrors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -107,24 +108,42 @@ class AutomaticPurchaseController internal constructor(
     private class Read(
         val owner: PurchaseOwner,
         val result: CompletableDeferred<SyncResult>,
+        val includesBackgroundSync: Boolean,
     )
 
     private val publishLock = Any()
     private var latest: Read? = null
 
-    private fun beginRead(): Read {
+    private fun beginRead(restore: Boolean = false): Read {
         val previous: Read?
         val read: Read
         synchronized(publishLock) {
             val owner = purchaseOwner()
             previous = latest
-            val pending = previous?.takeIf { it.owner == owner }?.result
-            read = Read(owner, pending ?: CompletableDeferred())
+            val pending = previous?.takeIf { it.owner == owner }
+            read =
+                Read(
+                    owner,
+                    pending?.result ?: CompletableDeferred(),
+                    includesBackgroundSync = !restore || pending?.includesBackgroundSync == true,
+                )
             latest = read
         }
         // Resume waiting callers outside the publication lock.
         if (previous != null && previous.owner != read.owner) previous.result.complete(SyncResult.Superseded)
         return read
+    }
+
+    // The superseded launch/foreground read may have already discarded its answer.
+    // Reserve its replacement before cancelling the restore query. A later sync must
+    // always win, including one that starts before the replacement coroutine runs.
+    private fun replaceCancelledRestore(read: Read) {
+        val replacement =
+            synchronized(publishLock) {
+                if (latest !== read || !read.includesBackgroundSync || read.owner != purchaseOwner()) return
+                Read(read.owner, read.result, includesBackgroundSync = true).also { latest = it }
+            }
+        scope.launch { syncSubscriptionStatusAndWait(read = replacement) }
     }
 
     private fun finishRead(
@@ -265,7 +284,7 @@ class AutomaticPurchaseController internal constructor(
 
     override suspend fun restorePurchases(): RestorationResult {
         currentCoroutineContext().ensureActive()
-        val read = beginRead()
+        val read = beginRead(restore = true)
         // The store may deliver an old callback long after another query settled
         // this restore. The caller waits only for the shared session result.
         val query =
@@ -275,6 +294,9 @@ class AutomaticPurchaseController internal constructor(
         val answer =
             try {
                 read.result.await()
+            } catch (cancelled: CancellationException) {
+                replaceCancelledRestore(read)
+                throw cancelled
             } finally {
                 query.cancel()
             }

@@ -5,33 +5,33 @@ package com.superwall.sdk.store
 import android.app.Activity
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.ProductDetails
-import com.superwall.sdk.billing.DecomposedProductIds
-import com.superwall.sdk.billing.google.offerToken
-import com.superwall.sdk.products.mockOneTimePurchaseOfferDetails
-import com.superwall.sdk.products.mockPricingPhase
-import com.superwall.sdk.products.mockProductDetails
-import io.mockk.slot
 import com.superwall.sdk.And
 import com.superwall.sdk.Given
 import com.superwall.sdk.Superwall
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
+import com.superwall.sdk.billing.DecomposedProductIds
 import com.superwall.sdk.billing.PurchaseOwner
 import com.superwall.sdk.billing.StorePurchase
 import com.superwall.sdk.billing.StorePurchaseResult
 import com.superwall.sdk.billing.StorePurchaseState
+import com.superwall.sdk.billing.google.offerToken
 import com.superwall.sdk.config.models.ConfigurationStatus
 import com.superwall.sdk.delegate.PurchaseResult
 import com.superwall.sdk.delegate.RestorationResult
 import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
+import com.superwall.sdk.products.mockOneTimePurchaseOfferDetails
+import com.superwall.sdk.products.mockPricingPhase
+import com.superwall.sdk.products.mockProductDetails
 import com.superwall.sdk.store.abstractions.product.RawStoreProduct
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -39,8 +39,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -370,6 +370,53 @@ class AutomaticPurchaseControllerTest {
                     }
                 }
             } finally {
+                Superwall.initialized = false
+                hasInitialized().value = false
+            }
+        }
+
+    @Test
+    fun `cancelling a restore that superseded launch still publishes one fresh subscription status`() =
+        runTest {
+            hasInitialized().value = true
+            Superwall.initialized = true
+            val launch = CompletableDeferred<Unit>()
+            val restoreStarted = CompletableDeferred<Unit>()
+            try {
+                val store = store()
+                val published = mutableListOf<SubscriptionStatus>()
+                every { entitlements.byProductId("product_current") } returns setOf(Entitlement("pro"))
+                var reads = 0
+                coEvery { store.activePurchases() } coAnswers {
+                    when (++reads) {
+                        1 -> {
+                            launch.await()
+                            Result.success(emptyList())
+                        }
+
+                        2 -> {
+                            restoreStarted.complete(Unit)
+                            kotlinx.coroutines.awaitCancellation()
+                        }
+
+                        else -> {
+                            Result.success(listOf(purchase("current", acknowledged = true)))
+                        }
+                    }
+                }
+                val controller = makeController(store, setSubscriptionStatus = { published += it })
+                advanceUntilIdle()
+                assertEquals(1, reads)
+                val restore = async { controller.restorePurchases() }
+                restoreStarted.await()
+                restore.cancelAndJoin()
+                advanceUntilIdle()
+                launch.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(3, reads)
+                assertTrue(published.single() is SubscriptionStatus.Active)
+            } finally {
+                launch.complete(Unit)
                 Superwall.initialized = false
                 hasInitialized().value = false
             }
