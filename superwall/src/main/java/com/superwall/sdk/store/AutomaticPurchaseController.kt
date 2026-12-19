@@ -5,6 +5,7 @@ import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.ProductDetails
 import com.superwall.sdk.Superwall
 import com.superwall.sdk.billing.PurchaseOptions
+import com.superwall.sdk.billing.PurchaseOwner
 import com.superwall.sdk.billing.StorePurchase
 import com.superwall.sdk.billing.StorePurchaseResult
 import com.superwall.sdk.billing.StorePurchaseState
@@ -27,14 +28,19 @@ import com.superwall.sdk.store.abstractions.product.OfferType
 import com.superwall.sdk.store.abstractions.product.RawStoreProduct
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 import com.superwall.sdk.store.transactions.PlayBillingErrors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 import com.superwall.sdk.billing.Store as BillingStore
 
@@ -74,9 +80,7 @@ class AutomaticPurchaseController internal constructor(
     // The device CustomerInfo built from Play receipts does, and it survives
     // launches, so it is what an empty read gets measured against.
     val deviceEntitlementRecords: () -> Set<Entitlement>,
-    private val passIdentifiersToPlayStore: () -> Boolean,
-    private val userId: () -> String,
-    private val externalAccountId: () -> String,
+    private val purchaseOwner: () -> PurchaseOwner,
     private val configurationState: () -> Flow<ConfigurationStatus>,
     private val setSubscriptionStatus: (SubscriptionStatus) -> Unit,
     // Emits each time the app comes to the foreground.
@@ -86,8 +90,10 @@ class AutomaticPurchaseController internal constructor(
         private const val MAX_RETRIES = 3
     }
 
-    // Purchase tokens with an acknowledgement in flight
-    private val acknowledgingTokens = ConcurrentHashMap.newKeySet<String>()
+    private enum class Acknowledgement { InFlight, Confirmed }
+
+    // Play can confirm a token independently of this controller's own attempts.
+    private val acknowledgements = ConcurrentHashMap<String, Acknowledgement>()
 
     //region Initialization
 
@@ -97,12 +103,60 @@ class AutomaticPurchaseController internal constructor(
     @Volatile
     private var launchSyncReadStarted = false
 
-    // Syncs run side by side (launch, each foreground, each purchase update, restore) and each
-    // waits for the config after reading, so they can finish in any order. Each takes a number
-    // when it starts reading; one that finishes after a later one has published is dropped.
-    private val syncsStarted = AtomicLong(0)
+    // A restore follows newer reads in its own session. The read object identifies
+    // the only query allowed to publish. Successive reads share the waiting result.
+    private class Read(
+        val owner: PurchaseOwner,
+        val result: CompletableDeferred<SyncResult>,
+        val includesBackgroundSync: Boolean,
+    )
+
     private val publishLock = Any()
-    private var latestPublishedSync = 0L
+    private var latest: Read? = null
+
+    private fun beginRead(restore: Boolean = false): Read {
+        val previous: Read?
+        val read: Read
+        synchronized(publishLock) {
+            val owner = purchaseOwner()
+            previous = latest
+            val pending = previous?.takeIf { it.owner == owner }
+            read =
+                Read(
+                    owner,
+                    pending?.result ?: CompletableDeferred(),
+                    includesBackgroundSync = !restore || pending?.includesBackgroundSync == true,
+                )
+            latest = read
+        }
+        // Resume waiting callers outside the publication lock.
+        if (previous != null && previous.owner != read.owner) previous.result.complete(SyncResult.Superseded)
+        return read
+    }
+
+    // The superseded launch/foreground read may have already discarded its answer.
+    // Reserve its replacement before cancelling the restore query. A later sync must
+    // always win, including one that starts before the replacement coroutine runs.
+    private fun replaceCancelledRestore(read: Read) {
+        val replacement =
+            synchronized(publishLock) {
+                if (latest !== read || !read.includesBackgroundSync || read.owner != purchaseOwner()) return
+                Read(read.owner, read.result, includesBackgroundSync = true).also { latest = it }
+            }
+        scope.launch { syncSubscriptionStatusAndWait(read = replacement) }
+    }
+
+    private fun finishRead(
+        read: Read,
+        result: SyncResult,
+        error: Throwable? = null,
+    ) {
+        synchronized(publishLock) {
+            if (latest !== read) return
+            latest = null
+        }
+        if (error == null) read.result.complete(result) else read.result.completeExceptionally(error)
+    }
 
     init {
         initialSync =
@@ -128,6 +182,7 @@ class AutomaticPurchaseController internal constructor(
         // codes - can change what the user is entitled to.
         scope.launch {
             store.externalPurchases.collect { purchase ->
+                if (!purchase.belongsTo(purchaseOwner().accountId)) return@collect
                 acknowledgePurchasesIfNecessary(listOf(purchase))
                 syncSubscriptionStatus()
             }
@@ -194,6 +249,7 @@ class AutomaticPurchaseController internal constructor(
         offerId: String?,
         replacement: ProductReplacement?,
     ): PurchaseResult {
+        val owner = purchaseOwner()
         val fullId =
             buildFullId(
                 subscriptionId = productDetails.productId,
@@ -211,30 +267,6 @@ class AutomaticPurchaseController internal constructor(
                 offerType = offerId?.let { OfferType.from(it) } ?: OfferType.None,
             )
 
-        val shouldPassIdToPlayStore =
-            try {
-                passIdentifiersToPlayStore()
-            } catch (e: Throwable) {
-                Logger.debug(
-                    logLevel = LogLevel.error,
-                    scope = LogScope.nativePurchaseController,
-                    message = "Error getting Superwall options",
-                )
-                false
-            }
-
-        val id =
-            try {
-                userId()
-            } catch (e: Throwable) {
-                Logger.debug(
-                    logLevel = LogLevel.error,
-                    scope = LogScope.nativePurchaseController,
-                    message = "Error getting userId",
-                )
-                null
-            }
-
         // Waits for Play's answer to this flow; fails straight away if billing can't connect.
         val outcome =
             store.purchase(
@@ -242,31 +274,79 @@ class AutomaticPurchaseController internal constructor(
                 product = StoreProduct(rawStoreProduct),
                 options =
                     PurchaseOptions(
-                        obfuscatedAccountId = externalAccountId(),
+                        obfuscatedAccountId = owner.accountId,
                         replacement = replacement,
                     ),
             )
-        return outcome.toPurchaseResult()
+        if (owner != purchaseOwner()) return PurchaseResult.Cancelled()
+        return outcome.toPurchaseResult(productDetails.productId, owner.accountId)
     }
 
-
     override suspend fun restorePurchases(): RestorationResult {
-        syncSubscriptionStatusAndWait()
-        return RestorationResult.Restored()
+        currentCoroutineContext().ensureActive()
+        val read = beginRead(restore = true)
+        // The store may deliver an old callback long after another query settled
+        // this restore. The caller waits only for the shared session result.
+        val query =
+            scope.async(start = CoroutineStart.UNDISPATCHED) {
+                syncSubscriptionStatusAndWait(read = read)
+            }
+        val answer =
+            try {
+                read.result.await()
+            } catch (cancelled: CancellationException) {
+                replaceCancelledRestore(read)
+                throw cancelled
+            } finally {
+                query.cancel()
+            }
+        return when (if (read.owner == purchaseOwner()) answer else SyncResult.Superseded) {
+            SyncResult.Active -> RestorationResult.Restored()
+            SyncResult.NoAccess -> RestorationResult.Failed(IllegalStateException("No active purchase confirmed"))
+            SyncResult.Superseded -> RestorationResult.Failed(IllegalStateException("Restore superseded or account changed"))
+        }
     }
 
 //endregion
 
-
 //region Private
 
-    private suspend fun syncSubscriptionStatusAndWait(count: Int = 0) {
-        // A failed read isn't "no purchases": keep what the store could read, and mark the read
-        // as failed so the status logic doesn't take it as an answer.
-        val syncNumber = syncsStarted.incrementAndGet()
+    private fun StorePurchase.belongsTo(owner: String) = accountId == null || accountId == owner
+
+    private enum class SyncResult { Active, NoAccess, Superseded }
+
+    private suspend fun syncSubscriptionStatusAndWait(
+        count: Int = 0,
+        read: Read = beginRead(),
+    ) {
+        val result =
+            try {
+                queryStatus(read, count)
+            } catch (error: Throwable) {
+                finishRead(read, SyncResult.Superseded, error)
+                throw error
+            }
+        finishRead(read, result)
+    }
+
+    private suspend fun queryStatus(
+        read: Read,
+        count: Int,
+    ): SyncResult {
+        val owner = read.owner
+        currentCoroutineContext().ensureActive()
         val active = store.activePurchases()
+        currentCoroutineContext().ensureActive()
+        if (synchronized(publishLock) { latest !== read || owner != purchaseOwner() }) return SyncResult.Superseded
         val failed = active.isFailure
-        val allPurchases = active.getOrElse { store.ownedPurchases() }
+        val allPurchases =
+            active
+                .getOrElse {
+                    val fallback = store.ownedPurchases()
+                    currentCoroutineContext().ensureActive()
+                    if (synchronized(publishLock) { latest !== read || owner != purchaseOwner() }) return SyncResult.Superseded
+                    fallback
+                }.filter { it.belongsTo(owner.accountId) }
 
         // Purchases that completed outside the billing flow callback (pending ones that
         // settled, process death mid-flow, Play Store promo codes, failed acknowledgements)
@@ -302,10 +382,10 @@ class AutomaticPurchaseController internal constructor(
         }
 
         // Checked and published in one step, so a sync can't slip in between the two.
-        val superseded =
+        currentCoroutineContext().ensureActive()
+        val confirmed =
             synchronized(publishLock) {
-                if (syncNumber < latestPublishedSync) return@synchronized true
-                latestPublishedSync = syncNumber
+                if (owner != purchaseOwner() || latest !== read) return SyncResult.Superseded
                 val status = statusFor(allPurchases, hasActivePurchaseOrSubscription, activeProductIds, failed)
                 if (!Superwall.initialized) {
                     Logger.debug(
@@ -313,25 +393,22 @@ class AutomaticPurchaseController internal constructor(
                         scope = LogScope.nativePurchaseController,
                         message = "Attempting to sync subscription status before Superwall has been initialized.",
                     )
-                    return
+                    return SyncResult.Superseded
                 }
                 setSubscriptionStatus(status)
-                false
+                !failed && hasActivePurchaseOrSubscription && activeProductIds.any { entitlementsInfo().byProductId(it).isNotEmpty() }
             }
-        if (superseded) {
-            Logger.debug(
-                logLevel = LogLevel.debug,
-                scope = LogScope.nativePurchaseController,
-                message = "Dropping a purchase sync that finished after a later one",
-            )
-            return
-        }
 
         if (failed && count < MAX_RETRIES) {
             scope.launch {
                 delay(count.seconds)
-                syncSubscriptionStatusAndWait(count + 1)
+                if (owner == purchaseOwner()) syncSubscriptionStatusAndWait(count + 1)
             }
+        }
+        return when {
+            owner != purchaseOwner() -> SyncResult.Superseded
+            confirmed -> SyncResult.Active
+            else -> SyncResult.NoAccess
         }
     }
 
@@ -344,6 +421,7 @@ class AutomaticPurchaseController internal constructor(
     ): SubscriptionStatus =
         if (hasActivePurchaseOrSubscription) {
             allPurchases
+                .filter { it.state == StorePurchaseState.Purchased }
                 .flatMap {
                     it.productIds
                 }.toSet()
@@ -436,34 +514,59 @@ class AutomaticPurchaseController internal constructor(
         return resolved
     }
 
-    private fun StorePurchaseResult.toPurchaseResult(): PurchaseResult =
+    private fun StorePurchaseResult.toPurchaseResult(
+        productId: String,
+        owner: String,
+    ): PurchaseResult =
         when (this) {
-            is StorePurchaseResult.Purchased -> PurchaseResult.Purchased(purchases)
-            StorePurchaseResult.Cancelled -> PurchaseResult.Cancelled()
+            is StorePurchaseResult.Purchased -> {
+                // OK describes the callback. Only a settled purchase of the requested product completes this attempt.
+                val matching = purchases.filter { productId in it.productIds && it.belongsTo(owner) }
+                val settled = matching.filter { it.state == StorePurchaseState.Purchased }
+                when {
+                    settled.isNotEmpty() -> PurchaseResult.Purchased(settled)
+                    matching.any { it.state == StorePurchaseState.Pending } -> PurchaseResult.Pending()
+                    else -> PurchaseResult.Failed("Play returned no confirmed purchase for $productId")
+                }
+            }
+
+            StorePurchaseResult.Cancelled -> {
+                PurchaseResult.Cancelled()
+            }
+
             is StorePurchaseResult.Failed -> {
                 // A flow Play answered carries its response code as the message; any other
                 // failure means billing couldn't be reached.
                 when (val code = error.message?.toIntOrNull()) {
-                    null, BillingClient.BillingResponseCode.BILLING_UNAVAILABLE ->
+                    null, BillingClient.BillingResponseCode.BILLING_UNAVAILABLE -> {
                         PurchaseResult.Failed(BILLING_UNAVAILABLE_ERROR)
-                    else ->
+                    }
+
+                    else -> {
                         PurchaseResult.Failed(
                             PlayBillingErrors.fromCode(code)?.message ?: "Unknown error $code",
                         )
+                    }
                 }
             }
         }
 
     private fun acknowledgePurchasesIfNecessary(purchases: List<StorePurchase>) {
-        purchases
-            .filter { it.state == StorePurchaseState.Purchased && !it.acknowledged }
-            // The flow result and the sync that follows it can see the same purchase
-            .filter { acknowledgingTokens.add(it.token) }
+        // Observe the whole batch first. A stale copy can precede a confirmed one.
+        val purchased = purchases.filter { it.state == StorePurchaseState.Purchased }
+        purchased.filter { it.acknowledged }.forEach { acknowledgements[it.token] = Acknowledgement.Confirmed }
+        purchased
+            .filter { acknowledgements.putIfAbsent(it.token, Acknowledgement.InFlight) == null }
             .forEach { purchase ->
                 scope.launch {
+                    var acknowledged = false
                     try {
-                        val acknowledged =
-                            retryOrNull(MAX_RETRIES) { store.acknowledge(purchase).getOrThrow() } != null
+                        acknowledged =
+                            retryOrNull(MAX_RETRIES) {
+                                if (acknowledgements[purchase.token] == Acknowledgement.Confirmed) return@retryOrNull Unit
+                                if (!purchase.belongsTo(purchaseOwner().accountId)) throw IllegalStateException("Purchase account changed")
+                                store.acknowledge(purchase).getOrThrow()
+                            } != null
                         if (!acknowledged) {
                             Logger.debug(
                                 logLevel = LogLevel.error,
@@ -473,7 +576,12 @@ class AutomaticPurchaseController internal constructor(
                             )
                         }
                     } finally {
-                        acknowledgingTokens.remove(purchase.token)
+                        if (acknowledged) {
+                            acknowledgements[purchase.token] = Acknowledgement.Confirmed
+                        } else {
+                            // A racing callback may have confirmed it while the call was suspended.
+                            acknowledgements.remove(purchase.token, Acknowledgement.InFlight)
+                        }
                     }
                 }
             }

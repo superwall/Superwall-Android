@@ -38,6 +38,7 @@ class PlayStorePurchaseAdapterTest {
         every { purchase.purchaseState } returns purchaseState
         every { purchase.isAutoRenewing } returns isAutoRenewing
         every { purchase.isAcknowledged } returns true
+        every { purchase.accountIdentifiers } returns null
         return purchase
     }
 

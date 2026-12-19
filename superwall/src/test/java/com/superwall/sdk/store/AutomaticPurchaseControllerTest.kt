@@ -5,41 +5,47 @@ package com.superwall.sdk.store
 import android.app.Activity
 import com.android.billingclient.api.BillingClient
 import com.android.billingclient.api.ProductDetails
-import com.superwall.sdk.billing.DecomposedProductIds
-import com.superwall.sdk.billing.google.offerToken
-import com.superwall.sdk.products.mockOneTimePurchaseOfferDetails
-import com.superwall.sdk.products.mockPricingPhase
-import com.superwall.sdk.products.mockProductDetails
-import io.mockk.slot
 import com.superwall.sdk.And
 import com.superwall.sdk.Given
 import com.superwall.sdk.Superwall
 import com.superwall.sdk.Then
 import com.superwall.sdk.When
+import com.superwall.sdk.billing.DecomposedProductIds
+import com.superwall.sdk.billing.PurchaseOwner
 import com.superwall.sdk.billing.StorePurchase
 import com.superwall.sdk.billing.StorePurchaseResult
 import com.superwall.sdk.billing.StorePurchaseState
+import com.superwall.sdk.billing.google.offerToken
 import com.superwall.sdk.config.models.ConfigurationStatus
 import com.superwall.sdk.delegate.PurchaseResult
+import com.superwall.sdk.delegate.RestorationResult
 import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.models.entitlements.Entitlement
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
+import com.superwall.sdk.products.mockOneTimePurchaseOfferDetails
+import com.superwall.sdk.products.mockPricingPhase
+import com.superwall.sdk.products.mockProductDetails
 import com.superwall.sdk.store.abstractions.product.RawStoreProduct
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -76,6 +82,7 @@ class AutomaticPurchaseControllerTest {
         appForegrounded: Flow<Unit> = emptyFlow(),
         // Lets a sync run to completion without a configured SDK
         configurationState: Flow<ConfigurationStatus> = MutableStateFlow(ConfigurationStatus.Configured),
+        owner: () -> PurchaseOwner = { PurchaseOwner("external", "user") },
         setSubscriptionStatus: (SubscriptionStatus) -> Unit = {},
     ): AutomaticPurchaseController =
         AutomaticPurchaseController(
@@ -83,9 +90,7 @@ class AutomaticPurchaseControllerTest {
             store = store,
             entitlementsInfo = { entitlements },
             deviceEntitlementRecords = { emptySet() },
-            passIdentifiersToPlayStore = { false },
-            userId = { "user" },
-            externalAccountId = { "external" },
+            purchaseOwner = owner,
             configurationState = { configurationState },
             setSubscriptionStatus = setSubscriptionStatus,
             appForegrounded = appForegrounded,
@@ -114,10 +119,67 @@ class AutomaticPurchaseControllerTest {
 
     private fun product(): StoreProduct =
         mockk(relaxed = true) {
-            every { rawStoreProduct } returns mockk<RawStoreProduct>(relaxed = true)
+            every { rawStoreProduct } returns
+                mockk<RawStoreProduct>(relaxed = true) {
+                    every { underlyingProductDetails.productId } returns "product_token"
+                }
         }
 
     private suspend fun AutomaticPurchaseController.buy() = purchase(mockk<Activity>(relaxed = true), product(), null, null, null)
+
+    @Test
+    fun `only the requested product can settle a pending purchase`() =
+        runTest {
+            val store = store()
+            val pending = purchase("token", state = StorePurchaseState.Pending)
+            val approved = purchase("token")
+            val other = purchase("other")
+            coEvery { store.purchase(any(), any(), any()) } returnsMany
+                listOf(
+                    StorePurchaseResult.Purchased(listOf(other, pending)),
+                    StorePurchaseResult.Purchased(listOf(pending, approved)),
+                    StorePurchaseResult.Purchased(listOf(other)),
+                    StorePurchaseResult.Purchased(emptyList()),
+                    StorePurchaseResult.Purchased(listOf(pending.copy(state = StorePurchaseState.Unknown))),
+                )
+            val controller = makeController(store)
+            assertTrue(controller.buy() is PurchaseResult.Pending)
+            assertEquals(listOf(approved), (controller.buy() as PurchaseResult.Purchased).purchases)
+            repeat(3) { assertTrue(controller.buy() is PurchaseResult.Failed) }
+        }
+
+    @Test
+    fun `only the original account can restore and acknowledge a tagged Play purchase`() =
+        runTest {
+            var owner = PurchaseOwner("other", "first")
+            val tagged = purchase("token").copy(accountId = "buyer")
+            val store = store(listOf(tagged))
+            val published = mutableListOf<SubscriptionStatus>()
+            every { entitlements.byProductId("product_token") } returns setOf(Entitlement("pro"))
+            coEvery { store.purchase(any(), any(), any()) } returns StorePurchaseResult.Purchased(listOf(tagged))
+
+            hasInitialized().value = true
+            Superwall.initialized = true
+            try {
+                val controller = makeController(store, owner = { owner }, setSubscriptionStatus = { published += it })
+                advanceUntilIdle()
+                externalPurchases.emit(tagged)
+                assertTrue(controller.buy() is PurchaseResult.Failed)
+                assertTrue(controller.restorePurchases() is RestorationResult.Failed)
+                advanceUntilIdle()
+                assertTrue(published.none { it is SubscriptionStatus.Active })
+                coVerify(exactly = 0) { store.acknowledge(any()) }
+
+                owner = PurchaseOwner("buyer", "new-session")
+                assertTrue(controller.restorePurchases() is RestorationResult.Restored)
+                advanceUntilIdle()
+                assertTrue(published.last() is SubscriptionStatus.Active)
+                coVerify(exactly = 1) { store.acknowledge(tagged) }
+            } finally {
+                Superwall.initialized = false
+                hasInitialized().value = false
+            }
+        }
 
     @Test
     fun `purchase fails instead of hanging when billing is unavailable`() =
@@ -314,6 +376,143 @@ class AutomaticPurchaseControllerTest {
         }
 
     @Test
+    fun `cancelling a restore that superseded launch still publishes one fresh subscription status`() =
+        runTest {
+            hasInitialized().value = true
+            Superwall.initialized = true
+            val launch = CompletableDeferred<Unit>()
+            val restoreStarted = CompletableDeferred<Unit>()
+            try {
+                val store = store()
+                val published = mutableListOf<SubscriptionStatus>()
+                every { entitlements.byProductId("product_current") } returns setOf(Entitlement("pro"))
+                var reads = 0
+                coEvery { store.activePurchases() } coAnswers {
+                    when (++reads) {
+                        1 -> {
+                            launch.await()
+                            Result.success(emptyList())
+                        }
+
+                        2 -> {
+                            restoreStarted.complete(Unit)
+                            kotlinx.coroutines.awaitCancellation()
+                        }
+
+                        else -> {
+                            Result.success(listOf(purchase("current", acknowledged = true)))
+                        }
+                    }
+                }
+                val controller = makeController(store, setSubscriptionStatus = { published += it })
+                advanceUntilIdle()
+                assertEquals(1, reads)
+                val restore = async { controller.restorePurchases() }
+                restoreStarted.await()
+                restore.cancelAndJoin()
+                advanceUntilIdle()
+                launch.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(3, reads)
+                assertTrue(published.single() is SubscriptionStatus.Active)
+            } finally {
+                launch.complete(Unit)
+                Superwall.initialized = false
+                hasInitialized().value = false
+            }
+        }
+
+    @Test
+    fun `a cancelled restore ignores an uncooperative store and permits a fresh read`() =
+        runTest {
+            hasInitialized().value = true
+            Superwall.initialized = true
+            val late = CompletableDeferred<Unit>()
+            try {
+                val store = store()
+                val published = mutableListOf<SubscriptionStatus>()
+                val controller = makeController(store, setSubscriptionStatus = { published += it })
+                advanceUntilIdle()
+                published.clear()
+                val started = CompletableDeferred<Unit>()
+                coEvery { store.activePurchases() } coAnswers {
+                    started.complete(Unit)
+                    withContext(NonCancellable) { late.await() }
+                    Result.success(listOf(purchase("old")))
+                }
+                val restore = async { controller.restorePurchases() }
+                started.await()
+                restore.cancelAndJoin()
+                late.complete(Unit)
+                advanceUntilIdle()
+                assertTrue(published.isEmpty())
+                coVerify(exactly = 0) { store.acknowledge(any()) }
+                coEvery { store.activePurchases() } returns Result.success(emptyList())
+                assertTrue(controller.restorePurchases() is RestorationResult.Failed)
+                assertEquals(1, published.size)
+            } finally {
+                late.complete(Unit)
+                Superwall.initialized = false
+                hasInitialized().value = false
+            }
+        }
+
+    @Test
+    fun `a restore follows two newer reads even when an intermediate callback fails`() =
+        runTest {
+            hasInitialized().value = true
+            Superwall.initialized = true
+            val first = CompletableDeferred<Unit>()
+            val second = CompletableDeferred<Unit>()
+            try {
+                val foreground = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+                val store = store()
+                val published = mutableListOf<SubscriptionStatus>()
+                val controller = makeController(store, appForegrounded = foreground, setSubscriptionStatus = { published += it })
+                advanceUntilIdle()
+                published.clear()
+                every { entitlements.byProductId(any()) } returns setOf(Entitlement("pro"))
+                var reads = 0
+                coEvery { store.activePurchases() } coAnswers {
+                    when (++reads) {
+                        1 -> {
+                            first.await()
+                            Result.success(emptyList())
+                        }
+
+                        2 -> {
+                            second.await()
+                            Result.failure(IllegalStateException("obsolete query"))
+                        }
+
+                        else -> {
+                            Result.success(listOf(purchase("new", acknowledged = true)))
+                        }
+                    }
+                }
+                val restore = async { controller.restorePurchases() }
+                advanceUntilIdle()
+                foreground.emit(Unit)
+                advanceUntilIdle()
+                foreground.emit(Unit)
+                advanceUntilIdle()
+                assertTrue(restore.isCompleted)
+                assertTrue(restore.await() is RestorationResult.Restored)
+                second.complete(Unit)
+                first.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(3, reads)
+                coVerify(exactly = 0) { store.ownedPurchases() }
+                assertTrue(published.single() is SubscriptionStatus.Active)
+            } finally {
+                first.complete(Unit)
+                second.complete(Unit)
+                Superwall.initialized = false
+                hasInitialized().value = false
+            }
+        }
+
+    @Test
     fun `a sync that finishes after a later one does not publish its older read`() =
         runTest {
             hasInitialized().value = true
@@ -382,6 +581,31 @@ class AutomaticPurchaseControllerTest {
                     }
                 }
             }
+        }
+
+    @Test
+    fun `a failed sync can retry and a stale read after success cannot acknowledge twice`() =
+        runTest {
+            var attempts = 0
+            var available = false
+            val store =
+                store(purchases = listOf(purchase("token"))) {
+                    attempts++
+                    if (available) Result.success(Unit) else Result.failure(Throwable("offline"))
+                }
+            val controller = makeController(store)
+            controller.restorePurchases()
+            advanceUntilIdle()
+            assertEquals(3, attempts)
+
+            available = true
+            controller.restorePurchases()
+            advanceUntilIdle()
+            assertEquals(4, attempts)
+
+            controller.restorePurchases()
+            advanceUntilIdle()
+            assertEquals(4, attempts)
         }
 
     @Test

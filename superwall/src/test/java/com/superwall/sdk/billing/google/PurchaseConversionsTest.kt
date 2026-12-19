@@ -36,6 +36,7 @@ class PurchaseConversionsTest {
             every { purchaseState } returns state
             every { isAutoRenewing } returns true
             every { isAcknowledged } returns false
+            every { accountIdentifiers } returns null
         }
 
     private fun result(code: Int): BillingResult = BillingResult.newBuilder().setResponseCode(code).build()
@@ -44,6 +45,7 @@ class PurchaseConversionsTest {
     fun `a Play purchase converts field by field`() {
         Given("a purchased Play purchase") {
             val play = purchase()
+            every { play.accountIdentifiers } returns mockk { every { obfuscatedAccountId } returns "buyer" }
 
             When("it is converted") {
                 val neutral = play.toStorePurchase()
@@ -58,6 +60,7 @@ class PurchaseConversionsTest {
                             state = StorePurchaseState.Purchased,
                             autoRenewing = true,
                             acknowledged = false,
+                            accountId = "buyer",
                         ),
                         neutral,
                     )

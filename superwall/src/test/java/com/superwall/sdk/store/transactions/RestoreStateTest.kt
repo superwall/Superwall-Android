@@ -1,27 +1,24 @@
 package com.superwall.sdk.store.transactions
 
 import com.superwall.sdk.R
+import com.superwall.sdk.billing.PurchaseOwner
 import com.superwall.sdk.delegate.RestorationResult
-import com.superwall.sdk.paywall.presentation.PaywallInfo
-import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RestoreStateTest {
-    private val first = mockk<PaywallInfo>()
-    private val second = mockk<PaywallInfo>()
-
     @Test
-    fun `begin and finish count overlapping restores`() {
-        val one = RestoreState.Updates.Begin(first).reduce(RestoreState.Idle)
-        val two = RestoreState.Updates.Begin(second).reduce(one)
-        assertEquals(RestoreState.Restoring(second, running = 2), two)
-
-        val afterOne = RestoreState.Updates.Finish.reduce(two)
-        assertEquals(RestoreState.Restoring(second, running = 1), afterOne)
-        assertEquals(RestoreState.Idle, RestoreState.Updates.Finish.reduce(afterOne))
-        assertEquals(RestoreState.Idle, RestoreState.Updates.Finish.reduce(RestoreState.Idle))
+    fun `a displaced restore cannot advance or release its replacement`() {
+        val first = RestoreState.Reservation(PurchaseOwner("test", "one"), automatic = true)
+        val second = RestoreState.Reservation(PurchaseOwner("test", "two"), automatic = true)
+        val reserved = RestoreState.Updates.Reserve(first, null).reduce(RestoreState.Idle)
+        val verifying = RestoreState.Updates.Advance(first, RestoreState.Phase.Verifying).reduce(reserved)
+        val replacement = RestoreState.Updates.Reserve(second, first).reduce(verifying)
+        assertEquals(RestoreState.Restoring(second, previous = first.finished), replacement)
+        assertEquals(replacement, RestoreState.Updates.Advance(first, RestoreState.Phase.Settling).reduce(replacement))
+        assertEquals(replacement, RestoreState.Updates.Release(first).reduce(replacement))
+        assertEquals(RestoreState.Idle, RestoreState.Updates.Release(second).reduce(replacement))
     }
 
     private fun outcome(
@@ -32,9 +29,9 @@ class RestoreStateTest {
     ) = RestoreOutcome.of(result, active, paywall, offersWebRestore)
 
     @Test
-    fun `restored with an active entitlement is restored`() {
+    fun `a restore must cover the paywall entitlement`() {
         assertEquals(RestoreOutcome.Restored, outcome(active = setOf("pro"), offersWebRestore = true))
-        assertEquals(RestoreOutcome.Restored, outcome(active = setOf("basic")))
+        assertTrue(outcome(active = setOf("basic")) is RestoreOutcome.Failed)
         assertEquals(RestoreOutcome.Restored, outcome(active = setOf("basic"), paywall = null, offersWebRestore = true))
     }
 

@@ -3,6 +3,7 @@ package com.superwall.sdk.identity
 import com.superwall.sdk.SdkContext
 import com.superwall.sdk.analytics.internal.trackable.Trackable
 import com.superwall.sdk.analytics.internal.trackable.TrackableSuperwallEvent
+import com.superwall.sdk.billing.PurchaseOwner
 import com.superwall.sdk.config.options.SuperwallOptions
 import com.superwall.sdk.misc.IOScope
 import com.superwall.sdk.misc.primitives.StateActor
@@ -48,13 +49,20 @@ class IdentityManager internal constructor(
     val userAttributes: Map<String, Any> get() = identity.enrichedAttributes
     val isLoggedIn: Boolean get() = identity.isLoggedIn
 
-    val externalAccountId: String
-        get() =
-            if (options().passIdentifiersToPlayStore) {
-                userId
-            } else {
-                stringToSha(userId)
-            }
+    val externalAccountId: String get() = purchaseOwner().accountId
+
+    // A switch or reset rotates the alias even if the user later signs back in.
+    internal fun purchaseOwner(): PurchaseOwner = purchaseOwner(identity)
+
+    // StateFlow replays the current snapshot, including a change before subscription.
+    internal suspend fun awaitPurchaseOwnerChange(owner: PurchaseOwner) {
+        actor.state.first { purchaseOwner(it) != owner }
+    }
+
+    private fun purchaseOwner(snapshot: IdentityState): PurchaseOwner {
+        val id = snapshot.userId
+        return PurchaseOwner(if (options().passIdentifiersToPlayStore) id else stringToSha(id), snapshot.aliasId)
+    }
 
     val hasIdentity: Flow<Boolean>
         get() = actor.state.map { it.isReady }.filter { it }

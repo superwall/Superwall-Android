@@ -55,6 +55,7 @@ class GooglePlayStoreTest {
             every { purchaseState } returns Purchase.PurchaseState.PURCHASED
             every { isAutoRenewing } returns false
             every { isAcknowledged } returns false
+            every { accountIdentifiers } returns null
         }
 
     /** A connected client that answers purchase queries and acknowledgements straight away. */

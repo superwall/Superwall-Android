@@ -173,6 +173,7 @@ class NeutralReceiptTest {
                     every { purchaseState } returns Purchase.PurchaseState.PURCHASED
                     every { isAutoRenewing } returns true
                     every { isAcknowledged } returns true
+                    every { accountIdentifiers } returns null
                 }
             val billing =
                 mockk<Billing>(relaxed = true) {

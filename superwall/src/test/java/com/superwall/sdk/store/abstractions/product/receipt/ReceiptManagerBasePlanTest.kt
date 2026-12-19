@@ -75,6 +75,7 @@ class ReceiptManagerBasePlanTest {
             every { purchaseState } returns state
             every { isAutoRenewing } returns true
             every { isAcknowledged } returns true
+            every { accountIdentifiers } returns null
         }
 
     private fun storeProduct(fullId: String): StoreProduct {

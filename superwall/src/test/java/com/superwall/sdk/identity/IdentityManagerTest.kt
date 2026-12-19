@@ -396,6 +396,38 @@ class IdentityManagerTest {
     // region identify
 
     @Test
+    fun `a restore observer ignores the same identity and wakes on a real switch`() =
+        runTest {
+            val manager = createManagerWithScope(IOScope(coroutineContext), existingAppUserId = "A")
+            val owner = manager.purchaseOwner()
+            val change =
+                launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    manager.awaitPurchaseOwnerChange(owner)
+                }
+            manager.identify("A")
+            advanceUntilIdle()
+            assertFalse(change.isCompleted)
+            manager.identify("B")
+            advanceUntilIdle()
+            assertTrue(change.isCompleted)
+            assertNotEquals(owner, manager.purchaseOwner())
+        }
+
+    @Test
+    fun `a late observer sees a reset even after the same account signs back in`() =
+        runTest {
+            val manager = createManagerWithScope(IOScope(coroutineContext), existingAppUserId = "A")
+            val owner = manager.purchaseOwner()
+            manager.reset()
+            advanceUntilIdle()
+            manager.identify("A")
+            advanceUntilIdle()
+            assertEquals("A", manager.appUserId)
+            assertEquals(owner.accountId, manager.purchaseOwner().accountId)
+            withTimeout(1_000) { manager.awaitPurchaseOwnerChange(owner) }
+        }
+
+    @Test
     fun `identify with new userId sets appUserId`() =
         runTest {
             Given("a fresh manager with no logged in user") {

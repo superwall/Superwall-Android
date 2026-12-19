@@ -65,6 +65,8 @@ internal data class TransactionDependencies(
     val notifyPaywall: suspend (paywallCacheKey: String, message: PaywallMessage) -> Unit,
     /** The SDK's string resource in the device's language. */
     val localizedString: (resId: Int) -> String,
+    val purchaseOwner: () -> com.superwall.sdk.billing.PurchaseOwner,
+    val awaitPurchaseOwnerChange: suspend (com.superwall.sdk.billing.PurchaseOwner) -> Unit,
 ) {
     /** The demand enrichment for the next event, read fresh each time as the factory may change it. */
     fun demand(): TransactionAnalytics.Demand =

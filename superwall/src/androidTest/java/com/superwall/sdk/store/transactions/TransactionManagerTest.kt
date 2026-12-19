@@ -174,8 +174,8 @@ class TransactionManagerTest {
         }
 
     private var storage = mockk<Storage>(relaxUnitFun = true)
-    private var entitlementsById: (String) -> Set<Entitlement> = {
-        setOf(Entitlement(it))
+    private val entitlementsById: (String) -> Set<Entitlement> = { productId ->
+        if (productId == "product1") entitlements else emptySet()
     }
     private var showRestoreDialogForWeb = {}
 
@@ -232,6 +232,11 @@ class TransactionManagerTest {
                 openRestoreOnWeb = {},
                 notifyPaywall = { _, _ -> },
                 localizedString = { "string:$it" },
+                purchaseOwner = {
+                    com.superwall.sdk.billing
+                        .PurchaseOwner("test", "session")
+                },
+                awaitPurchaseOwnerChange = { kotlinx.coroutines.awaitCancellation() },
             ),
         )
     }
@@ -465,10 +470,6 @@ class TransactionManagerTest {
                         },
                         options = {
                             paywalls.automaticallyDismiss = true
-                            // The fixture has a web restore page and the paywall's entitlement isn't
-                            // in the status, so as on iOS the restore would ask about the web instead
-                            // (purchases-9). This test is about the plain restore.
-                            paywalls.shouldShowWebRestorationAlert = false
                         },
                         dismiss = { paywallId, res ->
                             assert(paywallId == paywallView.state.cacheKey)
@@ -793,9 +794,6 @@ class TransactionManagerTest {
                             events.update { it + e }
                         },
                         subscriptionStatus = { SubscriptionStatus.Active(entitlements) },
-                        // Without this, the uncovered paywall entitlement and the fixture's web restore
-                        // page make the restore ask about the web, as on iOS (purchases-9).
-                        options = { paywalls.shouldShowWebRestorationAlert = false },
                     )
                 coEvery { purchaseController.restorePurchases() } returns RestorationResult.Restored()
 
@@ -902,7 +900,7 @@ class TransactionManagerTest {
                 When("We try to restore purchases") {
                     val result = transactionManager.tryToRestorePurchases(paywallView)
                     Then("The restoration fails because subscription is inactive") {
-                        assert(result is RestorationResult.Restored)
+                        assert(result is RestorationResult.Failed)
                         And("Verify restoration events") {
                             val restoreEvents =
                                 events.value.filterIsInstance<InternalSuperwallEvent.Restore>()

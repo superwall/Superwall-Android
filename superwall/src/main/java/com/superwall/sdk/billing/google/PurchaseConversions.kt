@@ -24,6 +24,7 @@ internal fun Purchase.toStorePurchase(): StorePurchase =
         state = purchaseStateOf(purchaseState),
         autoRenewing = isAutoRenewing,
         acknowledged = isAcknowledged,
+        accountId = accountIdentifiers?.obfuscatedAccountId,
     )
 
 /** Maps Play's [Purchase.PurchaseState] value to the neutral state. */
