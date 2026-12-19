@@ -53,6 +53,11 @@ class TransactionContextTest {
         openRestoreOnWeb = {},
         notifyPaywall = { _, _ -> },
         localizedString = { "string:$it" },
+        purchaseOwner = {
+            com.superwall.sdk.billing
+                .PurchaseOwner("test", "session")
+        },
+        awaitPurchaseOwnerChange = { kotlinx.coroutines.awaitCancellation() },
     )
 
     private class TestTransactionContext(

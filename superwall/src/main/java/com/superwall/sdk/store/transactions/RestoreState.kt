@@ -17,12 +17,16 @@ import com.superwall.sdk.paywall.view.webview.messaging.PaywallMessage
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 import com.superwall.sdk.store.transactions.TransactionManager.PurchaseSource
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
+
+// Each primary read has up to 5s to connect, three 10s attempts and 3s of backoff.
+// Give verification and the subsequent product reload one shared budget.
+private const val AUTOMATIC_RESTORE_TIMEOUT_MS = 80_000L
 
 /**
  * Where restores stand, owned by [RestoreFlow].
  *
- * Restores are not deduplicated (they never were), so [Restoring] counts the ones running and
- * keeps the paywall of the latest.
+ * [RestoreFlow] reserves a single request before it starts a restore.
  */
 internal sealed class RestoreState {
     /** No restore is running. */
@@ -71,12 +75,13 @@ internal sealed class RestoreState {
         /**
          * A restore asked for by the app, a paywall or the Customer Center: test mode, or the
          * purchase controller's restore followed by what its [RestoreOutcome] calls for.
-         * Completes [result] with what the purchase controller returned.
+         * Reports success only when the original session still has access.
          */
         data class Restore(
             val paywallView: PaywallView?,
             val presentsFailureAlert: Boolean,
             val result: CompletableDeferred<RestorationResult>,
+            val reservation: RestoreFlow.Reservation,
         ) : Actions(exec@{
                 transactionLog(message = "Attempting Restore")
 
@@ -98,11 +103,36 @@ internal sealed class RestoreState {
                     paywallView?.updateState(PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.LoadingPurchase))
                     dependencies.track(TransactionAnalytics.restoreStart(paywallInfo))
                     paywallView?.handle(PaywallMessage.RestoreStart)
-                    val restorationResult = dependencies.purchaseController.restorePurchases()
+                    val owner = reservation.owner
 
+                    suspend fun restoreAndReload(): RestorationResult {
+                        if (owner != dependencies.purchaseOwner()) {
+                            return RestorationResult.Failed(IllegalStateException("Restore account changed"))
+                        }
+                        val answer = dependencies.purchaseController.restorePurchases()
+                        if (owner == dependencies.purchaseOwner()) {
+                            dependencies.storeManager.loadPurchasedProducts(dependencies.allEntitlementsByProductId())
+                        }
+                        return answer
+                    }
+
+                    val restorationResult =
+                        if (!reservation.automatic) {
+                            restoreAndReload()
+                        } else {
+                            withTimeoutOrNull(AUTOMATIC_RESTORE_TIMEOUT_MS) {
+                                reservation.verify(dependencies.awaitPurchaseOwnerChange) { restoreAndReload() }
+                            } ?: RestorationResult.Failed(IllegalStateException("Restore timed out"))
+                        }
+                    // Both the controller and product reload suspend. Never settle against a new session.
+                    if (reservation.superseded.isCompleted || owner != dependencies.purchaseOwner()) {
+                        val message = "Restore account changed"
+                        runInline(Settle(RestoreOutcome.Failed(message), paywallView, false))
+                        result.complete(RestorationResult.Failed(IllegalStateException(message)))
+                        return@exec
+                    }
                     val status = dependencies.subscriptionStatus()
                     val webEntitlements = dependencies.webEntitlements()
-                    dependencies.storeManager.loadPurchasedProducts(dependencies.allEntitlementsByProductId())
                     val paywallEntitlementIds =
                         paywallView
                             ?.state
@@ -128,7 +158,12 @@ internal sealed class RestoreState {
                             offersWebRestore = showsWebRestoreAlert && factory.restoreUrl().isNotBlank(),
                         )
                     runInline(Settle(outcome, paywallView, presentsFailureAlert))
-                    result.complete(restorationResult)
+                    if (restorationResult is RestorationResult.Restored && outcome !is RestoreOutcome.Restored) {
+                        val reason = (outcome as? RestoreOutcome.Failed)?.message ?: "No active purchase covers this paywall"
+                        result.complete(RestorationResult.Failed(IllegalStateException(reason)))
+                    } else {
+                        result.complete(restorationResult)
+                    }
                 } finally {
                     update(Updates.Finish)
                 }
@@ -288,12 +323,11 @@ internal sealed class RestoreOutcome {
             val hasRestored = restorationResult is RestorationResult.Restored
             // A paywall offering no entitlements can't be covered, so it gets the plain check below:
             // a restore that leaves nothing active is a failure.
-            if (offersWebRestore && hasRestored && !paywallEntitlementIds.isNullOrEmpty()) {
-                return if (activeEntitlementIds.containsAll(paywallEntitlementIds)) {
-                    Restored
-                } else {
-                    MissingWebEntitlements(hasEntitlements = activeEntitlementIds.isNotEmpty())
-                }
+            if (hasRestored && !paywallEntitlementIds.isNullOrEmpty() &&
+                !activeEntitlementIds.containsAll(paywallEntitlementIds)
+            ) {
+                if (offersWebRestore) return MissingWebEntitlements(hasEntitlements = activeEntitlementIds.isNotEmpty())
+                if (activeEntitlementIds.isNotEmpty()) return Failed("No active purchase covers this paywall")
             }
             val hasEntitlements = activeEntitlementIds.isNotEmpty()
             if (hasRestored && hasEntitlements) return Restored

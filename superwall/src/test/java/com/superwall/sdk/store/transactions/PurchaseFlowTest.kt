@@ -29,8 +29,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,6 +44,11 @@ class PurchaseFlowTest {
     private val paywallMessages = mutableListOf<PaywallMessage>()
     private val alerts = mutableListOf<AlertControllerFactory.AlertProps>()
     private val factory = mockk<TransactionManager.Factory>(relaxed = true)
+    private val owner =
+        MutableStateFlow(
+            com.superwall.sdk.billing
+                .PurchaseOwner("test", "session"),
+        )
     private val gate = CompletableDeferred<PurchaseResult>()
     private val product = product("com.app.monthly")
 
@@ -86,6 +92,8 @@ class PurchaseFlowTest {
                     openRestoreOnWeb = {},
                     notifyPaywall = { _, message -> paywallMessages += message },
                     localizedString = { "string:$it" },
+                    purchaseOwner = { owner.value },
+                    awaitPurchaseOwnerChange = { current -> owner.first { it != current } },
                 ),
             onObservedPurchase = { observed += it },
         )
@@ -105,6 +113,77 @@ class PurchaseFlowTest {
 
     private fun paywall(productId: String = "com.app.monthly") =
         PurchaseSource.Internal(productId, mockk<PaywallViewState>(relaxed = true))
+
+    @Test
+    fun `a switch cancels the caller but reserves the sheet until its reply`() =
+        runTest {
+            val caller = async(Dispatchers.Unconfined) { flow.purchase(paywall(), true) }
+            assertEquals(1, owner.subscriptionCount.value)
+            owner.value =
+                com.superwall.sdk.billing
+                    .PurchaseOwner("test", "different-alias")
+            assertTrue(caller.isCompleted)
+            assertEquals(PurchaseResult.Cancelled(), caller.await())
+            assertEquals(0, owner.subscriptionCount.value)
+            assertTrue(flow.state.value.isPurchasing)
+            assertTrue(flow.purchase(paywall(), true) is PurchaseResult.Failed)
+            gate.complete(PurchaseResult.Cancelled())
+            assertTrue(
+                flow.state.value.inFlight
+                    .isEmpty(),
+            )
+            assertEquals(PurchaseResult.Cancelled(), flow.purchase(paywall(), true))
+            assertEquals(0, owner.subscriptionCount.value)
+        }
+
+    @Test
+    fun `cancelling the caller cannot give a second sheet the old callback`() =
+        runTest {
+            val caller = launch(Dispatchers.Unconfined) { flow.purchase(paywall(), true) }
+            caller.cancelAndJoin()
+            assertEquals(0, owner.subscriptionCount.value)
+            assertTrue(flow.purchase(paywall(), true) is PurchaseResult.Failed)
+            gate.complete(PurchaseResult.Cancelled())
+            assertTrue(
+                flow.state.value.inFlight
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `a switch during admission does not launch a purchase for the new user`() =
+        runTest {
+            val queue = CompletableDeferred<Unit>()
+            flow.effect(
+                object : TypedAction<TransactionContext> {
+                    override val execute: suspend TransactionContext.() -> Unit = { queue.await() }
+                },
+            )
+            val caller = async(Dispatchers.Unconfined) { flow.purchase(paywall(), true) { error("stale admission") } }
+            owner.value =
+                com.superwall.sdk.billing
+                    .PurchaseOwner("other", "other")
+            queue.complete(Unit)
+            assertEquals(PurchaseResult.Cancelled(), caller.await())
+            assertTrue(
+                flow.state.value.inFlight
+                    .isEmpty(),
+            )
+        }
+
+    @Test
+    fun `external controller keeps its UI and its callback`() =
+        runTest {
+            every { factory.makeHasExternalPurchaseController() } returns true
+            val caller = async(Dispatchers.Unconfined) { flow.purchase(paywall(), true) }
+            assertEquals(0, owner.subscriptionCount.value)
+            owner.value =
+                com.superwall.sdk.billing
+                    .PurchaseOwner("other", "other")
+            assertTrue(!caller.isCompleted)
+            gate.complete(PurchaseResult.Cancelled())
+            assertEquals(PurchaseResult.Cancelled(), caller.await())
+        }
 
     @Test
     fun `a second paywall purchase is turned away while the first runs`() =
@@ -169,7 +248,7 @@ class PurchaseFlowTest {
         }
 
     @Test
-    fun `an external purchase is not turned away by a running paywall purchase`() =
+    fun `a public purchase is busy while a paywall purchase is running`() =
         runTest {
             Given("a paywall purchase waiting on the store") {
                 val first = async(Dispatchers.Unconfined) { flow.purchase(paywall(), true) }
@@ -177,13 +256,14 @@ class PurchaseFlowTest {
                 When("the app purchases through the SDK at the same time") {
                     val second = async(Dispatchers.Unconfined) { flow.purchase(PurchaseSource.ExternalPurchase(product), true) }
 
-                    Then("both reach the store") {
-                        coVerify(exactly = 2) { storeManager.purchaseController.purchase(any(), any<StoreProduct>(), any(), any(), any()) }
-                        assertEquals(2, flow.state.value.inFlight.size)
+                    Then("the public caller gets busy and only the paywall reaches the store") {
+                        assertTrue(second.isCompleted)
+                        assertEquals(PurchaseResult.Failed(PurchaseFlow.ALREADY_PURCHASING), second.await())
+                        coVerify(exactly = 1) { storeManager.purchaseController.purchase(any(), any<StoreProduct>(), any(), any(), any()) }
+                        assertEquals(1, flow.state.value.inFlight.size)
                     }
                     gate.complete(PurchaseResult.Cancelled())
-                    first.await()
-                    second.await()
+                    assertEquals(PurchaseResult.Cancelled(), first.await())
                 }
             }
         }

@@ -5,6 +5,10 @@ The changelog for `Superwall`. Also see the [releases](https://github.com/superw
 ## 2.12.1
 
 ## Fixes
+- Prevents a pending Play purchase or an empty restore from unlocking a paywall. A restore must find active access that covers the paywall.
+- Cancels automatic purchases and restores when the account changes. A late Play purchase tagged with the original account remains recoverable for that account.
+- Rejects duplicate purchases and duplicate restores while allowing one purchase and one restore together. Automatic restores stop waiting after 80 seconds.
+- Retries failed Play acknowledgements and skips tokens that Play already confirmed.
 - Fixes `device_attributes` missing enrichment fields such as `demandScore` and `demandTier` on a first launch. The attributes were read when the config fetch started, before enrichment had arrived. They're now read once enrichment arrives, or after waiting at most a second for it, as on iOS. `register` waits no longer than before.
 
 ## 2.12.0

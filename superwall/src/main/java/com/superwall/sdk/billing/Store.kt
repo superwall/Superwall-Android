@@ -68,6 +68,11 @@ internal data class ProductsResult(
     val missingIds: Set<String>,
 )
 
+internal data class PurchaseOwner(
+    val accountId: String,
+    val aliasId: String,
+)
+
 /** A purchase as the store reports it. */
 internal data class StorePurchase(
     val token: String,
@@ -77,6 +82,7 @@ internal data class StorePurchase(
     val state: StorePurchaseState,
     val autoRenewing: Boolean,
     val acknowledged: Boolean,
+    val accountId: String? = null,
 )
 
 internal sealed interface StorePurchaseState {

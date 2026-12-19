@@ -644,9 +644,7 @@ class DependencyContainer internal constructor(
                             store = BillingBackedStore.storeOf(googleBillingWrapper).first,
                             entitlementsInfo = { entitlements },
                             deviceEntitlementRecords = { readDeviceEntitlementRecords(storage) },
-                            passIdentifiersToPlayStore = { makeSuperwallOptions().passIdentifiersToPlayStore },
-                            userId = { identityManager.userId },
-                            externalAccountId = { identityManager.externalAccountId },
+                            purchaseOwner = { identityManager.purchaseOwner() },
                             configurationState = { configManager.configurationStatus },
                             setSubscriptionStatus = { subscriptionStatusManager.internallySetSubscriptionStatus(it) },
                             appForegrounded = appLifecycleObserver.isInBackground.filter { !it }.map { },
@@ -1024,6 +1022,8 @@ class DependencyContainer internal constructor(
                         )?.webView?.messageHandler?.handle(message)
                     },
                     localizedString = { context.getString(it) },
+                    purchaseOwner = { identityManager.purchaseOwner() },
+                    awaitPurchaseOwnerChange = { identityManager.awaitPurchaseOwnerChange(it) },
                     refreshReceipt = {
                         storeManager.refreshReceipt()
                     },

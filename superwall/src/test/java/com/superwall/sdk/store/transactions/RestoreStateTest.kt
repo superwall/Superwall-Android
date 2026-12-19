@@ -32,9 +32,9 @@ class RestoreStateTest {
     ) = RestoreOutcome.of(result, active, paywall, offersWebRestore)
 
     @Test
-    fun `restored with an active entitlement is restored`() {
+    fun `a restore must cover the paywall entitlement`() {
         assertEquals(RestoreOutcome.Restored, outcome(active = setOf("pro"), offersWebRestore = true))
-        assertEquals(RestoreOutcome.Restored, outcome(active = setOf("basic")))
+        assertTrue(outcome(active = setOf("basic")) is RestoreOutcome.Failed)
         assertEquals(RestoreOutcome.Restored, outcome(active = setOf("basic"), paywall = null, offersWebRestore = true))
     }
 

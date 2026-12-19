@@ -1,5 +1,6 @@
 package com.superwall.sdk.store.transactions
 
+import com.superwall.sdk.billing.PurchaseOwner
 import com.superwall.sdk.delegate.RestorationResult
 import com.superwall.sdk.misc.primitives.SequentialActor
 import com.superwall.sdk.misc.primitives.StateActor
@@ -9,22 +10,19 @@ import com.superwall.sdk.store.abstractions.product.StoreProduct
 import com.superwall.sdk.store.transactions.TransactionManager.PurchaseSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import kotlin.coroutines.AbstractCoroutineContextElement
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 
 /**
  * Runs restores on an actor holding [RestoreState].
  *
  * A restore waits on the purchase controller, which may show its own UI, so it runs in the
  * caller's coroutine rather than on the actor; only its state changes go through the actor.
- * Restores run one at a time, in the order they were asked for, as on iOS, so two taps on
- * restore don't run two purchase controller restores and show two alerts. A restore started
- * from inside one, and a restore the app starts outside a paywall with its own purchase
- * controller, run straight away, as either could otherwise wait on itself.
+ * A second request in the same session returns busy, including controller re-entry. A separate
+ * purchase may run while the controller or product reload is suspended.
  */
 internal class RestoreFlow(
     override val dependencies: TransactionDependencies,
@@ -32,28 +30,82 @@ internal class RestoreFlow(
     override val actor: StateActor<RestoreContext, RestoreState> =
         SequentialActor(RestoreState.Idle, scope),
 ) : RestoreContext {
-    private val queue = Mutex()
+    internal class Reservation(
+        val owner: PurchaseOwner,
+        val automatic: Boolean,
+    ) {
+        val finished = CompletableDeferred<Unit>()
+        val superseded = CompletableDeferred<Unit>()
+
+        // Re-entry during start, settlement or custom UI must never wait for itself.
+        @Volatile
+        var verifying = false
+            private set
+
+        suspend fun verify(
+            awaitChange: suspend (PurchaseOwner) -> Unit,
+            block: suspend () -> RestorationResult,
+        ): RestorationResult =
+            coroutineScope {
+                // Both a session change and a competing request can invalidate this work.
+                val watcher =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        awaitChange(owner)
+                        superseded.complete(Unit)
+                    }
+                val work = async(start = CoroutineStart.UNDISPATCHED) { block() }
+                verifying = true
+                try {
+                    select {
+                        superseded.onAwait {
+                            work.cancel()
+                            RestorationResult.Failed(IllegalStateException("Restore account changed"))
+                        }
+                        work.onAwait { it }
+                    }
+                } finally {
+                    verifying = false
+                    watcher.cancel()
+                }
+            }
+    }
+
+    private val lock = Any()
+    private var active: Reservation? = null
 
     suspend fun restore(
         paywallView: PaywallView?,
         presentsFailureAlert: Boolean,
     ): RestorationResult {
-        suspend fun perform(): RestorationResult {
-            val result = CompletableDeferred<RestorationResult>()
-            runInline(RestoreState.Actions.Restore(paywallView, presentsFailureAlert, result))
-            return result.await()
+        // An external controller can own a still-visible UI. Never start a second one.
+        val automatic = !dependencies.factory.makeHasExternalPurchaseController() && dependencies.testMode?.isTestMode != true
+        val previous: Reservation?
+        val current: Reservation
+        synchronized(lock) {
+            val owner = dependencies.purchaseOwner()
+            previous = active
+            if (previous != null && (!automatic || !previous.verifying || previous.owner == owner)) {
+                return RestorationResult.Failed(IllegalStateException("A restore is already in progress."))
+            }
+            current = Reservation(owner, automatic)
+            active = current
         }
-        // As on iOS, an app-started restore with the app's own purchase controller runs straight
-        // away: the controller may restore through the SDK from inside a paywall's restore,
-        // including from another coroutine (the callback API), which would wait on itself.
-        val isFromPurchaseController = paywallView == null && dependencies.factory.makeHasExternalPurchaseController()
-        if (isFromPurchaseController || coroutineContext[RunningRestore] != null) return perform()
-        return queue.withLock { withContext(RunningRestore()) { perform() } }
-    }
-
-    /** Marks a coroutine running a restore, so a restore it starts doesn't wait on the queue. */
-    private class RunningRestore : AbstractCoroutineContextElement(RunningRestore) {
-        companion object Key : CoroutineContext.Key<RunningRestore>
+        try {
+            // Cancellation can resume the old caller inline. Publish the new slot first.
+            if (previous != null) {
+                previous.superseded.complete(Unit)
+                // Finish the old page and tracker events before sending RestoreStart.
+                previous.finished.await()
+            }
+            val result = CompletableDeferred<RestorationResult>()
+            runInline(RestoreState.Actions.Restore(paywallView, presentsFailureAlert, result, current))
+            return result.await()
+        } finally {
+            synchronized(lock) {
+                if (active === current) active = null
+            }
+            current.finished.complete(Unit)
+        }
     }
 
     /** A purchase the SDK observed turned out to restore [product]. */

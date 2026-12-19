@@ -78,6 +78,11 @@ class ObserverModeTrackerTest {
                     openRestoreOnWeb = {},
                     notifyPaywall = { _, _ -> },
                     localizedString = { "string:$it" },
+                    purchaseOwner = {
+                        com.superwall.sdk.billing
+                            .PurchaseOwner("test", "session")
+                    },
+                    awaitPurchaseOwnerChange = { kotlinx.coroutines.awaitCancellation() },
                 ),
             settle = { product, source, outcome -> settled += Triple(product.fullIdentifier, source, outcome) },
             restored = { product, _ -> restored += product.fullIdentifier },

@@ -7,6 +7,8 @@ import com.superwall.sdk.misc.primitives.SequentialActor
 import com.superwall.sdk.misc.primitives.StateActor
 import com.superwall.sdk.misc.primitives.TypedAction
 import com.superwall.sdk.models.entitlements.SubscriptionStatus
+import com.superwall.sdk.paywall.view.PaywallViewState
+import com.superwall.sdk.paywall.view.delegate.PaywallLoadingState
 import com.superwall.sdk.store.ProductReplacement
 import com.superwall.sdk.store.abstractions.product.StoreProduct
 import com.superwall.sdk.store.abstractions.transactions.StoreTransaction
@@ -14,8 +16,74 @@ import com.superwall.sdk.store.transactions.TransactionManager.PurchaseSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * A Play sheet has a lifetime independent of its caller. The shared Play callback
+ * has no attempt id, so nobody else may listen for a new sheet until this one
+ * answers. Only the controller call survives a switch, never SDK settlement.
+ */
+internal class PurchaseSession(
+    private val dependencies: TransactionDependencies,
+) {
+    private val owner = dependencies.purchaseOwner()
+    private var sheet: Deferred<PurchaseResult>? = null
+
+    var completionStarted = false
+        private set
+
+    class Changed : Exception()
+
+    suspend fun complete(block: suspend () -> Unit) =
+        whileCurrent {
+            completionStarted = true
+            block()
+        }
+
+    fun isCurrent() = owner == dependencies.purchaseOwner()
+
+    suspend fun launch(block: suspend () -> PurchaseResult): PurchaseResult {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent()) throw Changed()
+        val pending = dependencies.ioScope.async(start = CoroutineStart.UNDISPATCHED) { block() }
+        sheet = pending
+        return pending.await()
+    }
+
+    fun releaseAfterSheet(release: () -> Unit) {
+        val pending = sheet
+        if (pending == null) release() else pending.invokeOnCompletion { release() }
+    }
+
+    suspend fun <T> whileCurrent(block: suspend () -> T): T =
+        coroutineScope {
+            if (!isCurrent()) throw Changed()
+            val change =
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    dependencies.awaitPurchaseOwnerChange(owner)
+                }
+            try {
+                val work = async(start = CoroutineStart.UNDISPATCHED) { block() }
+                select<T> {
+                    change.onAwait { throw Changed() }
+                    work.onAwait {
+                        if (!isCurrent()) throw Changed()
+                        it
+                    }
+                }
+            } finally {
+                change.cancel()
+            }
+        }
+}
 
 /**
  * Runs purchases on a [SequentialActor] holding [TransactionState].
@@ -44,10 +112,16 @@ internal class PurchaseFlow(
         shouldDismiss: Boolean,
         onAdmitted: () -> Unit = {},
     ): PurchaseResult {
+        val session =
+            if (dependencies.factory.makeHasExternalPurchaseController() || dependencies.testMode?.isTestMode == true) {
+                null
+            } else {
+                PurchaseSession(dependencies)
+            }
         val admission = CompletableDeferred<PurchaseAdmission>()
         val admitted =
             try {
-                immediate(TransactionState.Actions.Admit(source, onAdmitted, admission))
+                immediate(TransactionState.Actions.Admit(source, onAdmitted, admission, session))
                 admission.await()
             } catch (e: CancellationException) {
                 // Admit is already on the queue and still runs after the caller stops waiting.
@@ -56,19 +130,54 @@ internal class PurchaseFlow(
                 throw e
             }
         return when (admitted) {
-            PurchaseAdmission.Rejected -> PurchaseResult.Failed(ALREADY_PURCHASING)
-            PurchaseAdmission.ProductMissing -> PurchaseResult.Failed("Product not found")
-            is PurchaseAdmission.Admitted ->
+            PurchaseAdmission.OwnerChanged -> {
+                PurchaseResult.Cancelled()
+            }
+
+            PurchaseAdmission.Rejected -> {
+                PurchaseResult.Failed(ALREADY_PURCHASING)
+            }
+
+            PurchaseAdmission.ProductMissing -> {
+                PurchaseResult.Failed("Product not found")
+            }
+
+            is PurchaseAdmission.Admitted -> {
                 try {
                     val result = CompletableDeferred<PurchaseResult>()
                     runInline(
-                        TransactionState.Actions.Run(admitted.attemptId, admitted.product, source, shouldDismiss, result),
+                        TransactionState.Actions.Run(admitted.attemptId, admitted.product, source, shouldDismiss, result, session),
                     )
                     result.await()
+                } catch (_: PurchaseSession.Changed) {
+                    currentCoroutineContext().ensureActive()
+                    if (session?.completionStarted == true) {
+                        // Completion was already sent to analytics. Never follow it with abandon.
+                        if (source is PurchaseSource.Internal) {
+                            dependencies.updateState(
+                                source.paywallInfo.cacheKey,
+                                PaywallViewState.Updates.SetLoadingState(PaywallLoadingState.Ready),
+                            )
+                        }
+                    } else {
+                        runInline(
+                            TransactionState.Actions.Settle(
+                                admitted.attemptId,
+                                admitted.product,
+                                source,
+                                PurchaseOutcome.Cancelled,
+                                false,
+                            ),
+                        )
+                    }
+                    PurchaseResult.Cancelled()
                 } finally {
-                    // Queued without suspending, so a cancelled caller still releases the attempt.
-                    effect(TransactionState.Actions.Finish(admitted.attemptId))
+                    fun release() {
+                        effect(TransactionState.Actions.Finish(admitted.attemptId))
+                    }
+                    if (session == null) release() else session.releaseAfterSheet(::release)
                 }
+            }
         }
     }
 

@@ -162,6 +162,11 @@ class TransactionManagerTest {
                     openRestoreOnWeb = {},
                     notifyPaywall = { _, _ -> },
                     localizedString = { "string:$it" },
+                    purchaseOwner = {
+                        com.superwall.sdk.billing
+                            .PurchaseOwner("test", "session")
+                    },
+                    awaitPurchaseOwnerChange = { kotlinx.coroutines.awaitCancellation() },
                 ),
             )
     }
@@ -713,6 +718,7 @@ class TransactionManagerTest {
             every { orderId } returns "order-$token"
             every { isAutoRenewing } returns true
             every { isAcknowledged } returns true
+            every { accountIdentifiers } returns null
         }
 
     @Test
